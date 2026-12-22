@@ -74,10 +74,10 @@ class Provenance:
         }
 
     def write(self, output: str | Path) -> Path:
-        """Write ``<output>.json`` (next to the output file) and return its path."""
+        """Write ``<output>.json`` next to ``output`` (a file, or a folder of files) and return its path."""
         output = Path(output)
         record = self.to_dict()
-        if output.exists():
+        if output.is_file():
             record["output"] = {"path": str(output), "md5": md5(output)}
         path = output.with_name(output.name + ".json")
         path.write_text(json.dumps(record, indent=2, ensure_ascii=False, default=str), encoding="utf-8")

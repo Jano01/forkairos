@@ -3,7 +3,8 @@
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
 > **Status: v0.2 in development (branch `v2`).** Core (format, checks, provenance), adapters
-> (local NetCDF, ERA5) and scaling work; model writers and the Open-Meteo adapter are next.
+> (local NetCDF, ERA5), scaling and model writers (MuSA/FSM2, CHM 1.5) work; the Open-Meteo
+> adapter is next.
 > v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
 
@@ -78,6 +79,17 @@ ds, prov = downscale(fetched.ds, target,
                      provenance=fetched.provenance)
 write_intermediate(ds, "forcing_200m.nc", prov)         # + forcing_200m.nc.json
 ```
+
+Model writers, checked against the models' own readers:
+
+```python
+from forkairos.writers import chm, musa
+
+musa.write(ds, "DATA/Forcing", prov, freq="D", dem_path="DATA/DEM/DEM.nc")  # MuSA/FSM2, scaled grid
+chm.write(fetched.ds, "forcing_chm.nc", fetched.provenance)                 # CHM 1.5, native grid
+```
+
+A full example for the El Yeso headwaters is in [`examples/yeso_cabecera.py`](examples/yeso_cabecera.py).
 
 Per variable, scaling runs only if it is **needed** (the target model does not scale by itself;
 the product is coarser than the target; the target differs in altitude; the variable depends on
