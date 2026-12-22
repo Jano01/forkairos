@@ -168,7 +168,17 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
   - `examples/yeso_cabecera.py`: la cadena completa (intermedio nativo, CHM 1.5 y MuSA a 200 m) en un script.
   - 79 tests.
   - **Pendiente de verificar [T]:** la convención de tiempo de FSM2. forkairos marca los flujos al final del intervalo de promedio; hay que confirmar que FSM2/MuSA interpreta igual cada fila (si la toma como el inicio, habría un desfase de una hora en SW y P).
-- **Siguiente:** paso 3 (Open-Meteo con Herbie para pronósticos) o paso 6 (TopoSCALE con niveles de presión de ERA5), además de la prueba real de ERA5 cuando haya credenciales del CDS.
+- **Paso 3 hecho (22-dic-2026).** `adapters/open_meteo.py`: un solo adaptador con `model` (reemplaza las tres clases de v0.1). Comprobado contra la API con peticiones mínimas el 22-dic-2026 [C]:
+  - **E2 confirmado y corregido.** Sin `elevation=nan`, dos puntos en la misma celda de ERA5 recibían −15,1 y −8,5 °C (ajustados a 4317 y 3295 m). Con `elevation=nan` reciben el valor de la celda, y `elevation` devuelve la altura de la celda (3462 m), que se usa como `orog`.
+  - **E4 confirmado.** En 2020, `best_match` de la API histórica es idéntico a `ecmwf_ifs`, no a ERA5. El modelo queda siempre fijado.
+  - **E3 y E7 corregidos.** Se piden los nodos exactos de la grilla (múltiplos de 0,25° o 0,1°) con `cell_selection=nearest` y se comprueba que la API devuelva esos nodos. El endpoint (histórico o pronóstico) depende del modelo, no de las fechas.
+  - Modelos ofrecidos, solo de grilla regular: `era5`, `era5_land`, `ecmwf_ifs025`, `ecmwf_aifs025_single`, `gfs025`. Las grillas irregulares (IFS de 9 km, `gfs_seamless`) quedan fuera.
+  - Sin LW (E1) ni nieve (la unidad de nieve de Open-Meteo, cm, tiene una densidad no documentada). Varias coordenadas por petición, caché en disco (reanálisis permanente; pronóstico, 1 h), reintentos ante el límite de llamadas. Condiciones: uso no comercial gratuito, datos CC BY 4.0 con atribución; queda en la procedencia.
+  - **Hallazgo:** `era5_land` vía Open-Meteo solo entrega temperatura y humedad; precipitación, radiación, viento y presión vienen vacíos [C]. El adaptador ahora falla nombrando lo que falta. Para ERA5-Land completo hay que ir al CDS (adaptador pendiente, por la acumulación desde 00 UTC).
+  - **Primera comparación de productos con el mismo destino** (cabecera a 200 m, julio de 2020, mismas reglas de escalamiento, LW parametrizada en ambos): ERA5 vía Open-Meteo da T media −15,0 °C, HR 78 %, P 221 mm, SW 101 y LW 198 W/m²; HRES-MBCn da −9,0 °C, 68 %, 159 mm, 93 y 225 W/m². **ERA5 es 6 °C más frío y trae 39 % más precipitación.** [H] No se interpreta todavía: es un mes, sin estaciones, y los gradientes difieren (6,5 K/km fijo en ERA5; 6,3 K/km del producto en HRES). Es la comparación que pide el criterio (c) de M2a y toca H-32 (¿HRES demasiado cálido?).
+  - **Herbie, postergado:** Open-Meteo ya cubre los pronósticos a 0,25° sin reducir de escala, y Herbie exige `eccodes`/`cfgrib`, delicados en Windows. Se retoma si hace falta otro modelo o producto de pronóstico.
+  - 91 tests (uno real contra la API, marcado `network`).
+- **Siguiente:** paso 6 (TopoSCALE con niveles de presión de ERA5), la comparación con estaciones (criterio (c) de M2a), la prueba real de ERA5 en el CDS cuando haya credenciales, y el adaptador de ERA5-Land del CDS.
 
 ## 6. Decisiones (el usuario, 22-dic-2026)
 

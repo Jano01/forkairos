@@ -33,7 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 era5 = ["cdsapi>=0.7"]
-openmeteo = ["requests>=2.31", "requests-cache>=1.1"]
+openmeteo = ["requests>=2.31"]
 forecast = ["herbie-data>=2024.1"]
 dev = ["pytest>=7.4"]
 

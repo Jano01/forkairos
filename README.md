@@ -3,8 +3,8 @@
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
 > **Status: v0.2 in development (branch `v2`).** Core (format, checks, provenance), adapters
-> (local NetCDF, ERA5), scaling and model writers (MuSA/FSM2, CHM 1.5) work; the Open-Meteo
-> adapter is next.
+> (local NetCDF, ERA5 from the CDS, Open-Meteo), scaling and model writers (MuSA/FSM2, CHM 1.5)
+> work.
 > v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
 
@@ -64,13 +64,15 @@ report.raise_if_errors()
 
 ```python
 from forkairos import Domain
-from forkairos.adapters import local, era5
+from forkairos.adapters import local, era5, open_meteo
 from forkairos.scaling import Target, ScalingOptions, plan, downscale
 from forkairos.io import write_intermediate
 
 domain = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
 fetched = local.fetch("forz_ECMWF_ElYeso.nc", "hres_mbcn_courard", domain, "2020-07-01", "2020-07-31")
 # or: fetched = era5.fetch(domain, "2020-07-01", "2020-07-31")   # needs ~/.cdsapirc
+# or: fetched = open_meteo.fetch(domain, "2020-07-01", "2020-07-31", model="era5")
+#     (no credentials; non-commercial use; Open-Meteo's own downscaling disabled)
 
 target = Target.from_dem("dem_32719.tif", bounds=(410000, 6281000, 420000, 6291000), resolution=200)
 decisions, diagnostics = plan(fetched.ds, target)       # what would be done, and why
