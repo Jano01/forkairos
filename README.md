@@ -3,8 +3,8 @@
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
 > **Status: v0.2 in development (branch `v2`).** Core (format, checks, provenance), adapters
-> (local NetCDF, ERA5 from the CDS, Open-Meteo), scaling and model writers (MuSA/FSM2, CHM 1.5)
-> work.
+> (local NetCDF, ERA5 from the CDS, Open-Meteo), scaling (including TopoSCALE from pressure levels)
+> and model writers (MuSA/FSM2, CHM 1.5) work.
 > v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
 
@@ -50,6 +50,7 @@ ending at the time stamp** (`cell_methods = "time: mean"`), so they do not depen
 | `ps` | Surface pressure | Pa |
 | `clt` | Cloud cover fraction | 1 |
 | `orog` | **Altitude of the source cell (required, static)** | m |
+| `ta`, `hur`, `zg` | Temperature, relative humidity and geopotential height on pressure levels (`plev`, Pa; optional) | K, %, m |
 
 ```python
 from forkairos import Domain, validate
@@ -96,7 +97,13 @@ A full example for the El Yeso headwaters is in [`examples/yeso_cabecera.py`](ex
 Per variable, scaling runs only if it is **needed** (the target model does not scale by itself;
 the product is coarser than the target; the target differs in altitude; the variable depends on
 terrain) and **possible** (the inputs exist). Precipitation has no altitude gradient and wind is
-only interpolated unless explicitly configured. Known limitations are listed in
+only interpolated unless explicitly configured.
+
+With pressure levels (`era5.fetch(..., pressure_levels=[700, 600, 500])`, or an Open-Meteo
+forecast model), temperature and humidity are interpolated in height between the levels around
+each target cell (TopoSCALE, Fiddes and Gruber 2014,
+[doi:10.5194/gmd-7-387-2014](https://doi.org/10.5194/gmd-7-387-2014)). This gives free-atmosphere
+values: no surface inversions or boundary layer. Known limitations are listed in
 [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md).
 
 ## Development

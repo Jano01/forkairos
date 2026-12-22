@@ -10,8 +10,8 @@ on the 90th percentile of |z_target - z_source|), or when there is no reliable
 terrain dependence (precipitation by default, SnowDA7 H-29; wind without a
 wind model).
 
-**Is it possible?** It depends on the inputs: a product lapse rate or a fixed
-one for temperature; terrain (slope, aspect, horizon, sky view) for
+**Is it possible?** It depends on the inputs: pressure levels (TopoSCALE,
+Fiddes and Gruber 2014), a product lapse rate or a fixed one for temperature; terrain (slope, aspect, horizon, sky view) for
 shortwave; the product's longwave, or an explicit parameterization when the
 product has none (a decision the user takes: SPTC M2a-2).
 
@@ -31,6 +31,7 @@ from forkairos.provenance import Provenance, ScalingDecision
 from forkairos.scaling import methods, solar
 from forkairos.scaling.target import Target
 from forkairos.units import dewpoint_from_relative_humidity, wind_speed_direction
+from forkairos.vocabulary import PRESSURE_LEVEL
 
 __all__ = ["ScalingOptions", "Target", "plan", "downscale", "diagnostics"]
 
@@ -44,7 +45,8 @@ class ScalingOptions:
     ratio_min: float = 2.0                  # source spacing / target spacing below which only interpolate
     relief_min_m: float = 50.0              # p90 |z_t - z_s| below which altitude corrections are skipped
     slope_min_deg: float = 5.0              # median slope below which shortwave terrain correction is skipped
-    lapse_rate: str | float = "auto"        # "auto" (product if given, else fixed), "product", "local", or K/m
+    lapse_rate: str | float = "auto"        # "auto" (pressure levels > product > fixed), "pressure_levels",
+                                            # "product", "local", or K/m
     fixed_lapse_rate: float = 0.0065        # K m-1, used by "auto" when the product gives none
     precipitation_gradient: float | None = None   # fraction per 100 m; None = no gradient (default)
     rlds_parameterization: str | None = None      # None = error if the product has no rlds; "crawford_duchon"
@@ -94,7 +96,7 @@ def diagnostics(src: xr.Dataset, target: Target) -> dict:
 def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) -> tuple[list[ScalingDecision], dict]:
     opts = opts or ScalingOptions()
     diag = diagnostics(src, target)
-    present = set(src.data_vars) - {"orog", "tas_lapse_rate"}
+    present = set(src.data_vars) - {"orog", "tas_lapse_rate", *PRESSURE_LEVEL}
     decisions: list[ScalingDecision] = []
 
     def add(var, method, reason, **params):
@@ -115,7 +117,11 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
     if "tas" in present:
         if relief:
             gamma, why = _lapse_choice(src, opts)
-            add("tas", "lapse_rate", f"needed: p90 |dz| = {diag['dz_p90_m']} m; {why}", lapse_rate=gamma)
+            if gamma == "pressure_levels":
+                add("tas", "pressure_levels", f"needed: p90 |dz| = {diag['dz_p90_m']} m; {why}",
+                    levels_hPa=[float(p) / 100 for p in src["plev"].values])
+            else:
+                add("tas", "lapse_rate", f"needed: p90 |dz| = {diag['dz_p90_m']} m; {why}", lapse_rate=gamma)
         else:
             add("tas", "interpolation", why_flat)
     # pressure
@@ -128,7 +134,11 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
         add("ps", "standard_atmosphere", "not in the product: computed from target altitude (ICAO)")
     # humidity
     if "hurs" in present:
-        if relief:
+        if relief and "hur" in src and "zg" in src and \
+                any(d.method == "pressure_levels" for d in decisions):
+            add("hurs", "pressure_levels", "needed: relative humidity changes with altitude; "
+                                           "taken from the pressure levels at the target altitude")
+        elif relief:
             add("hurs", "constant_specific_humidity",
                 "needed: relative humidity changes with temperature; specific humidity kept")
         else:
@@ -183,8 +193,15 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
 
 def _lapse_choice(src: xr.Dataset, opts: ScalingOptions) -> tuple[str | float, str]:
     choice = opts.lapse_rate
+    has_levels = "ta" in src and "zg" in src and src.sizes.get("plev", 0) >= 2
     if choice == "auto":
-        choice = "product" if "tas_lapse_rate" in src else float(opts.fixed_lapse_rate)
+        choice = "pressure_levels" if has_levels else \
+            "product" if "tas_lapse_rate" in src else float(opts.fixed_lapse_rate)
+    if choice == "pressure_levels":
+        if not has_levels:
+            raise ValueError("lapse_rate='pressure_levels' needs ta and zg on at least two levels")
+        return "pressure_levels", ("possible: free-atmosphere temperature from pressure levels at the target "
+                                   "altitude (TopoSCALE); misses surface inversions and the boundary layer")
     if choice == "product":
         if "tas_lapse_rate" not in src:
             raise ValueError("lapse_rate='product' but the product gives no tas_lapse_rate")
@@ -217,6 +234,7 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
     how = {d.variable: d for d in decisions}
     times = pd.DatetimeIndex(src["time"].values)
     day_index = (times - times[0]).days // opts.chunk_days
+    how["_n_time"] = len(times)
     parts = [_apply(src.isel(time=np.where(day_index == k)[0]), target, how, opts)
              for k in np.unique(day_index)]
     out = xr.concat(parts, dim="time")
@@ -241,6 +259,10 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
     dz = z_t - z_s
     out = xr.Dataset()
     interp = {v: _to_target(src[v], target) for v in src.data_vars if v not in ("orog",)}
+    if "tas" in how and how["tas"].method == "pressure_levels":
+        ta_t, outside = methods.interpolate_in_height(interp["ta"], interp["zg"], z_t)
+        how["tas"].parameters["extrapolated_fraction"] = round(
+            how["tas"].parameters.get("extrapolated_fraction", 0.0) + float(outside.sum()) / (how["_n_time"] * z_t.size), 6)
 
     # temperature
     if "tas" in interp:
@@ -254,6 +276,8 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
             else:
                 g = float(gamma)
             out["tas"] = methods.lapse_temperature(interp["tas"], z_s, z_t, g)
+        elif d.method == "pressure_levels":
+            out["tas"] = ta_t
         else:
             out["tas"] = interp["tas"]
     # pressure
@@ -267,7 +291,9 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
         out["ps"] = interp["ps"]
     # humidity
     if "hurs" in interp:
-        if how["hurs"].method == "constant_specific_humidity":
+        if how["hurs"].method == "pressure_levels":
+            out["hurs"] = methods.interpolate_in_height(interp["hur"], interp["zg"], z_t)[0].clip(0.0, 100.0)
+        elif how["hurs"].method == "constant_specific_humidity":
             ps_s = interp["ps"] if "ps" in interp else methods.pressure_standard_atmosphere(z_s)
             out["hurs"] = methods.humidity_constant_q(interp["hurs"], interp["tas"], ps_s, out["tas"], out["ps"])
         else:

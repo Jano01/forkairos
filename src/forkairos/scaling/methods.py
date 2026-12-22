@@ -39,6 +39,32 @@ def local_lapse_rate(tas: xr.DataArray, orog: xr.DataArray, dims: tuple[str, ...
     return (-slope).clip(*bounds)
 
 
+def interpolate_in_height(field: xr.DataArray, zg: xr.DataArray, z_t: xr.DataArray):
+    """TopoSCALE (Fiddes and Gruber 2014): value at altitude ``z_t`` from pressure levels,
+    linear in height between the two levels that bracket it.
+
+    ``field`` and ``zg`` have dims ``(time, plev, *spatial)``; ``z_t`` has ``(*spatial)``.
+    Outside the levels the two nearest levels are extrapolated linearly; the
+    returned boolean array marks those values.
+    """
+    order = np.argsort(-field["plev"].values)              # high pressure (low) first
+    f = field.isel(plev=order).transpose("time", "plev", ...)
+    z = zg.isel(plev=order).transpose("time", "plev", ...)
+    fv, zv = f.values, z.values
+    zt = np.broadcast_to(np.asarray(z_t.transpose(*f.dims[2:]).values)[None, None], (fv.shape[0], 1) + fv.shape[2:])
+    n_lev = fv.shape[1]
+    count = (zv <= zt).sum(axis=1, keepdims=True)
+    k = np.clip(count - 1, 0, n_lev - 2)
+    z0, z1 = np.take_along_axis(zv, k, 1), np.take_along_axis(zv, k + 1, 1)
+    f0, f1 = np.take_along_axis(fv, k, 1), np.take_along_axis(fv, k + 1, 1)
+    w = (zt - z0) / (z1 - z0)
+    value = (f0 + w * (f1 - f0))[:, 0]
+    outside = ((count == 0) | (count == n_lev))[:, 0]
+    dims = ("time",) + f.dims[2:]
+    coords = {c: f.coords[c] for c in f.coords if set(f.coords[c].dims) <= set(dims)}
+    return xr.DataArray(value, dims=dims, coords=coords), xr.DataArray(outside, dims=dims, coords=coords)
+
+
 # --------------------------------------------------------------------- pressure
 def pressure_hypsometric(ps_s, tas_s, tas_t, z_s, z_t):
     """Hypsometric equation with the mean of the two temperatures."""

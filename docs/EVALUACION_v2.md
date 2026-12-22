@@ -128,7 +128,7 @@ H-32: en las nevadas de verano el forzante pone la cota de nieve ~1000 m más al
 | 3 | `open_meteo` único con `elevation=nan`, modelo fijado, varias coordenadas por petición y sin LW (E1-E4, E7) | Tests con respuestas grabadas |
 | 4 | Escalamiento: decisión por variable (4.1), T/HR/presión por gradiente, SW con terreno, LW ajustada o parametrizada, P sin gradiente | Grilla de 200 m sin NaN, con la tabla de decisiones en la procedencia; comparación con estaciones informada (criterio (c) de M2a) |
 | 5 | Escritores: CF genérico, CHM 1.5 (lo de `preparar_forzante_cf.py`, con la lección de H-17) y MuSA | Prueba de humo de FSM2 en pocas celdas (criterio (d) de M2a) |
-| 6 | TopoSCALE con niveles de presión de ERA5 y validación cruzada con TopoPyScale | Opcional |
+| 6 | TopoSCALE con niveles de presión de ERA5 y validación cruzada con TopoPyScale | Opcional (hecho salvo la validación cruzada) |
 
 Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
 
@@ -178,7 +178,20 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
   - **Primera comparación de productos con el mismo destino** (cabecera a 200 m, julio de 2020, mismas reglas de escalamiento, LW parametrizada en ambos): ERA5 vía Open-Meteo da T media −15,0 °C, HR 78 %, P 221 mm, SW 101 y LW 198 W/m²; HRES-MBCn da −9,0 °C, 68 %, 159 mm, 93 y 225 W/m². **ERA5 es 6 °C más frío y trae 39 % más precipitación.** [H] No se interpreta todavía: es un mes, sin estaciones, y los gradientes difieren (6,5 K/km fijo en ERA5; 6,3 K/km del producto en HRES). Es la comparación que pide el criterio (c) de M2a y toca H-32 (¿HRES demasiado cálido?).
   - **Herbie, postergado:** Open-Meteo ya cubre los pronósticos a 0,25° sin reducir de escala, y Herbie exige `eccodes`/`cfgrib`, delicados en Windows. Se retoma si hace falta otro modelo o producto de pronóstico.
   - 91 tests (uno real contra la API, marcado `network`).
-- **Siguiente:** paso 6 (TopoSCALE con niveles de presión de ERA5), la comparación con estaciones (criterio (c) de M2a), la prueba real de ERA5 en el CDS cuando haya credenciales, y el adaptador de ERA5-Land del CDS.
+- **Paso 6 hecho, sin la validación cruzada (22-dic-2026).** TopoSCALE (Fiddes y Gruber 2014) para T y HR:
+  - **Vocabulario:** `ta`, `hur` y `zg` (altura geopotencial, m) en niveles de presión, con la dimensión `plev` en Pa.
+  - **Adaptadores.** `open_meteo.fetch(..., pressure_levels=[700, 600, 500])` pide `temperature_XhPa`, `relative_humidity_XhPa` y `geopotential_height_XhPa`, solo en modelos de pronóstico: la API histórica devuelve vacíos los niveles de `era5` y `ecmwf_ifs` [C], y el adaptador lo dice en vez de entregar NaN. `era5.fetch(..., pressure_levels=...)` agrega peticiones mensuales a `reanalysis-era5-pressure-levels` (temperatura, humedad relativa, geopotencial ÷ g), con los niveles en el nombre de la caché. Este último está probado con un CDS simulado; falta la prueba real (M2a-4).
+  - **Escalamiento** (`methods.interpolate_in_height`): después de la interpolación horizontal, T y HR se interpolan linealmente en altura entre los dos niveles que rodean la altura del destino. Fuera del rango se extrapolan con los dos niveles más cercanos, y la fracción extrapolada queda en la procedencia (`extrapolated_fraction`). Con `lapse_rate="auto"` el orden es niveles de presión > gradiente del producto > gradiente fijo. Un gradiente pedido explícitamente sigue mandando. La presión sigue siendo hipsométrica (ahora con la T de los niveles) y el viento solo se interpola.
+  - **Limitación declarada:** es temperatura de **atmósfera libre**. No representa inversiones de superficie ni la capa límite (enfriamiento nocturno, calentamiento de laderas). Además, en los Andes el nivel de 850 hPa queda bajo el terreno (~1500 m): se puede pedir, pero no aporta.
+  - **Resultado con datos reales** (IFS 0,25° vía Open-Meteo, pronóstico del 22 al 24-dic-2026, 72 h, niveles 850/700/600/500 hPa, cabecera a 200 m) [C]:
+    - Alturas medias de los niveles: 1521, 3108, 4335 y 5742 m. El destino (3085-5484 m) queda dentro, sin extrapolar.
+    - Frente al gradiente fijo de 6,5 K/km, TopoSCALE da T **1,5 K más cálida** en promedio (p5-p95: −0,9 a +5,1 K). La diferencia crece con la altura: +1,3 K bajo 3500 m y +1,6 K sobre 4500 m. El gradiente efectivo es 6,7 K/km.
+    - HR **17 puntos más baja** en promedio (p5-p95: −53 a +9), presión +5 Pa. Tarda 0,7 s.
+    - [H] La cola de +5 K y la HR más baja son lo esperable de la atmósfera libre frente a una superficie que se enfría de noche y es más húmeda. No se puede decir cuál acierta sin estaciones (criterio (c) de M2a).
+  - **No aplica a HRES-MBCn,** que no trae niveles de presión: para el producto base de SPTC sigue el gradiente del archivo.
+  - **Pendiente:** la validación cruzada con TopoPyScale. Necesita archivos ERA5 `PLEV*`/`SURF*` del CDS, o sea credenciales (M2a-4).
+  - 101 tests (perfil lineal sintético reproducido exacto, extrapolación, niveles desordenados, plan y adaptadores simulados; uno real contra la API, marcado `network`).
+- **Siguiente:** la comparación con estaciones (criterio (c) de M2a; falta saber dónde están los datos), la prueba real de ERA5 en el CDS y la validación cruzada con TopoPyScale cuando haya credenciales, el adaptador de ERA5-Land del CDS y el remapeo conservativo de la precipitación.
 
 ## 6. Decisiones (el usuario, 22-dic-2026)
 
@@ -221,7 +234,7 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
 ## Referencias (DOI por verificar antes de citar, según la regla de los proyectos)
 
 - Cannon, A. J. (2018). Climate Dynamics 50, 31-49. doi:10.1007/s00382-017-3580-6 [C en SnowDA7]
-- Fiddes, J. y Gruber, S. (2014). TopoSCALE v.1.0. Geoscientific Model Development 7, 387-405. doi:10.5194/gmd-7-387-2014 [T]
+- Fiddes, J. y Gruber, S. (2014). TopoSCALE v.1.0. Geoscientific Model Development 7, 387-405. doi:10.5194/gmd-7-387-2014 [C, Crossref 22-dic-2026]
 - Filhol, S. et al. (2023). TopoPyScale. Journal of Open Source Software 8(86), 5059. doi:10.21105/joss.05059 [T]
 - Knoben, W. J. M. et al. (2022). CWARHM. Water Resources Research. doi:10.1029/2021WR031753 [C en SnowDA7]
 - Liston, G. E. y Elder, K. (2006). MicroMet. Journal of Hydrometeorology 7, 217-234. doi:10.1175/JHM486.1 [T]

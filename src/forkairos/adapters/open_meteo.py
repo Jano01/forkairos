@@ -126,8 +126,14 @@ class _Client:
 
 
 def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: list[str] | None = None,
-          cache_dir: str | Path | None = ".cache_openmeteo", batch: int = 25, session=None) -> base.Fetched:
-    """Download ``model`` on its grid nodes over ``domain``, hourly, ``start``..``end`` (inclusive days)."""
+          cache_dir: str | Path | None = ".cache_openmeteo", batch: int = 25, session=None,
+          pressure_levels: list[int] | None = None) -> base.Fetched:
+    """Download ``model`` on its grid nodes over ``domain``, hourly, ``start``..``end`` (inclusive days).
+
+    ``pressure_levels`` (hPa, e.g. ``[700, 600, 500]``) adds ``ta``, ``hur`` and ``zg``
+    on those levels, for TopoSCALE-type scaling. Only forecast models have them:
+    the archive returns them empty (checked 22-dec-2026).
+    """
     if model not in MODELS:
         raise KeyError(f"Model {model!r} not offered. Regular-grid models: {sorted(MODELS)}")
     variables = variables or DEFAULT
@@ -139,6 +145,13 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
     lat, lon = grid_nodes(domain, m.spacing)
     pts = [(a, b) for a in lat for b in lon]
     hourly = [VARIABLES[v][0] for v in variables]
+    levels = sorted({int(x) for x in pressure_levels}, reverse=True) if pressure_levels else []
+    if levels and m.endpoint == ARCHIVE:
+        raise ValueError(f"{model}: the Open-Meteo archive has no pressure levels; "
+                         "use a forecast model or ERA5 pressure levels from the CDS (adapters.era5)")
+    plev_names = {(v, lv): f"{name}_{lv}hPa" for lv in levels
+                  for v, name in (("ta", "temperature"), ("hur", "relative_humidity"), ("zg", "geopotential_height"))}
+    hourly += list(plev_names.values())
     client = _Client(cache_dir, session=session)
 
     prov = Provenance(product=m.label)
@@ -183,6 +196,8 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
     time_index = pd.to_datetime(records[0][2]["hourly"]["time"], unit="s")
     shape = (len(time_index), lat.size, lon.size)
     arrays = {v: np.full(shape, np.nan) for v in variables}
+    plev_arrays = {v: np.full((len(time_index), len(levels), lat.size, lon.size), np.nan) for v in ("ta", "hur", "zg")} \
+        if levels else {}
     orog = np.full((lat.size, lon.size), np.nan)
     ilat = {a: k for k, a in enumerate(lat)}
     ilon = {b: k for k, b in enumerate(lon)}
@@ -193,11 +208,15 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
         for v in variables:
             arrays[v][:, ilat[qa], ilon[qb]] = np.array(h[VARIABLES[v][0]], dtype="float64")
         orog[ilat[qa], ilon[qb]] = float(obj["elevation"])
+        for (v, lv), name in plev_names.items():
+            plev_arrays[v][:, levels.index(lv), ilat[qa], ilon[qb]] = np.array(h[name], dtype="float64")
 
     empty = [v for v in variables if np.isnan(arrays[v]).all()]
+    empty += [f"{v}@{lv}hPa" for (v, lv) in plev_names
+              if np.isnan(plev_arrays[v][:, levels.index(lv)]).all()]
     if empty:
-        raise KeyError(f"Open-Meteo model {model!r} returned no data for {empty} "
-                       f"({[VARIABLES[v][0] for v in empty]}); request other variables or another model")
+        raise KeyError(f"Open-Meteo model {model!r} returned no data for {empty}"
+                       "; request other variables or another model")
 
     out = xr.Dataset(coords={"time": time_index, "lat": lat.astype("float64"), "lon": lon.astype("float64")})
     for v in variables:
@@ -209,6 +228,15 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
             da = to_canonical(da, units, interval_s=3600.0 if accumulated else None)
         out[v] = da
     out["orog"] = (("lat", "lon"), orog)
+    if levels:
+        out = out.assign_coords(plev=("plev", np.array(levels, dtype="float64") * 100.0,
+                                      {"standard_name": "air_pressure", "units": "Pa"}))
+        dims = ("time", "plev", "lat", "lon")
+        out["ta"] = (dims, plev_arrays["ta"] + 273.15)
+        out["hur"] = (dims, plev_arrays["hur"])
+        out["zg"] = (dims, plev_arrays["zg"])
+        prov.notes.append(f"Pressure levels {levels} hPa (ta, hur, zg); levels below the model terrain "
+                          "are extrapolated by the model")
 
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)

@@ -87,12 +87,22 @@ _VARS = [
     Variable("tas_lapse_rate", "air_temperature_lapse_rate", "K m-1",
              "Temperature lapse rate supplied by the product (positive: cooling with height)",
              (-0.05, 0.05)),
+    # Pressure-level fields (extra dimension "plev", in Pa), used by TopoSCALE-type scaling
+    Variable("ta", "air_temperature", "K",
+             "Air temperature on pressure levels", (173.0, 333.0)),
+    Variable("hur", "relative_humidity", "%",
+             "Relative humidity on pressure levels", (0.0, 105.0)),
+    Variable("zg", "geopotential_height", "m",
+             "Geopotential height of pressure levels", (-1000.0, 20000.0)),
     Variable("orog", "surface_altitude", "m",
              "Altitude of the source grid cell", (-500.0, 9000.0),
              static=True),
 ]
 
 VARIABLES: dict[str, Variable] = {v.name: v for v in _VARS}
+
+# Fields that carry a "plev" dimension (pressure in Pa) besides time and space.
+PRESSURE_LEVEL = ("ta", "hur", "zg")
 
 # Variables that a snow model forcing needs at minimum (FSM2/MuSA, CHM).
 SNOW_MODEL_CORE = ("tas", "hurs", "pr", "rsds", "rlds", "sfcWind", "ps")

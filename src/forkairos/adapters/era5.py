@@ -31,6 +31,9 @@ from forkairos.provenance import Provenance
 from forkairos.units import to_canonical
 
 DATASET = "reanalysis-era5-single-levels"
+DATASET_PLEV = "reanalysis-era5-pressure-levels"
+# pressure-level canonical -> (CDS request name, short name in the NetCDF)
+PLEV_VARIABLES = {"ta": ("temperature", "t"), "hur": ("relative_humidity", "r"), "zg": ("geopotential", "z")}
 GRID = 0.25
 G0 = 9.80665  # m s-2, to turn geopotential into altitude
 
@@ -56,6 +59,7 @@ class Request:
     variable: str          # canonical name, or "orog" for the invariant
     body: dict
     target: Path
+    dataset: str = DATASET
 
 
 def snapped_area(domain: Domain) -> list[float]:
@@ -70,8 +74,12 @@ def _area_tag(area: list[float]) -> str:
 
 
 def plan(domain: Domain, start: str, end: str, variables: list[str] | None = None,
-         cache_dir: str | Path = ".cache_era5") -> list[Request]:
-    """CDS requests (one per variable and month) plus one for the invariant altitude."""
+         cache_dir: str | Path = ".cache_era5", pressure_levels: list[int] | None = None) -> list[Request]:
+    """CDS requests (one per variable and month) plus one for the invariant altitude.
+
+    ``pressure_levels`` (hPa) adds monthly requests of temperature, relative humidity
+    and geopotential on those levels (dataset ``reanalysis-era5-pressure-levels``).
+    """
     variables = variables or DEFAULT
     unknown = [v for v in variables if v not in VARIABLES]
     if unknown:
@@ -101,6 +109,21 @@ def plan(domain: Domain, start: str, end: str, variables: list[str] | None = Non
             first, last = group.iloc[0].day, group.iloc[-1].day
             name = f"era5_{v}_{year}-{month:02d}-{first:02d}-{last:02d}_{tag}.nc"
             reqs.append(Request(v, body, cache / name))
+        if pressure_levels:
+            levels = sorted({int(x) for x in pressure_levels}, reverse=True)
+            lvtag = "-".join(str(x) for x in levels)
+            for v, (cds_name, _) in PLEV_VARIABLES.items():
+                body = {
+                    "product_type": ["reanalysis"], "variable": [cds_name],
+                    "pressure_level": [str(x) for x in levels],
+                    "year": [f"{year}"], "month": [f"{month:02d}"],
+                    "day": [f"{d.day:02d}" for d in group],
+                    "time": [f"{h:02d}:00" for h in range(24)],
+                    "area": area, "data_format": "netcdf", "download_format": "unarchived",
+                }
+                first, last = group.iloc[0].day, group.iloc[-1].day
+                name = f"era5plev_{v}_{lvtag}_{year}-{month:02d}-{first:02d}-{last:02d}_{tag}.nc"
+                reqs.append(Request(v, body, cache / name, DATASET_PLEV))
     reqs.append(Request("orog", {
         "product_type": ["reanalysis"], "variable": ["geopotential"],
         "year": ["2000"], "month": ["01"], "day": ["01"], "time": ["00:00"],
@@ -118,7 +141,7 @@ def download(requests: list[Request], client=None) -> list[Path]:
     for r in todo:
         r.target.parent.mkdir(parents=True, exist_ok=True)
         tmp = r.target.with_suffix(".part")
-        client.retrieve(DATASET, r.body, str(tmp))
+        client.retrieve(r.dataset, r.body, str(tmp))
         if zipfile.is_zipfile(tmp):  # the CDS may still answer with a zip
             with zipfile.ZipFile(tmp) as z:
                 member = next(n for n in z.namelist() if n.endswith(".nc"))
@@ -132,8 +155,8 @@ def download(requests: list[Request], client=None) -> list[Path]:
 
 def _open(path: Path) -> xr.Dataset:
     ds = xr.open_dataset(path)
-    ren = {k: v for k, v in {"valid_time": "time", "latitude": "lat", "longitude": "lon"}.items()
-           if k in ds.variables}
+    ren = {k: v for k, v in {"valid_time": "time", "latitude": "lat", "longitude": "lon",
+                             "pressure_level": "plev"}.items() if k in ds.variables}
     ds = ds.rename(ren)
     return ds.drop_vars([c for c in ("number", "expver") if c in ds.variables])
 
@@ -160,6 +183,16 @@ def from_files(requests: list[Request], domain: Domain | None = None,
         raise ValueError("The invariant geopotential file (orog) is missing from the requests")
 
     out = xr.Dataset()
+    for v in [k for k in by_var if k in PLEV_VARIABLES]:
+        da = xr.concat([p[PLEV_VARIABLES[v][1]] for p in by_var.pop(v)], dim="time").sortby("time")
+        da = da.drop_duplicates("time").astype("float64")
+        da = da.assign_coords(plev=da["plev"].astype("float64") * 100.0)   # hPa -> Pa
+        da = da / G0 if v == "zg" else da                                # geopotential -> height
+        da.attrs = {}
+        out[v] = da.sortby("plev", ascending=False)
+    if "plev" in out.coords:
+        out["plev"].attrs = {"standard_name": "air_pressure", "units": "Pa"}
+        prov.notes.append("Pressure levels from reanalysis-era5-pressure-levels (ta, hur, zg)")
     for v, parts in by_var.items():
         _, short, units, accumulated = VARIABLES[v]
         da = xr.concat([p[short] for p in parts], dim="time").sortby("time")
@@ -185,9 +218,10 @@ def from_files(requests: list[Request], domain: Domain | None = None,
 
 
 def fetch(domain: Domain, start: str, end: str, variables: list[str] | None = None,
-          cache_dir: str | Path = ".cache_era5", client=None) -> base.Fetched:
+          cache_dir: str | Path = ".cache_era5", client=None,
+          pressure_levels: list[int] | None = None) -> base.Fetched:
     """Download (or reuse the cache) and convert. The download box is snapped to the grid,
     so every cell touching the domain is kept (``pad_cells=0``)."""
-    reqs = plan(domain, start, end, variables, cache_dir)
+    reqs = plan(domain, start, end, variables, cache_dir, pressure_levels)
     download(reqs, client=client)
     return from_files(reqs, domain=None, start=start, end=end)

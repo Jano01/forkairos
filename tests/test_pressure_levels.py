@@ -1,0 +1,173 @@
+"""Step 6: TopoSCALE-type temperature and humidity from pressure levels."""
+import numpy as np
+import pandas as pd
+import pytest
+import xarray as xr
+
+from forkairos import Domain, validate
+from forkairos.adapters import era5
+from forkairos.adapters import open_meteo as om
+from forkairos.scaling import ScalingOptions, Target, downscale, methods, plan
+
+from test_adapter_era5 import FakeCDS
+from test_adapter_open_meteo import FakeSession
+from test_scaling import source
+
+
+GAMMA = 0.006                 # K/m of the synthetic free atmosphere
+LEVELS = {700: 3000.0, 600: 4300.0, 500: 5800.0}   # hPa -> geopotential height (m)
+
+
+def with_levels(ds, t0=275.0):
+    """Add ta, hur, zg on three levels: T linear in height, RH = 50 + z/100."""
+    plev = np.array(list(LEVELS)) * 100.0
+    zg = np.array(list(LEVELS.values()))
+    shape = (ds.sizes["time"], plev.size, ds.sizes["lat"], ds.sizes["lon"])
+    z4 = np.broadcast_to(zg[None, :, None, None], shape)
+    dims = ("time", "plev", "lat", "lon")
+    ds = ds.assign_coords(plev=("plev", plev, {"standard_name": "air_pressure", "units": "Pa"}))
+    ds["zg"] = (dims, z4.copy())
+    ds["ta"] = (dims, t0 - GAMMA * (z4 - 3000.0))
+    ds["hur"] = (dims, 50.0 + z4 / 100.0)
+    return ds
+
+
+def points(z):
+    return Target.from_points(lat=[-33.6] * len(z), lon=[-70.1] * len(z), elevation=z)
+
+
+# ----------------------------------------------------------------------------- method
+def test_linear_profile_is_reproduced_and_extrapolated():
+    ds = with_levels(source(times=2))
+    z_t = xr.DataArray([3500.0, 5000.0, 2500.0, 6300.0], dims="point")
+    f = ds[["ta", "zg"]].isel(lat=1, lon=1)
+    f = f.expand_dims(point=4).transpose("time", "plev", "point")
+    t, outside = methods.interpolate_in_height(f["ta"], f["zg"], z_t)
+    assert np.allclose(t.values, 275.0 - GAMMA * (z_t.values - 3000.0))
+    assert outside.values[0].tolist() == [False, False, True, True]
+
+
+def test_unordered_levels_give_the_same_result():
+    ds = with_levels(source(times=1)).isel(plev=[2, 0, 1])
+    z_t = xr.DataArray([3200.0], dims="point")
+    f = ds[["ta", "zg"]].isel(lat=1, lon=1).expand_dims(point=1).transpose("time", "plev", "point")
+    t, _ = methods.interpolate_in_height(f["ta"], f["zg"], z_t)
+    assert float(t[0, 0]) == pytest.approx(275.0 - GAMMA * 200.0)
+
+
+# ----------------------------------------------------------------------------- plan / apply
+def test_auto_prefers_pressure_levels_over_product_lapse_rate():
+    ds = with_levels(source(lapse=0.0065))
+    how = {d.variable: d for d in plan(ds, points([3000.0, 4500.0]))[0]}
+    assert how["tas"].method == "pressure_levels"
+    assert how["tas"].parameters["levels_hPa"] == [700.0, 600.0, 500.0]
+    assert how["hurs"].method == "pressure_levels"
+    assert "ta" not in how and "zg" not in how                  # levels are inputs, not outputs
+
+
+def test_explicit_lapse_rate_still_wins():
+    ds = with_levels(source())
+    how = {d.variable: d for d in plan(ds, points([3000.0, 4500.0]), ScalingOptions(lapse_rate=0.0065))[0]}
+    assert how["tas"].method == "lapse_rate" and how["hurs"].method == "constant_specific_humidity"
+
+
+def test_pressure_levels_requested_without_levels_fails():
+    with pytest.raises(ValueError, match="pressure_levels"):
+        plan(source(), points([3000.0, 4500.0]), ScalingOptions(lapse_rate="pressure_levels"))
+
+
+def test_downscale_with_levels():
+    ds = with_levels(source())
+    z = [3000.0, 4500.0, 6500.0]
+    out, prov = downscale(ds, points(z))
+    expected = 275.0 - GAMMA * (np.array(z) - 3000.0)
+    assert np.allclose(out["tas"].isel(time=0).values, expected)
+    assert np.allclose(out["hurs"].isel(time=0).values, np.minimum(50 + np.array(z) / 100, 100))
+    assert "ta" not in out and "plev" not in out.dims
+    d = {d.variable: d for d in prov.scaling}["tas"]
+    assert d.parameters["extrapolated_fraction"] == pytest.approx(1 / 3)
+    assert validate(out).ok
+
+
+# ----------------------------------------------------------------------------- adapters
+@pytest.fixture
+def domain():
+    return Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
+
+
+class LevelSession(FakeSession):
+    def get(self, url, params, timeout):
+        names = params["hourly"].split(",")
+        base_names = [n for n in names if not n.endswith("hPa")]
+        r = super().get(url, dict(params, hourly=",".join(base_names)), timeout)
+        objs = r._payload if isinstance(r._payload, list) else [r._payload]
+        for o in objs:
+            n_t = len(o["hourly"]["time"])
+            for n in names:
+                if n.endswith("hPa"):
+                    lv = int(n.split("_")[-1][:-3])
+                    v = {"temperature": 5.0 - (700 - lv) / 20, "relative_humidity": 70.0,
+                         "geopotential_height": LEVELS[lv]}[n.rsplit("_", 1)[0]]
+                    o["hourly"][n] = [v] * n_t
+        return r
+
+
+def test_open_meteo_levels(domain, tmp_path):
+    f = om.fetch(domain, "2026-12-22", "2026-12-22", "ecmwf_ifs025", cache_dir=tmp_path,
+                 session=LevelSession(), pressure_levels=[500, 700, 600])
+    ds = f.ds
+    assert ds["plev"].values.tolist() == [70000.0, 60000.0, 50000.0]
+    assert ds["ta"].dims == ("time", "plev", "lat", "lon")
+    assert float(ds["ta"].sel(plev=70000).max()) == pytest.approx(278.15)
+    assert float(ds["zg"].sel(plev=50000).max()) == pytest.approx(5800.0)
+    assert validate(ds).ok
+
+
+def test_open_meteo_archive_has_no_levels(domain, tmp_path):
+    with pytest.raises(ValueError, match="no pressure levels"):
+        om.fetch(domain, "2020-07-01", "2020-07-01", "era5", cache_dir=tmp_path,
+                 session=FakeSession(), pressure_levels=[700])
+
+
+class LevelCDS(FakeCDS):
+    def retrieve(self, dataset, body, target):
+        if dataset != era5.DATASET_PLEV:
+            return super().retrieve(dataset, body, target)
+        self.calls.append(body)
+        n, w, s, e = body["area"]
+        lat = np.arange(n, s - 1e-9, -0.25)
+        lon = np.arange(w, e + 1e-9, 0.25)
+        days = [pd.Timestamp(f"{body['year'][0]}-{body['month'][0]}-{d}") for d in body["day"]]
+        time = pd.DatetimeIndex([d + pd.Timedelta(hours=h) for d in days for h in range(24)])
+        lv = np.array([float(x) for x in body["pressure_level"]])
+        name = body["variable"][0]
+        short = {"temperature": "t", "relative_humidity": "r", "geopotential": "z"}[name]
+        per_level = {"t": 278.0 - (700 - lv) / 20, "r": np.full(lv.size, 70.0),
+                     "z": np.array([LEVELS[int(x)] for x in lv]) * era5.G0}[short]
+        data = np.broadcast_to(per_level[None, :, None, None], (time.size, lv.size, lat.size, lon.size)).copy()
+        xr.Dataset({short: (("valid_time", "pressure_level", "latitude", "longitude"), data)},
+                   coords={"valid_time": time, "pressure_level": lv, "latitude": lat, "longitude": lon,
+                           "number": 0}).to_netcdf(target)
+
+
+def test_era5_levels(domain, tmp_path):
+    cds = LevelCDS()
+    f = era5.fetch(domain, "2020-07-01", "2020-07-02", cache_dir=tmp_path, client=cds,
+                   pressure_levels=[600, 700, 500])
+    ds = f.ds
+    plev_reqs = [r for r in era5.plan(domain, "2020-07-01", "2020-07-02", cache_dir=tmp_path,
+                                      pressure_levels=[600, 700, 500]) if r.dataset == era5.DATASET_PLEV]
+    assert len(plev_reqs) == 3 and all("era5plev" in r.target.name for r in plev_reqs)
+    assert ds["plev"].values.tolist() == [70000.0, 60000.0, 50000.0]
+    assert float(ds["zg"].sel(plev=60000).max()) == pytest.approx(4300.0)
+    assert float(ds["ta"].sel(plev=70000).max()) == pytest.approx(278.0)
+    assert validate(ds).ok
+
+
+@pytest.mark.network
+def test_open_meteo_ifs_levels_real(domain, tmp_path):
+    day = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")
+    f = om.fetch(domain, day, day, "ecmwf_ifs025", variables=["tas", "hurs"], cache_dir=tmp_path,
+                 pressure_levels=[700, 600, 500])
+    zg = f.ds["zg"].mean(("time", "lat", "lon"))
+    assert (np.diff(zg.values) > 0).all()                       # height rises as pressure falls

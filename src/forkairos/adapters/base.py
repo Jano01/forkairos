@@ -135,7 +135,7 @@ def order_dims(ds: xr.Dataset) -> xr.Dataset:
     """Canonical dimension order: time first, then the spatial dims."""
     for name in ds.data_vars:
         dims = ds[name].dims
-        target = tuple(d for d in ("time", "lat", "lon", "y", "x", "point") if d in dims)
+        target = tuple(d for d in ("time", "plev", "lat", "lon", "y", "x", "point") if d in dims)
         if dims != target and set(dims) == set(target):
             ds[name] = ds[name].transpose(*target)
     return ds
