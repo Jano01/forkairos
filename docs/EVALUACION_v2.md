@@ -138,7 +138,15 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
 - **Paso 1 hecho (22-dic-2026).** `vocabulary.py`, `units.py`, `schema.py` (`finalize`, `validate` → `Report`), `provenance.py` y `Domain.from_bbox` (D-011 de SPTC). 30 tests, incluida la regresión de E1. Dos decisiones de diseño, revisables:
   - **Nombres cortos de CMIP** (`tas`, `pr`, `rsds`, `rlds`…) en vez de los de v0.1 (`temperature_2m`…), que quedan como alias.
   - **Acumulaciones como flujo medio del intervalo** (kg m⁻² s⁻¹, W m⁻²), no como cantidad por paso: no dependen del paso de tiempo. Los escritores convierten a lo que pida cada modelo (p. ej. mm/h para CHM).
-- **Siguiente: paso 2** (adaptadores `local` para HRES-MBCn y `era5`).
+- **Paso 2 hecho en lo que no requiere credenciales (22-dic-2026).**
+  - `adapters/local.py`: cualquier NetCDF descrito por un YAML que declara las **unidades reales** (las etiquetas del archivo se ignoran, por H-17). Especificación incluida: `products/hres_mbcn_courard.yaml`. Convierte la grilla 2D regular a `lat`/`lon` 1D y comprueba que `HGT_P0_L1_GST`, repetida en cada paso, no cambie antes de usarla como `orog`. Lleva `t_lapse_rate` como `tas_lapse_rate`: en el archivo es **constante, 0,0063 K/m** [C], no un gradiente estimado.
+  - `adapters/era5.py`: una petición por variable y mes con los días exactos (corrige E6); caché con el área en el nombre (corrige E5); área ajustada hacia afuera a la grilla de 0,25°; `orog` desde el geopotencial invariante; descarga separada de la conversión. Probado con un cliente CDS simulado; **falta la prueba real** (no hay `~/.cdsapirc` en este equipo: M2a-4). ERA5-Land no está cubierto (acumula desde 00 UTC).
+  - `adapters/base.py`: recorte por **solapamiento** de celdas (un dominio más chico que una celda no queda vacío), variables derivadas exactas (HR ↔ punto de rocío, viento por componentes ↔ velocidad y dirección) y una regla común para el ruido negativo de los flujos (cero bajo una tolerancia, contado en la procedencia; más allá, error).
+  - `io.write_intermediate`: valida, escribe NetCDF comprimido y la procedencia `.json`; se niega a escribir un archivo inválido.
+  - **Hallazgo:** `Qsi` de HRES-MBCn tiene 19 valores negativos en 2020-21 en la cabecera (mínimo −0,098 W/m²) [C]. Es ruido; ahora queda registrado.
+  - Resultado: HRES-MBCn en la cabecera (D-011, 5 × 5 celdas con margen), año hidrológico 2020-21, en `outputs/` (fuera de git). Celdas entre 3246 y 4991 m dentro de un recuadro de 10 km: el escalamiento es necesario para FSM2.
+  - 46 tests (incluido uno con el archivo real, que se salta si no está).
+- **Siguiente: paso 4** (escalamiento), antes que el 3 (Open-Meteo), porque es lo que necesita M2a.
 
 ## 6. Decisiones (el usuario, 22-dic-2026)
 

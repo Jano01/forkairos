@@ -39,6 +39,7 @@ def to_canonical(da: xr.DataArray, units: str, interval_s: float | None = None) 
         "mm h-1": (1 / 3600, 0.0), "mm/h": (1 / 3600, 0.0), "mm/hr": (1 / 3600, 0.0),
         "mm d-1": (1 / 86400, 0.0), "mm/day": (1 / 86400, 0.0),
         "%": (1.0, 0.0), "1": (1.0, 0.0), "0-1": (1.0, 0.0),
+        "K m-1": (1.0, 0.0), "C/m": (1.0, 0.0), "degC m-1": (1.0, 0.0), "K km-1": (1e-3, 0.0),
         "degree": (1.0, 0.0), "degrees": (1.0, 0.0), "°": (1.0, 0.0), "m": (1.0, 0.0),
     }
     if u in accum and interval_s is not None:
@@ -56,6 +57,12 @@ def wind_speed_direction(uas: xr.DataArray, vas: xr.DataArray) -> tuple[xr.DataA
     speed = np.hypot(uas, vas)
     direction = (270.0 - np.degrees(np.arctan2(vas, uas))) % 360.0
     return speed, direction
+
+
+def wind_components(speed: xr.DataArray, direction: xr.DataArray) -> tuple[xr.DataArray, xr.DataArray]:
+    """Eastward and northward components from speed and direction (from which it blows)."""
+    rad = np.radians(direction)
+    return -speed * np.sin(rad), -speed * np.cos(rad)
 
 
 def saturation_vapour_pressure(t_k: xr.DataArray) -> xr.DataArray:

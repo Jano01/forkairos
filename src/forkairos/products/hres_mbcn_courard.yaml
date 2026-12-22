@@ -1,0 +1,23 @@
+# ECMWF HRES with MBCn bias correction, prepared by M. Courard (2024), in the CHM 1.4 format.
+# File: forz_ECMWF_ElYeso.nc (md5 d51bd91ebafd690f9e0b8a49ac91991f), 16 x 14 cells of 0.05 deg,
+# hourly, 2014-04-01 to 2023-03-31. See SnowDA7 docs/FORZANTE.md and HALLAZGOS H-17, H-18, H-25.
+product: "ECMWF HRES, MBCn-corrected against CR2MET v2.5 (Courard 2024)"
+reference: "Courard (2024), thesis, section 3.2; MBCn: Cannon (2018), doi:10.1007/s00382-017-3580-6"
+dims: {time: datetime, y: ygrid_0, x: xgrid_0}
+coords: {lat: gridlat_0, lon: gridlon_0}
+orog: HGT_P0_L1_GST          # repeated at every time step in the file; checked constant
+accumulation_label: end      # [H] not documented; assumed end of interval
+notes:
+  - "Temperature and precipitation corrected with MBCn against CR2MET v2.5, calibrated 2013-2020 (H-25)"
+  - "Wind scaled by a month x hour-of-day factor from two stations, applied to the whole grid (H-18)"
+  - "No longwave radiation in this product"
+  - "Time stamps assumed UTC (shortwave peaks near 18 UTC)"
+variables:
+  tas: {source: t, units: degC}
+  hurs: {source: rh, units: "%"}
+  pr: {source: p, units: mm/hr, note: "hourly mean rate; interval labelling assumed end"}
+  sfcWind: {source: u, units: m/s, note: "station-scaled factor applied (H-18)"}
+  sfcWindDir: {source: vw_dir, units: degree, note: "unit label in the file is a non-ASCII degree sign"}
+  ps: {source: press, units: Pa, note: "labelled hPa in the file; values are Pa (H-17)"}
+  rsds: {source: Qsi, units: W m-2}
+  tas_lapse_rate: {source: t_lapse_rate, units: C/m, note: "constant 0.0063 K/m (6.3 K/km) over the whole file"}

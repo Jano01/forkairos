@@ -1,0 +1,165 @@
+"""Adapter for any local NetCDF, described by a small YAML specification.
+
+The specification states the **true** units of each variable. The units written
+in the file are ignored on purpose: products in use carry wrong labels (e.g.
+pressure in Pa labelled ``hPa``, SnowDA7 H-17). Each variable can carry a
+``note`` that ends up in the provenance record.
+
+Example specification::
+
+    product: HRES-MBCn (Courard 2024)
+    dims: {time: datetime, y: ygrid_0, x: xgrid_0}
+    coords: {lat: gridlat_0, lon: gridlon_0}
+    orog: HGT_P0_L1_GST
+    accumulation_label: end        # stamp marks the end of the interval
+    variables:
+      tas: {source: t, units: degC}
+      pr:  {source: p, units: mm/hr}
+      ps:  {source: press, units: Pa, note: "labelled hPa in the file; values are Pa"}
+
+Built-in specifications live in ``forkairos/products/`` and can be named
+without the extension: ``spec="hres_mbcn_courard"``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import xarray as xr
+import yaml
+
+from forkairos import schema
+from forkairos.adapters import base
+from forkairos.domain import Domain
+from forkairos.provenance import Provenance
+from forkairos.units import to_canonical
+
+
+@dataclass
+class VarSpec:
+    source: str
+    units: str
+    interval_s: float | None = None
+    note: str | None = None
+
+
+@dataclass
+class LocalSpec:
+    product: str
+    dims: dict[str, str]                       # time, and lat/lon or y/x
+    variables: dict[str, VarSpec]
+    coords: dict[str, str] = field(default_factory=dict)   # 2D lat/lon names, if any
+    orog: str | None = None
+    orog_file: str | None = None               # separate file holding orog, if needed
+    accumulation_label: str = "end"            # "end" or "start"
+    notes: list[str] = field(default_factory=list)
+    reference: str | None = None
+
+    @classmethod
+    def load(cls, spec: str | Path | dict) -> "LocalSpec":
+        if isinstance(spec, dict):
+            raw = spec
+        else:
+            path = Path(spec)
+            if not path.suffix and not path.exists():
+                path = Path(str(resources.files("forkairos.products") / f"{spec}.yaml"))
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = dict(raw)
+        raw["variables"] = {k: VarSpec(**v) for k, v in raw["variables"].items()}
+        if raw.get("accumulation_label", "end") not in ("end", "start"):
+            raise ValueError("accumulation_label must be 'end' or 'start'")
+        return cls(**raw)
+
+
+_ACCUMULATED = {"pr", "prsn", "rsds", "rlds"}
+
+
+def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain | None = None,
+          start: str | None = None, end: str | None = None,
+          variables: list[str] | None = None, pad_cells: int = 1) -> base.Fetched:
+    """Read a local NetCDF into the intermediate format.
+
+    Parameters
+    ----------
+    path      : the product file.
+    spec      : specification (path, built-in name, dict or :class:`LocalSpec`).
+    domain    : crop to this domain (all cells if None).
+    start/end : time window, inclusive (``"YYYY-MM-DD"`` or full time stamps).
+    variables : canonical variables to keep (all in the spec if None); ``orog`` always.
+    """
+    spec = spec if isinstance(spec, LocalSpec) else LocalSpec.load(spec)
+    path = Path(path)
+    raw = xr.open_dataset(path, decode_times=True)
+
+    tdim = spec.dims["time"]
+    sources = [v.source for v in spec.variables.values()]
+    keep = sources + [c for c in (spec.orog, spec.coords.get("lat"), spec.coords.get("lon")) if c]
+    ds = raw[[v for v in keep if v in raw.variables and v not in raw.dims]]
+    ds = ds.rename({tdim: "time"})
+
+    # Grid: 2D regular -> 1D lat/lon; otherwise rename the 1D dims
+    if "y" in spec.dims:
+        ds = base.regular_latlon(ds, spec.coords["lat"], spec.coords["lon"], spec.dims["y"], spec.dims["x"])
+    else:
+        ds = ds.rename({spec.dims["lat"]: "lat", spec.dims["lon"]: "lon"})
+    ds = base.normalise_lon(ds)
+
+    if start or end:
+        stop = pd.Timestamp(end) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1) \
+            if end and len(end) <= 10 else end
+        ds = ds.sel(time=slice(start, stop))
+        if ds.sizes["time"] == 0:
+            raise ValueError(f"No time steps between {start} and {end} in {path.name}")
+    if domain is not None:
+        ds = base.select_domain(ds, domain, pad_cells=pad_cells)
+
+    out = xr.Dataset(coords={"time": ds["time"], "lat": ds["lat"], "lon": ds["lon"]})
+    prov = Provenance(product=spec.product)
+    prov.add_input(path=path)
+    prov.config = {"adapter": "local", "spec": _spec_dict(spec), "start": start, "end": end,
+                   "domain": repr(domain) if domain else None, "pad_cells": pad_cells}
+    prov.notes.extend(spec.notes)
+
+    for name, vs in spec.variables.items():
+        da = ds[vs.source].astype("float64")
+        interval = vs.interval_s
+        if name in _ACCUMULATED and interval is None and vs.units in ("m", "mm", "kg m-2", "J m-2"):
+            raise ValueError(f"{name}: units {vs.units!r} are accumulated; set interval_s in the spec")
+        out[name] = _no_attrs(to_canonical(da, vs.units, interval_s=interval))
+        if vs.note:
+            prov.notes.append(f"{name} ({vs.source}): {vs.note}")
+
+    if spec.orog:
+        out["orog"] = base.static_from_time(ds[spec.orog]).astype("float64")
+    elif spec.orog_file:
+        orog = xr.open_dataarray(spec.orog_file)
+        out["orog"] = orog.interp_like(out[["lat", "lon"]], method="nearest")
+
+    if spec.accumulation_label == "start":
+        for name in _ACCUMULATED & set(out.data_vars):
+            out[name] = out[name].shift(time=-1)
+        out = out.isel(time=slice(0, -1))
+        prov.notes.append("Accumulated variables shifted to end-of-interval time stamps")
+
+    out = base.clip_small_negatives(out, prov)
+    out = base.complete_derived(out)
+    out = base.keep_canonical(out, variables)
+    out = base.order_dims(out)
+    out = schema.finalize(out, product=spec.product, source_file=path.name,
+                          **({"references": spec.reference} if spec.reference else {}))
+    raw.close()
+    return base.Fetched(out, prov)
+
+
+def _no_attrs(da: xr.DataArray) -> xr.DataArray:
+    da = da.copy()
+    da.attrs = {}
+    return da
+
+
+def _spec_dict(spec: LocalSpec) -> dict[str, Any]:
+    from dataclasses import asdict
+    return asdict(spec)
