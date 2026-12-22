@@ -231,3 +231,28 @@ def test_real_headwaters_200m():
     out, prov = downscale(src, tg, ScalingOptions(rlds_parameterization="crawford_duchon"))
     assert validate(out, require=("tas", "hurs", "pr", "rsds", "rlds", "sfcWind", "ps")).ok
     assert dict(out.sizes) == {"time": 72, "y": 50, "x": 50}
+
+
+# ----------------------------------------------------------------------------- emissivity constants
+def test_emissivity_constant_sets():
+    T, H = xr.DataArray(263.15), xr.DataArray(70.0)
+    k = float(methods.clear_sky_emissivity(T, H, "konzelmann"))
+    g = float(methods.clear_sky_emissivity(T, H, "gubler"))
+    e = 0.70 * float(methods.saturation_vapour_pressure(T))       # Pa
+    assert k == pytest.approx(0.23 + 0.484 * (e / 263.15) ** (1 / 8))
+    assert g == pytest.approx(0.23 + 0.43 * (e / 263.15) ** (1 / 5.7))
+    assert 0.5 < g < k < 0.8                                        # Gubler lower in cold, dry air
+
+
+def test_emissivity_choice_is_recorded_and_used():
+    ds = source(orog=2500.0)
+    t = Target.from_points(lat=[-33.6], lon=[-70.1], elevation=[3500.0])
+    outs = {}
+    for c in ("konzelmann", "gubler"):
+        out, prov = downscale(ds, t, ScalingOptions(clear_sky_emissivity=c))
+        d = {d.variable: d for d in prov.scaling}["rlds"]
+        assert d.parameters["clear_sky_emissivity"] == c
+        outs[c] = out["rlds"]
+    assert not np.allclose(outs["konzelmann"], outs["gubler"])
+    with pytest.raises(ValueError, match="clear_sky_emissivity"):
+        plan(ds, t, ScalingOptions(clear_sky_emissivity="brutsaert"))

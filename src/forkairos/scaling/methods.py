@@ -143,19 +143,30 @@ def horizon_toward(horizon: xr.DataArray, azimuth_sun: xr.DataArray) -> xr.DataA
 
 
 # --------------------------------------------------------------------- longwave
-def clear_sky_emissivity(tas, hurs, a=0.23, b=0.484, m=8.0):
-    """Konzelmann et al. (1994): 0.23 + 0.484 (e/T)^(1/8), e in Pa, T in K."""
+# Clear-sky emissivity eps = a + b (e/T)^(1/m), e in Pa, T in K (Konzelmann et al. 1994 form)
+EMISSIVITY = {
+    # Greenland ice sheet; doi:10.1016/0921-8181(94)90013-2
+    "konzelmann": (0.23, 0.484, 8.0),
+    # recalibrated on Swiss Alpine stations; doi:10.5194/acp-12-5077-2012. Used by TopoSCALE
+    # (Fiddes and Gruber 2014, eq. 1) and TopoPyScale (toposcale_core.LW_X1, LW_X2, e in Pa)
+    "gubler": (0.23, 0.43, 5.7),
+}
+
+
+def clear_sky_emissivity(tas, hurs, constants: str | tuple = "konzelmann"):
+    """a + b (e/T)^(1/m) with e in Pa, T in K; ``constants`` names a set of :data:`EMISSIVITY`."""
+    a, b, m = EMISSIVITY[constants] if isinstance(constants, str) else constants
     e = hurs / 100.0 * saturation_vapour_pressure(tas)
     return a + b * (e / tas) ** (1.0 / m)
 
 
-def longwave_elevation(rlds_s, tas_s, hurs_s, tas_t, hurs_t, svf=1.0):
+def longwave_elevation(rlds_s, tas_s, hurs_s, tas_t, hurs_t, svf=1.0, constants="konzelmann"):
     """TopoSCALE-style: keep the cloud part of the emissivity, recompute the clear-sky
     part and the temperature at the target; sky view factor with terrain emitting as
     a black body at air temperature."""
     eps_all_s = rlds_s / (SIGMA * tas_s ** 4)
-    d_cloud = eps_all_s - clear_sky_emissivity(tas_s, hurs_s)
-    eps_t = (clear_sky_emissivity(tas_t, hurs_t) + d_cloud).clip(0.0, 1.0)
+    d_cloud = eps_all_s - clear_sky_emissivity(tas_s, hurs_s, constants)
+    eps_t = (clear_sky_emissivity(tas_t, hurs_t, constants) + d_cloud).clip(0.0, 1.0)
     sky = eps_t * SIGMA * tas_t ** 4
     return svf * sky + (1.0 - svf) * SIGMA * tas_t ** 4
 
@@ -171,9 +182,9 @@ def cloud_fraction_crawford_duchon(rsds: xr.DataArray, toa: xr.DataArray, z: xr.
     return c.reindex(time=rsds["time"], method="ffill").bfill("time")
 
 
-def longwave_parameterized(tas_t, hurs_t, cloud, svf=1.0):
+def longwave_parameterized(tas_t, hurs_t, cloud, svf=1.0, constants="konzelmann"):
     """All-sky longwave, Crawford and Duchon (1999): eps = c + (1 - c) eps_clear."""
-    eps = cloud + (1.0 - cloud) * clear_sky_emissivity(tas_t, hurs_t)
+    eps = cloud + (1.0 - cloud) * clear_sky_emissivity(tas_t, hurs_t, constants)
     return svf * eps * SIGMA * tas_t ** 4 + (1.0 - svf) * SIGMA * tas_t ** 4
 
 

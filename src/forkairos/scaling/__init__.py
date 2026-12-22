@@ -51,6 +51,7 @@ class ScalingOptions:
     precipitation_gradient: float | None = None   # fraction per 100 m; None = no gradient (default)
     precipitation_remap: str = "bilinear"   # or "conservative", "bilinear_conserving" (see scaling.remap)
     rlds_parameterization: str | None = None      # None = error if the product has no rlds; "crawford_duchon"
+    clear_sky_emissivity: str = "konzelmann"      # or "gubler" (TopoSCALE/TopoPyScale); see methods.EMISSIVITY
     chunk_days: int = 31
 
 
@@ -161,18 +162,23 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
                                    "Erbs diffuse split, incidence angle, horizon shading, sky view factor")
     # longwave
     svf_note = " and sky view factor" if target.has_terrain else ""
+    if opts.clear_sky_emissivity not in methods.EMISSIVITY:
+        raise ValueError(f"clear_sky_emissivity must be one of {sorted(methods.EMISSIVITY)}")
+    eps_params = {"clear_sky_emissivity": opts.clear_sky_emissivity,
+                  "a_b_m": list(methods.EMISSIVITY[opts.clear_sky_emissivity])}
     if "rlds" in present:
         if relief:
             add("rlds", "elevation_emissivity",
-                f"needed: altitude changes T and humidity; clear-sky emissivity recomputed{svf_note}, cloud part kept")
+                f"needed: altitude changes T and humidity; clear-sky emissivity recomputed{svf_note}, cloud part kept",
+                **eps_params)
         else:
             add("rlds", "interpolation", why_flat)
     elif opts.rlds_parameterization == "crawford_duchon":
         if not {"rsds", "tas", "hurs"} <= present:
             raise ValueError("rlds parameterization needs rsds, tas and hurs in the product")
         add("rlds", "crawford_duchon",
-            f"not in the product: daily cloud fraction from the solar ratio, Konzelmann clear sky{svf_note} "
-            "(parameterization chosen by the user)")
+            f"not in the product: daily cloud fraction from the solar ratio, clear sky "
+            f"({opts.clear_sky_emissivity}){svf_note} (parameterization chosen by the user)", **eps_params)
     else:
         add("rlds", "missing", "not in the product and no parameterization chosen: set "
                                 "ScalingOptions.rlds_parameterization (decision SPTC M2a-2)")
@@ -363,10 +369,10 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
     if d is not None:
         if d.method == "elevation_emissivity":
             out["rlds"] = methods.longwave_elevation(interp["rlds"], interp["tas"], interp["hurs"],
-                                                     out["tas"], out["hurs"], svf)
+                                                     out["tas"], out["hurs"], svf, opts.clear_sky_emissivity)
         elif d.method == "crawford_duchon":
             cloud = methods.cloud_fraction_crawford_duchon(interp["rsds"], toa, z_t)
-            out["rlds"] = methods.longwave_parameterized(out["tas"], out["hurs"], cloud, svf)
+            out["rlds"] = methods.longwave_parameterized(out["tas"], out["hurs"], cloud, svf, opts.clear_sky_emissivity)
         elif d.method == "interpolation":
             out["rlds"] = interp["rlds"]
 
