@@ -2,8 +2,9 @@
 
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
-> **Status: v0.2 in development (branch `v2`).** The core (format, checks, provenance) works;
-> adapters, scaling and writers are being rebuilt. v0.1 lives on `main`.
+> **Status: v0.2 in development (branch `v2`).** Core (format, checks, provenance), adapters
+> (local NetCDF, ERA5) and scaling work; model writers and the Open-Meteo adapter are next.
+> v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
 
 ```
@@ -57,6 +58,32 @@ report = validate(ds, require=("tas", "hurs", "pr", "rsds", "rlds", "sfcWind", "
 print(report)          # every error and warning, not just the first
 report.raise_if_errors()
 ```
+
+## Adapters and scaling
+
+```python
+from forkairos import Domain
+from forkairos.adapters import local, era5
+from forkairos.scaling import Target, ScalingOptions, plan, downscale
+from forkairos.io import write_intermediate
+
+domain = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
+fetched = local.fetch("forz_ECMWF_ElYeso.nc", "hres_mbcn_courard", domain, "2020-07-01", "2020-07-31")
+# or: fetched = era5.fetch(domain, "2020-07-01", "2020-07-31")   # needs ~/.cdsapirc
+
+target = Target.from_dem("dem_32719.tif", bounds=(410000, 6281000, 420000, 6291000), resolution=200)
+decisions, diagnostics = plan(fetched.ds, target)       # what would be done, and why
+ds, prov = downscale(fetched.ds, target,
+                     ScalingOptions(rlds_parameterization="crawford_duchon"),  # product has no longwave
+                     provenance=fetched.provenance)
+write_intermediate(ds, "forcing_200m.nc", prov)         # + forcing_200m.nc.json
+```
+
+Per variable, scaling runs only if it is **needed** (the target model does not scale by itself;
+the product is coarser than the target; the target differs in altitude; the variable depends on
+terrain) and **possible** (the inputs exist). Precipitation has no altitude gradient and wind is
+only interpolated unless explicitly configured. Known limitations are listed in
+[`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md).
 
 ## Development
 

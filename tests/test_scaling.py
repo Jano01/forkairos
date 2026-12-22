@@ -1,0 +1,233 @@
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import xarray as xr
+
+from forkairos import Domain, schema, validate
+from forkairos.scaling import ScalingOptions, Target, downscale, methods, plan, solar
+
+DEM = Path("C:/Users/Acer/Desktop/Fase0_Revision-Espacial/fase0_escala/datos/dem/Raster_AP_ElYeso_32719.tif")
+HRES = Path("C:/Users/Acer/Documents/Tesis/Forcings/forz_ECMWF_ElYeso.nc")
+
+
+# ----------------------------------------------------------------------------- fixtures
+def write_dem(path, z, x0=400000.0, y0=6290000.0, res=100.0):
+    import rasterio
+    from rasterio.transform import from_origin
+    with rasterio.open(path, "w", driver="GTiff", height=z.shape[0], width=z.shape[1], count=1,
+                       dtype="float32", crs="EPSG:32719", transform=from_origin(x0, y0, res, res)) as dst:
+        dst.write(z.astype("float32"), 1)
+    return path
+
+
+@pytest.fixture
+def north_plane_dem(tmp_path):
+    """Plane rising towards the south (faces north) with a 20 % slope, 6 x 6 km."""
+    rows = np.arange(60)[:, None]
+    z = 3000.0 + 0.2 * 100.0 * rows + 0 * np.arange(60)[None, :]
+    return write_dem(tmp_path / "plane.tif", z)
+
+
+def source(times=48, orog=3000.0, lapse=None, with_rlds=True):
+    time = pd.date_range("2020-07-01 01:00", periods=times, freq="1h")
+    lat = np.array([-33.70, -33.60, -33.50])
+    lon = np.array([-70.20, -70.10, -70.00])
+    sh = (times, 3, 3)
+    hour = time.hour.to_numpy()[:, None, None]
+    sun = np.clip(np.sin((hour - 11) / 12 * np.pi), 0, None)
+    data = {
+        "tas": 268.0 + 5 * sun + np.zeros(sh),
+        "hurs": np.full(sh, 60.0),
+        "ps": np.full(sh, 70000.0),
+        "pr": np.full(sh, 1e-4),
+        "rsds": 500.0 * sun + np.zeros(sh),
+        "uas": np.full(sh, 3.0), "vas": np.full(sh, -4.0), "sfcWind": np.full(sh, 5.0),
+    }
+    if with_rlds:
+        data["rlds"] = np.full(sh, 230.0)
+    if lapse is not None:
+        data["tas_lapse_rate"] = np.full(sh, lapse)
+    ds = xr.Dataset({k: (("time", "lat", "lon"), v) for k, v in data.items()},
+                    coords={"time": time, "lat": lat, "lon": lon})
+    ds["orog"] = (("lat", "lon"), np.full((3, 3), orog))
+    return schema.finalize(ds, product="synthetic")
+
+
+# ----------------------------------------------------------------------------- solar
+def test_sun_due_north_at_noon_in_santiago():
+    # solar noon at 70.1 W on 20-Mar: 12:00 + 4 min/deg * 70.1 - EoT (about -7.5 min) = ~16:48 UTC.
+    # In the southern hemisphere the sun is then due north.
+    times = pd.DatetimeIndex(["2020-03-20 16:48"])
+    zen, az = solar.position(times, [-33.6], [-70.1])
+    assert np.degrees(zen[0, 0]) == pytest.approx(33.6, abs=1.0)    # equinox: zenith ~ |lat|
+    assert min(np.degrees(az[0, 0]), 360 - np.degrees(az[0, 0])) < 1.5
+
+
+def test_sun_rises_in_the_east():
+    zen, az = solar.position(pd.DatetimeIndex(["2020-03-20 11:00"]), [-33.6], [-70.1])
+    assert 60 < np.degrees(az[0, 0]) < 120
+
+
+def test_night_has_no_toa():
+    t = pd.DatetimeIndex(["2020-07-01 06:00"])   # ~02 local
+    cosz, _, _ = solar.interval_mean_position(t, [-33.6], [-70.1])
+    assert solar.toa_horizontal(t, cosz)[0, 0] == 0.0
+
+
+# ----------------------------------------------------------------------------- methods
+def test_lapse_rate_and_identity():
+    assert methods.lapse_temperature(270.0, 3000.0, 4000.0, 0.0065) == pytest.approx(263.5)
+    assert methods.lapse_temperature(270.0, 3000.0, 3000.0, 0.0065) == pytest.approx(270.0)
+
+
+def test_hypsometric_pressure_drops_about_12_percent_per_km():
+    p = methods.pressure_hypsometric(70000.0, 270.0, 263.5, 3000.0, 4000.0)
+    assert 0.86 < p / 70000.0 < 0.89
+
+
+def test_constant_q_humidity_identity_and_cooling():
+    da = lambda v: xr.DataArray(v)
+    same = methods.humidity_constant_q(da(60.0), da(270.0), da(70000.0), da(270.0), da(70000.0))
+    assert float(same) == pytest.approx(60.0)
+    up = methods.humidity_constant_q(da(60.0), da(270.0), da(70000.0), da(263.5), da(61600.0))
+    assert float(up) > 60.0
+
+
+def test_longwave_identity_without_altitude_change():
+    da = lambda v: xr.DataArray(v)
+    lw = methods.longwave_elevation(da(230.0), da(270.0), da(60.0), da(270.0), da(60.0), 1.0)
+    assert float(lw) == pytest.approx(230.0)
+
+
+def test_longwave_decreases_with_altitude():
+    da = lambda v: xr.DataArray(v)
+    lw = methods.longwave_elevation(da(230.0), da(270.0), da(60.0), da(263.5), da(70.0), 1.0)
+    assert float(lw) < 230.0
+
+
+def test_shortwave_flat_open_terrain_is_unchanged():
+    da = lambda v: xr.DataArray(np.asarray(v, dtype=float))
+    zen = da(np.radians(50.0))
+    out = methods.shortwave_terrain(da(400.0), da(800.0), zen, da(0.0), da(0.0), da(0.0), da(0.0), da(1.0))
+    assert float(out) == pytest.approx(400.0)
+
+
+def test_shortwave_shaded_keeps_only_diffuse():
+    da = lambda v: xr.DataArray(np.asarray(v, dtype=float))
+    zen = da(np.radians(50.0))           # sun 40 deg high, horizon 45 deg in that direction
+    out = methods.shortwave_terrain(da(400.0), da(800.0), zen, da(0.0), da(0.0), da(0.0),
+                                    da(np.radians(45.0)), da(1.0))
+    kt = 0.5
+    fd = 0.9511 - 0.1604 * kt + 4.388 * kt ** 2 - 16.638 * kt ** 3 + 12.336 * kt ** 4
+    assert float(out) == pytest.approx(400.0 * fd)
+
+
+def test_precipitation_factor_is_bounded():
+    f = methods.precipitation_factor(xr.DataArray(3000.0), xr.DataArray(5000.0), 0.08)
+    assert float(f) == pytest.approx(1.5)
+
+
+# ----------------------------------------------------------------------------- target
+def test_target_from_dem_slope_aspect(north_plane_dem):
+    tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
+    ds = tg.ds
+    assert dict(ds.sizes) == {"y": 15, "x": 15, "azimuth": 16}
+    assert np.degrees(float(ds["slope"].median())) == pytest.approx(np.degrees(np.arctan(0.2)), abs=0.5)
+    asp = np.degrees(ds["aspect"].values)
+    assert np.all((asp < 1) | (asp > 359))                    # faces north
+    # uphill (south, az=180) the plane rises: horizon >= slope; downhill (north) open
+    assert float(ds["horizon"].sel(azimuth=np.pi).median()) == pytest.approx(np.arctan(0.2), abs=0.02)
+    assert float(ds["horizon"].sel(azimuth=0.0).max()) == 0.0
+    assert -34 < float(ds["lat"].mean()) < -33
+
+
+def test_target_bounds_must_fit_resolution(north_plane_dem):
+    with pytest.raises(ValueError, match="whole number"):
+        Target.from_dem(str(north_plane_dem), (401000, 6285000, 404050, 6288000), 200)
+
+
+def test_target_outside_dem_fails(north_plane_dem):
+    with pytest.raises(ValueError, match="does not cover"):
+        Target.from_dem(str(north_plane_dem), (450000, 6285000, 451000, 6286000), 200)
+
+
+# ----------------------------------------------------------------------------- plan / downscale
+def test_chm_scales_nothing():
+    tg = Target.from_points([-33.6], [-70.1], [4000.0])
+    decisions, _ = plan(source(), tg, ScalingOptions(model="chm"))
+    assert {d.method for d in decisions} == {"none"}
+
+
+def test_same_altitude_points_only_interpolate():
+    tg = Target.from_points([-33.6, -33.55], [-70.1, -70.05], [3010.0, 2990.0])
+    decisions, diag = plan(source(), tg)
+    m = {d.variable: d.method for d in decisions}
+    assert diag["dz_p90_m"] < 50
+    assert m["tas"] == m["hurs"] == m["ps"] == m["rlds"] == "interpolation"
+    assert m["rsds"] == "interpolation"                  # points have no terrain
+
+
+def test_precipitation_not_scaled_by_default():
+    tg = Target.from_points([-33.6], [-70.1], [4200.0])
+    m = {d.variable: d for d in plan(source(), tg)[0]}
+    assert m["pr"].method == "interpolation" and "H-29" in m["pr"].reason
+
+
+def test_missing_longwave_requires_a_decision():
+    tg = Target.from_points([-33.6], [-70.1], [4200.0])
+    with pytest.raises(ValueError, match="M2a-2"):
+        downscale(source(with_rlds=False), tg)
+
+
+def test_points_identity_at_source_altitude():
+    src = source()
+    tg = Target.from_points([-33.6], [-70.1], [3000.0])
+    out, prov = downscale(src, tg)
+    for v in ("tas", "hurs", "ps", "rlds", "pr", "sfcWind"):
+        np.testing.assert_allclose(out[v].isel(point=0).values,
+                                   src[v].sel(lat=-33.6, lon=-70.1).values, rtol=1e-9)
+    assert len(prov.scaling) > 0
+
+
+def test_points_above_source_are_colder_with_product_lapse_rate():
+    src = source(lapse=0.0063)
+    tg = Target.from_points([-33.6], [-70.1], [4000.0])
+    out, prov = downscale(src, tg)
+    diff = src["tas"].sel(lat=-33.6, lon=-70.1).values - out["tas"].isel(point=0).values
+    np.testing.assert_allclose(diff, 6.3)
+    tas = next(d for d in prov.scaling if d.variable == "tas")
+    assert tas.parameters["lapse_rate"] == "product"
+    assert np.all(out["ps"].values < 70000.0)
+
+
+def test_grid_downscale_is_valid(north_plane_dem):
+    src = source(orog=3500.0)
+    src = src.assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
+    out, prov = downscale(src, tg, ScalingOptions(ratio_min=1.0))
+    rep = validate(out, require=("tas", "hurs", "pr", "rsds", "rlds", "sfcWind", "ps"))
+    assert rep.ok, str(rep)
+    assert out["tas"].dims == ("time", "y", "x")
+    m = {d.variable: d.method for d in prov.scaling}
+    assert m["rsds"] == "terrain" and m["tas"] == "lapse_rate"
+
+
+def test_crawford_duchon_longwave_in_range(north_plane_dem):
+    src = source(orog=3500.0, with_rlds=False)
+    src = src.assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
+    out, _ = downscale(src, tg, ScalingOptions(ratio_min=1.0, rlds_parameterization="crawford_duchon"))
+    assert 100 < float(out["rlds"].min()) < float(out["rlds"].max()) < 400
+
+
+@pytest.mark.skipif(not (DEM.exists() and HRES.exists()), reason="El Yeso data not on this machine")
+def test_real_headwaters_200m():
+    from forkairos.adapters import local
+    d = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
+    src = local.fetch(HRES, "hres_mbcn_courard", d, "2020-07-01", "2020-07-03").ds
+    tg = Target.from_dem(str(DEM), (410000, 6281000, 420000, 6291000), 200)
+    out, prov = downscale(src, tg, ScalingOptions(rlds_parameterization="crawford_duchon"))
+    assert validate(out, require=("tas", "hurs", "pr", "rsds", "rlds", "sfcWind", "ps")).ok
+    assert dict(out.sizes) == {"time": 72, "y": 50, "x": 50}

@@ -1,0 +1,157 @@
+"""Physical scaling methods, one per variable. All inputs and outputs in canonical units.
+
+``*_s`` = value of the source field interpolated to the target (at the source
+cell altitude ``z_s``); ``*_t`` = value at the target altitude ``z_t``.
+
+References (DOIs to verify before citing, as the projects require):
+- Erbs, Klein and Duffie (1982), Solar Energy 28, 293-302 (diffuse fraction).
+- Konzelmann et al. (1994), Global and Planetary Change 9, 143-164 (clear-sky emissivity).
+- Fiddes and Gruber (2014), GMD 7, 387-405, doi:10.5194/gmd-7-387-2014 (TopoSCALE:
+  longwave scaled through the clear-sky emissivity, cloud term kept).
+- Crawford and Duchon (1999), J. Appl. Meteor. 38, 474-480 (cloud fraction from solar ratio).
+- Allen et al. (1998), FAO-56, eq. 37 (clear-sky shortwave, 0.75 + 2e-5 z).
+"""
+from __future__ import annotations
+
+import numpy as np
+import xarray as xr
+
+from forkairos.units import saturation_vapour_pressure
+
+G0 = 9.80665       # m s-2
+R_D = 287.05       # J kg-1 K-1
+SIGMA = 5.670374e-8  # W m-2 K-4
+
+
+# --------------------------------------------------------------------- temperature
+def lapse_temperature(tas_s, z_s, z_t, gamma):
+    """tas_t = tas_s - gamma * (z_t - z_s); gamma in K m-1, positive when cooling with height."""
+    return tas_s - gamma * (z_t - z_s)
+
+
+def local_lapse_rate(tas: xr.DataArray, orog: xr.DataArray, dims: tuple[str, ...],
+                     bounds: tuple[float, float] = (-0.005, 0.0098)) -> xr.DataArray:
+    """Lapse rate estimated from the product itself: least squares of tas on orog among
+    the source cells, at each time step, clipped to ``bounds`` (K m-1)."""
+    z = orog - orog.mean(dims)
+    t = tas - tas.mean(dims)
+    slope = (t * z).sum(dims) / (z ** 2).sum(dims)
+    return (-slope).clip(*bounds)
+
+
+# --------------------------------------------------------------------- pressure
+def pressure_hypsometric(ps_s, tas_s, tas_t, z_s, z_t):
+    """Hypsometric equation with the mean of the two temperatures."""
+    t_mean = 0.5 * (tas_s + tas_t)
+    return ps_s * np.exp(-G0 * (z_t - z_s) / (R_D * t_mean))
+
+
+def pressure_standard_atmosphere(z_t):
+    """ICAO standard atmosphere (troposphere), in Pa."""
+    return 101325.0 * (1.0 - 2.25577e-5 * z_t) ** 5.25588
+
+
+# --------------------------------------------------------------------- humidity
+def humidity_constant_q(hurs_s, tas_s, ps_s, tas_t, ps_t):
+    """Relative humidity at the target keeping specific humidity constant.
+
+    Vapour pressure scales with total pressure (e_t = e_s * p_t / p_s); capped at 100 %.
+    """
+    e_s = hurs_s / 100.0 * saturation_vapour_pressure(tas_s)
+    e_t = e_s * ps_t / ps_s
+    return (100.0 * e_t / saturation_vapour_pressure(tas_t)).clip(0.0, 100.0)
+
+
+# --------------------------------------------------------------------- shortwave
+def diffuse_fraction_erbs(kt):
+    kt = np.clip(kt, 0.0, 1.0)
+    mid = 0.9511 - 0.1604 * kt + 4.388 * kt ** 2 - 16.638 * kt ** 3 + 12.336 * kt ** 4
+    return xr.where(kt <= 0.22, 1.0 - 0.09 * kt, xr.where(kt <= 0.80, mid, 0.165))
+
+
+def shortwave_terrain(rsds_s, toa, zenith, azimuth, slope, aspect, horizon_at_sun, svf,
+                      min_sun_elevation=np.radians(2.0), max_ratio=5.0):
+    """Shortwave on the tilted, shaded target surface from horizontal shortwave.
+
+    1. Clearness index kt = rsds / TOA; diffuse fraction from Erbs et al. (1982).
+    2. Direct beam: scaled by cos(incidence)/cos(zenith), zero when the sun is
+       below the local horizon; all diffuse when the sun is below
+       ``min_sun_elevation`` (the ratio is unstable there).
+    3. Diffuse: isotropic, scaled by the sky view factor. Terrain-reflected
+       radiation is neglected (stated approximation).
+
+    ``zenith``/``azimuth`` at the interval midpoint; ``horizon_at_sun`` is the
+    horizon angle in the sun's direction.
+    """
+    kt = xr.where(toa > 1.0, rsds_s / toa.where(toa > 1.0), 0.0)
+    fd = diffuse_fraction_erbs(kt)
+    sun_elev = np.pi / 2 - zenith
+    low_sun = sun_elev < min_sun_elevation
+    fd = xr.where(low_sun, 1.0, fd)
+    diffuse_h = fd * rsds_s
+    direct_h = rsds_s - diffuse_h
+
+    cos_z = np.cos(zenith)
+    cos_i = np.cos(slope) * cos_z + np.sin(slope) * np.sin(zenith) * np.cos(azimuth - aspect)
+    ratio = xr.where(low_sun, 0.0, (np.maximum(cos_i, 0.0) / cos_z.where(~low_sun)).clip(0.0, max_ratio))
+    lit = sun_elev > horizon_at_sun
+    return direct_h * ratio * lit + diffuse_h * svf
+
+
+def horizon_toward(horizon: xr.DataArray, azimuth_sun: xr.DataArray) -> xr.DataArray:
+    """Horizon angle in the direction of the sun, linear between the traced azimuths.
+
+    ``horizon`` has dims ``(azimuth, *spatial)``; ``azimuth_sun`` has ``(time, *spatial)``.
+    """
+    spatial = [d for d in horizon.dims if d != "azimuth"]
+    sun = azimuth_sun.transpose("time", *spatial)
+    n = horizon.sizes["azimuth"]
+    pos = (sun.values % (2 * np.pi)) / (2 * np.pi / n)
+    i0 = np.floor(pos).astype(int) % n
+    w = pos - np.floor(pos)
+    h = np.broadcast_to(horizon.transpose("azimuth", *spatial).values[None],
+                        (pos.shape[0], n) + pos.shape[1:])
+    v0 = np.take_along_axis(h, i0[:, None], axis=1)[:, 0]
+    v1 = np.take_along_axis(h, ((i0 + 1) % n)[:, None], axis=1)[:, 0]
+    return sun.copy(data=(1 - w) * v0 + w * v1)
+
+
+# --------------------------------------------------------------------- longwave
+def clear_sky_emissivity(tas, hurs, a=0.23, b=0.484, m=8.0):
+    """Konzelmann et al. (1994): 0.23 + 0.484 (e/T)^(1/8), e in Pa, T in K."""
+    e = hurs / 100.0 * saturation_vapour_pressure(tas)
+    return a + b * (e / tas) ** (1.0 / m)
+
+
+def longwave_elevation(rlds_s, tas_s, hurs_s, tas_t, hurs_t, svf=1.0):
+    """TopoSCALE-style: keep the cloud part of the emissivity, recompute the clear-sky
+    part and the temperature at the target; sky view factor with terrain emitting as
+    a black body at air temperature."""
+    eps_all_s = rlds_s / (SIGMA * tas_s ** 4)
+    d_cloud = eps_all_s - clear_sky_emissivity(tas_s, hurs_s)
+    eps_t = (clear_sky_emissivity(tas_t, hurs_t) + d_cloud).clip(0.0, 1.0)
+    sky = eps_t * SIGMA * tas_t ** 4
+    return svf * sky + (1.0 - svf) * SIGMA * tas_t ** 4
+
+
+def cloud_fraction_crawford_duchon(rsds: xr.DataArray, toa: xr.DataArray, z: xr.DataArray,
+                                   min_toa_daily: float = 20.0) -> xr.DataArray:
+    """Daily cloud fraction 1 - S/S_clear, S_clear = (0.75 + 2e-5 z) * TOA (FAO-56),
+    applied to every hour of the day. Days with almost no sun get the neighbours' value."""
+    s = rsds.resample(time="1D").mean()
+    s0 = toa.resample(time="1D").mean() * (0.75 + 2e-5 * z)
+    c = (1.0 - s / s0).where(s0 > min_toa_daily * 0.75).clip(0.0, 1.0)
+    c = c.interpolate_na("time").ffill("time").bfill("time")
+    return c.reindex(time=rsds["time"], method="ffill").bfill("time")
+
+
+def longwave_parameterized(tas_t, hurs_t, cloud, svf=1.0):
+    """All-sky longwave, Crawford and Duchon (1999): eps = c + (1 - c) eps_clear."""
+    eps = cloud + (1.0 - cloud) * clear_sky_emissivity(tas_t, hurs_t)
+    return svf * eps * SIGMA * tas_t ** 4 + (1.0 - svf) * SIGMA * tas_t ** 4
+
+
+# --------------------------------------------------------------------- precipitation
+def precipitation_factor(z_s, z_t, fraction_per_100m, bounds=(0.5, 1.5)):
+    """Multiplicative factor 1 + f * (z_t - z_s)/100, clipped to ``bounds`` (as CHM p_lapse)."""
+    return (1.0 + fraction_per_100m * (z_t - z_s) / 100.0).clip(*bounds)

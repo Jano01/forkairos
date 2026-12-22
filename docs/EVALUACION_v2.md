@@ -146,7 +146,21 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
   - **Hallazgo:** `Qsi` de HRES-MBCn tiene 19 valores negativos en 2020-21 en la cabecera (mínimo −0,098 W/m²) [C]. Es ruido; ahora queda registrado.
   - Resultado: HRES-MBCn en la cabecera (D-011, 5 × 5 celdas con margen), año hidrológico 2020-21, en `outputs/` (fuera de git). Celdas entre 3246 y 4991 m dentro de un recuadro de 10 km: el escalamiento es necesario para FSM2.
   - 46 tests (incluido uno con el archivo real, que se salta si no está).
-- **Siguiente: paso 4** (escalamiento), antes que el 3 (Open-Meteo), porque es lo que necesita M2a.
+- **Paso 4 hecho, primera versión (22-dic-2026).** Módulo `scaling/`:
+  - `target.py`: destino como grilla desde un DEM (promedio a la resolución pedida; pendiente, orientación, horizonte en 16 azimuts trazado con un margen de 5 km, factor de cielo visible) o como puntos (estaciones, sin terreno).
+  - `__init__.py`: `plan` decide por variable si hace falta y si se puede, con los diagnósticos que usa (cociente de resolución, p90 de |dz|, pendiente mediana, horizonte máximo); `downscale` aplica el plan por bloques de 31 días y deja cada decisión, con su motivo, en la procedencia. Con `model="chm"` no se escala nada.
+  - `methods.py`: T por gradiente (del producto, fijo o regresión local entre celdas); presión hipsométrica (o atmósfera estándar si el producto no la trae); HR conservando la humedad específica; SW con separación directa/difusa de Erbs, ángulo de incidencia, sombra de horizonte y factor de cielo visible; LW del producto ajustada por emisividad de cielo despejado (Konzelmann) al estilo TopoSCALE, o parametrizada (Crawford y Duchon) **solo si el usuario la elige**; P sin gradiente por defecto; viento solo interpolado.
+  - **Resultado con datos reales** (HRES-MBCn, julio de 2020, cabecera a 200 m, 50 × 50 celdas, `outputs/`): T baja 1,6 K en promedio (la grilla queda ~250 m sobre las celdas del producto); SW media de julio 149 W/m² en laderas norte, 96 en terreno plano y 56 en laderas sur; LW parametrizada media 225 W/m² (p5-p95: 177-271). Tarda 3,3 s por mes.
+  - 69 tests (identidades: sin cambio de altura no cambia nada; terreno plano y abierto no cambia la SW; un plano conocido da su pendiente, orientación y horizonte).
+  - **Limitaciones declaradas** (en la procedencia y aquí):
+    1. **La interpolación bilineal no conserva la masa:** la precipitación de julio en la cabecera pasa de 163,1 a 158,9 mm (−2,6 %) solo por interpolar. Alternativa para después: remapeo conservativo por área (EASYMORE o propio).
+    2. El horizonte se traza sobre el DEM ya promediado a 200 m: subestima el relieve fino.
+    3. El factor de cielo visible es el de una superficie horizontal (media de cos² del horizonte); no hay radiación reflejada por el terreno.
+    4. Con HRES-MBCn el gradiente de T es la constante del archivo (6,3 K/km): reparte la temperatura con la altura, pero no corrige el sesgo cálido de las tormentas (H-32).
+    5. La nubosidad de Crawford y Duchon es diaria; de noche hereda la del día.
+    6. Constantes de Konzelmann originales (0,23; 0,484; 1/8). TopoSCALE usa una calibración distinta [T: verificar y decidir].
+  - **Decisión pendiente (M2a-2):** cómo tratar la LW de HRES-MBCn. El código no elige: si el producto no la trae, `downscale` se detiene y pide `rlds_parameterization`.
+- **Siguiente:** paso 5 (escritores para FSM2/MuSA y CHM 1.5), o el paso 3 (Open-Meteo), según se decida.
 
 ## 6. Decisiones (el usuario, 22-dic-2026)
 
@@ -193,3 +207,4 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
 - Filhol, S. et al. (2023). TopoPyScale. Journal of Open Source Software 8(86), 5059. doi:10.21105/joss.05059 [T]
 - Knoben, W. J. M. et al. (2022). CWARHM. Water Resources Research. doi:10.1029/2021WR031753 [C en SnowDA7]
 - Liston, G. E. y Elder, K. (2006). MicroMet. Journal of Hydrometeorology 7, 217-234. doi:10.1175/JHM486.1 [T]
+- Usadas en `scaling/methods.py`, DOI por buscar y verificar [T]: Erbs, Klein y Duffie (1982), Solar Energy 28, 293-302 (fracción difusa); Konzelmann et al. (1994), Global and Planetary Change 9, 143-164 (emisividad de cielo despejado); Crawford y Duchon (1999), J. Appl. Meteor. 38, 474-480 (nubosidad desde la razón solar); Allen et al. (1998), FAO-56, ec. 37 (SW de cielo despejado); Spencer (1971) e Iqbal (1983) (geometría solar); Alduchov y Eskridge (1996), J. Appl. Meteor. 35, 601-609 (presión de vapor, en `units.py`); Hersbach et al. (2020), QJRMS, doi:10.1002/qj.3803 (ERA5).
