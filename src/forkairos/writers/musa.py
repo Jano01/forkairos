@@ -12,7 +12,13 @@ What MuSA expects (``config.py``, ``modules/fsm_tools.py``, ``internal_fns.py``)
   hold nothing else (the DEM goes elsewhere).
 
 Time stamps are written as they are in forkairos (end of the averaging
-interval). [T] Check against the FSM2 driving convention before the first run.
+interval). Checked against MuSA v2.5.1 and its FSM2 (22-dec-2026): MuSA ignores
+the NetCDF time and labels row i as ``date_ini + i*dt``; FSM2 applies each row
+over one step and outputs the state with the row's label, i.e. the state at the
+end of the interval the fluxes average. With SWPART=0 (fixed in MuSA's
+``compil_base.sh``) FSM2 does not use the clock at all. So no shift is needed;
+``date_ini`` must be the first forkairos time stamp (e.g. 01:00 for a run from
+00:00), which the writer reports.
 """
 from __future__ import annotations
 

@@ -27,7 +27,7 @@ VARS = {
     "sfcWindDir": ("vw_dir", "wind_from_direction", "degree", 1.0, 0.0),
     "ps": ("press", "surface_air_pressure", "Pa", 1.0, 0.0),
     "rsds": ("Qsi", "surface_downwelling_shortwave_flux", "W m-2", 1.0, 0.0),
-    # [T] name and standard_name of incoming longwave to verify in CHM's iLWR module
+    # Qli: checked in CHM (develop, 22-dec-2026), read by Longwave_from_obs and lw_no_lapse
     "rlds": ("Qli", "surface_downwelling_longwave_flux", "W m-2", 1.0, 0.0),
     "tas_lapse_rate": ("t_lapse_rate", "air_temperature_lapse_rate", "C/m", 1.0, 0.0),
 }
@@ -64,7 +64,11 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
         else:
             provenance.notes.append("No t_lapse_rate written: Dist_tlapse needs it (use t_no_lapse or pass lapse_rate)")
     if "rlds" not in ds:
-        provenance.notes.append("No Qli: CHM must parameterize incoming longwave itself")
+        provenance.notes.append("No Qli: CHM must parameterize incoming longwave itself (e.g. Sicart_ilwr)")
+    else:
+        provenance.notes.append(
+            "Qli is read only by CHM's Longwave_from_obs (adds its own altitude correction, 2.8 W m-2 per "
+            "100 m, Marty et al. 2002, doi:10.1007/s007040200019) or lw_no_lapse; with Sicart_ilwr it is ignored")
 
     z = ds["orog"].broadcast_like(ds["tas"]).transpose("time", "lat", "lon")
     out["z"] = z.copy()
