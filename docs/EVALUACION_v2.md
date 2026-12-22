@@ -153,7 +153,7 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
   - **Resultado con datos reales** (HRES-MBCn, julio de 2020, cabecera a 200 m, 50 × 50 celdas, `outputs/`): T baja 1,6 K en promedio (la grilla queda ~250 m sobre las celdas del producto); SW media de julio 149 W/m² en laderas norte, 96 en terreno plano y 56 en laderas sur; LW parametrizada media 225 W/m² (p5-p95: 177-271). Tarda 3,3 s por mes.
   - 69 tests (identidades: sin cambio de altura no cambia nada; terreno plano y abierto no cambia la SW; un plano conocido da su pendiente, orientación y horizonte).
   - **Limitaciones declaradas** (en la procedencia y aquí):
-    1. **La interpolación bilineal no conserva la masa:** la precipitación de julio en la cabecera pasa de 163,1 a 158,9 mm (−2,6 %) solo por interpolar. Alternativa para después: remapeo conservativo por área (EASYMORE o propio).
+    1. **La interpolación bilineal no conserva la masa exactamente.** *Corregido el 22-dic-2026:* el −2,6 % (163,1 → 158,9 mm) que se anotó aquí comparaba contra la media de las 5 × 5 celdas del producto, margen incluido, no contra la precipitación que cae sobre el destino. Medida con las áreas de solapamiento, la pérdida es **−0,2 %** (159,21 → 158,89 mm). Ver el remapeo, más abajo.
     2. El horizonte se traza sobre el DEM ya promediado a 200 m: subestima el relieve fino.
     3. El factor de cielo visible es el de una superficie horizontal (media de cos² del horizonte); no hay radiación reflejada por el terreno.
     4. Con HRES-MBCn el gradiente de T es la constante del archivo (6,3 K/km): reparte la temperatura con la altura, pero no corrige el sesgo cálido de las tormentas (H-32).
@@ -191,7 +191,22 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
   - **No aplica a HRES-MBCn,** que no trae niveles de presión: para el producto base de SPTC sigue el gradiente del archivo.
   - **Pendiente:** la validación cruzada con TopoPyScale. Necesita archivos ERA5 `PLEV*`/`SURF*` del CDS, o sea credenciales (M2a-4).
   - 101 tests (perfil lineal sintético reproducido exacto, extrapolación, niveles desordenados, plan y adaptadores simulados; uno real contra la API, marcado `network`).
-- **Siguiente:** la comparación con estaciones (criterio (c) de M2a; falta saber dónde están los datos), la prueba real de ERA5 en el CDS y la validación cruzada con TopoPyScale cuando haya credenciales, el adaptador de ERA5-Land del CDS y el remapeo conservativo de la precipitación.
+- **Remapeo de la precipitación (22-dic-2026).** `scaling/remap.py`: matriz de áreas de solapamiento exactas entre las celdas del producto (bordes densificados y proyectados al CRS del destino) y las del destino. Sobre esa matriz hay dos métodos que conservan la masa:
+  - `conservative`: promedio ponderado por área, constante por tramos.
+  - `bilinear_conserving`: la bilineal reescalada por celda del producto, para que cada celda conserve su media. Conserva la masa exacta sobre el destino.
+  - **Resultado con datos reales** (HRES-MBCn, julio de 2020, cabecera a 200 m) [C]:
+
+    | Método | P sobre el destino | Razón de masa | Rango por celda | Salto máximo entre celdas vecinas |
+    |---|---|---|---|---|
+    | Producto (referencia) | 159,21 mm | 1 | | |
+    | Bilineal | 158,89 mm | 0,9980 | 141-180 mm | 1,2 mm |
+    | `conservative` | 159,21 mm | 1,0000 | 146-180 mm | 34,1 mm |
+    | `bilinear_conserving` | 159,21 mm | 1,0000 | 137-197 mm | 16,6 mm |
+
+  - **Decisión de diseño [P]:** la bilineal queda por defecto. Pierde 0,2 % y es suave; los métodos conservativos introducen saltos artificiales de 10-20 % en los bordes de las celdas del producto, que pasarían al SWE. Para que la pérdida quede medida y no supuesta, toda grilla de destino registra en la procedencia `mass_ratio` (destino / producto, antes de cualquier gradiente) y las celdas que quedan fuera del producto. Los otros dos métodos se eligen con `ScalingOptions(precipitation_remap=...)`. Si en otro producto o dominio la razón se aleja de 1, el registro lo muestra.
+  - 108 tests (masa exacta de los dos métodos conservativos, campo uniforme sin cambio, razón registrada de la bilineal, los puntos siguen con la bilineal).
+- **Estaciones: fuera del alcance de forkairos (22-dic-2026, conversado con el usuario).** Comparar con estaciones valida un producto en un lugar, no la herramienta: es tarea de SPTC (criterio (c) de M2a, decisión M2a-5) o de la tesis. forkairos ya ofrece el puente: `Target.from_points` escala cualquier producto a las coordenadas de las estaciones. Vías para conseguir los datos, de la más rápida a la más lenta: M. Courard, el Explorador Climático del CR2 o la DGA.
+- **Siguiente:** la prueba real de ERA5 en el CDS y la validación cruzada con TopoPyScale (el usuario cree tener cuenta; faltan `~/.cdsapirc`, aceptar las licencias e instalar `cdsapi`), y el adaptador de ERA5-Land del CDS.
 
 ## 6. Decisiones (el usuario, 22-dic-2026)
 

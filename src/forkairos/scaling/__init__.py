@@ -28,7 +28,7 @@ import xarray as xr
 
 from forkairos import schema
 from forkairos.provenance import Provenance, ScalingDecision
-from forkairos.scaling import methods, solar
+from forkairos.scaling import methods, remap, solar
 from forkairos.scaling.target import Target
 from forkairos.units import dewpoint_from_relative_humidity, wind_speed_direction
 from forkairos.vocabulary import PRESSURE_LEVEL
@@ -49,6 +49,7 @@ class ScalingOptions:
                                             # "product", "local", or K/m
     fixed_lapse_rate: float = 0.0065        # K m-1, used by "auto" when the product gives none
     precipitation_gradient: float | None = None   # fraction per 100 m; None = no gradient (default)
+    precipitation_remap: str = "bilinear"   # or "conservative", "bilinear_conserving" (see scaling.remap)
     rlds_parameterization: str | None = None      # None = error if the product has no rlds; "crawford_duchon"
     chunk_days: int = 31
 
@@ -178,10 +179,13 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
     # precipitation
     for v in ("pr", "prsn"):
         if v in present:
+            remap, why_remap = _remap_choice(src, target, opts)
             if opts.precipitation_gradient is not None and relief:
-                add(v, "gradient", "chosen by the user", fraction_per_100m=opts.precipitation_gradient)
+                add(v, "gradient", f"chosen by the user; {why_remap}",
+                    fraction_per_100m=opts.precipitation_gradient, remap=remap)
             else:
-                add(v, "interpolation", "no reliable altitude dependence by default (SnowDA7 H-29)")
+                add(v, "interpolation", f"no reliable altitude dependence by default (SnowDA7 H-29); {why_remap}",
+                    remap=remap)
     # wind and clouds
     for v in ("sfcWind", "sfcWindDir", "uas", "vas"):
         if v in present:
@@ -189,6 +193,23 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
     if "clt" in present:
         add("clt", "interpolation", "no altitude dependence assumed")
     return decisions, diag
+
+
+def _remap_choice(src: xr.Dataset, target: Target, opts: ScalingOptions) -> tuple[str, str]:
+    choice = opts.precipitation_remap
+    if choice not in remap.METHODS:
+        raise ValueError(f"precipitation_remap must be one of {remap.METHODS}")
+    if choice == "bilinear":
+        return "bilinear", ("bilinear horizontal interpolation (smooth; does not conserve mass exactly, "
+                            "the ratio is recorded when the target is a grid)")
+    if target.kind != "grid":
+        return "bilinear", "bilinear to the points: mass conservation needs target cells with an area"
+    if not {"lat", "lon"} <= set(src.dims) or src.sizes["lat"] < 2 or src.sizes["lon"] < 2:
+        return "bilinear", "bilinear: mass-conserving remap needs a regular lat/lon source of at least 2 x 2 cells"
+    if choice == "conservative":
+        return "conservative", "area-weighted remap from the source cells (conserves mass; piecewise constant)"
+    return "bilinear_conserving", ("bilinear rescaled per source cell so each cell keeps its mean "
+                                   "(conserves mass over the target)")
 
 
 def _lapse_choice(src: xr.Dataset, opts: ScalingOptions) -> tuple[str | float, str]:
@@ -235,9 +256,25 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
     times = pd.DatetimeIndex(src["time"].values)
     day_index = (times - times[0]).days // opts.chunk_days
     how["_n_time"] = len(times)
+    precip = [v for v in ("pr", "prsn") if v in how and how[v].method != "none"]
+    if precip and target.kind == "grid":
+        try:
+            how["_overlap"] = remap.overlap(src, target)
+        except ValueError:           # source not a regular lat/lon grid of 2 x 2 cells or more
+            if any(how[v].parameters.get("remap") != "bilinear" for v in precip):
+                raise
+        if "_overlap" in how:
+            cov = how["_overlap"].covered
+            for v in precip:
+                how[v].parameters["target_cells_partly_outside_source"] = int((cov < 1 - 1e-6).sum())
+                how[v].parameters["_mass"] = [0.0, 0.0]
     parts = [_apply(src.isel(time=np.where(day_index == k)[0]), target, how, opts)
              for k in np.unique(day_index)]
     out = xr.concat(parts, dim="time")
+    for d in decisions:
+        m = d.parameters.pop("_mass", None)
+        if m is not None and m[1] > 0:
+            d.parameters["mass_ratio"] = round(m[0] / m[1], 6)   # target / source, before any gradient
 
     out = out.assign_coords({c: target.ds[c] for c in target.ds.coords if c != "azimuth"})
     out["orog"] = target.ds["elevation"]
@@ -335,11 +372,27 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
 
     for v in ("pr", "prsn"):
         if v in interp:
-            if how[v].method == "gradient":
-                f = methods.precipitation_factor(z_s, z_t, how[v].parameters["fraction_per_100m"])
-                out[v] = interp[v] * f
+            kind = how[v].parameters.get("remap", "bilinear")
+            if kind == "bilinear":
+                h = interp[v]
             else:
-                out[v] = interp[v]
+                ov = how["_overlap"]
+                if kind == "conservative":
+                    vals = remap.conservative(src[v], ov)
+                else:
+                    vals, fb = remap.bilinear_conserving(src[v], interp[v], ov)
+                    p = how[v].parameters
+                    p["fallback_fraction"] = round(p.get("fallback_fraction", 0.0)
+                                                   + fb * src.sizes["time"] / how["_n_time"], 6)
+                h = interp[v].copy(data=vals) if interp[v].dims == ("time", "y", "x") else \
+                    xr.DataArray(vals, dims=("time", "y", "x"), coords={"time": src["time"]})
+            if "_mass" in how[v].parameters:
+                ov = how["_overlap"]
+                how[v].parameters["_mass"][0] += float(remap.mass(h.transpose("time", "y", "x").values, ov).sum())
+                how[v].parameters["_mass"][1] += float(remap.source_mass(src[v], ov).sum())
+            if how[v].method == "gradient":
+                h = h * methods.precipitation_factor(z_s, z_t, how[v].parameters["fraction_per_100m"])
+            out[v] = h
 
     if "uas" in interp and "vas" in interp:
         out["uas"], out["vas"] = interp["uas"], interp["vas"]

@@ -103,7 +103,12 @@ With pressure levels (`era5.fetch(..., pressure_levels=[700, 600, 500])`, or an 
 forecast model), temperature and humidity are interpolated in height between the levels around
 each target cell (TopoSCALE, Fiddes and Gruber 2014,
 [doi:10.5194/gmd-7-387-2014](https://doi.org/10.5194/gmd-7-387-2014)). This gives free-atmosphere
-values: no surface inversions or boundary layer. Known limitations are listed in
+values: no surface inversions or boundary layer.
+
+Precipitation is interpolated bilinearly by default (smooth). The mass ratio between target and
+source (from exact cell overlaps) is recorded in the provenance. Mass-conserving alternatives:
+`ScalingOptions(precipitation_remap="conservative")` (area-weighted, piecewise constant) or
+`"bilinear_conserving"` (bilinear rescaled so that each source cell keeps its mean). Known limitations are listed in
 [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md).
 
 ## Development
