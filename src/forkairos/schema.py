@@ -1,0 +1,174 @@
+"""The forkairos intermediate format: how to build it and how to check it.
+
+An intermediate dataset is what every adapter returns and every scaling step
+and writer accepts:
+
+- dimensions ``time`` plus either ``(lat, lon)`` (regular geographic grid),
+  ``(y, x)`` (projected grid, with 2D ``lat``/``lon`` coordinates) or ``point``;
+- variables from :mod:`forkairos.vocabulary`, in canonical units, with CF
+  attributes;
+- static ``orog``: altitude of each source cell, required for any scaling;
+- global attributes ``forkairos_format``, ``product`` and ``Conventions``.
+
+:func:`validate` returns a :class:`Report` instead of failing on the first
+problem, so that a caller (or a future interface) can show everything at once.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+from forkairos import vocabulary
+
+FORMAT_VERSION = "1"
+SPATIAL_LAYOUTS = (("lat", "lon"), ("y", "x"), ("point",))
+
+
+@dataclass
+class Issue:
+    level: str          # "error" or "warning"
+    variable: str | None
+    message: str
+
+    def __str__(self) -> str:
+        where = f"[{self.variable}] " if self.variable else ""
+        return f"{self.level.upper()}: {where}{self.message}"
+
+
+@dataclass
+class Report:
+    issues: list[Issue] = field(default_factory=list)
+    time_step: pd.Timedelta | None = None
+
+    def add(self, level: str, variable: str | None, message: str) -> None:
+        self.issues.append(Issue(level, variable, message))
+
+    @property
+    def errors(self) -> list[Issue]:
+        return [i for i in self.issues if i.level == "error"]
+
+    @property
+    def warnings(self) -> list[Issue]:
+        return [i for i in self.issues if i.level == "warning"]
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+    def raise_if_errors(self) -> None:
+        if self.errors:
+            raise ValueError("Invalid forkairos dataset:\n" + "\n".join(map(str, self.errors)))
+
+    def __str__(self) -> str:
+        if not self.issues:
+            return "OK: no issues"
+        return "\n".join(map(str, self.issues))
+
+
+def spatial_dims(ds: xr.Dataset) -> tuple[str, ...]:
+    for layout in SPATIAL_LAYOUTS:
+        if all(d in ds.dims for d in layout):
+            return layout
+    raise ValueError(f"No spatial layout found in dims {tuple(ds.dims)}; expected one of {SPATIAL_LAYOUTS}")
+
+
+def finalize(ds: xr.Dataset, product: str, **global_attrs: str) -> xr.Dataset:
+    """Set canonical CF attributes on every known variable and the global attributes.
+
+    Does not convert anything: values must already be in canonical units.
+    """
+    ds = ds.copy()
+    for name in ds.data_vars:
+        if name in vocabulary.VARIABLES:
+            ds[name].attrs = vocabulary.VARIABLES[name].attrs()
+    if "lat" in ds.coords:
+        ds["lat"].attrs = {"standard_name": "latitude", "units": "degrees_north"}
+    if "lon" in ds.coords:
+        ds["lon"].attrs = {"standard_name": "longitude", "units": "degrees_east"}
+    if "time" in ds.coords:
+        ds["time"].attrs = {"standard_name": "time", "axis": "T"}
+    ds.attrs = {
+        "Conventions": "CF-1.8",
+        "forkairos_format": FORMAT_VERSION,
+        "product": product,
+        **{k: str(v) for k, v in global_attrs.items()},
+    }
+    return ds
+
+
+def validate(ds: xr.Dataset, require: tuple[str, ...] = ()) -> Report:
+    """Check structure, metadata, units and physical ranges of an intermediate dataset.
+
+    Parameters
+    ----------
+    require : variable names that must be present (e.g. ``vocabulary.SNOW_MODEL_CORE``).
+    """
+    rep = Report()
+
+    # Structure
+    try:
+        sdims = spatial_dims(ds)
+    except ValueError as exc:
+        rep.add("error", None, str(exc))
+        sdims = ()
+    if "time" not in ds.dims:
+        rep.add("error", None, "Missing 'time' dimension")
+    for c in ("lat", "lon"):
+        if c not in ds.coords:
+            rep.add("error", None, f"Missing coordinate {c!r}")
+    for key in ("forkairos_format", "product"):
+        if key not in ds.attrs:
+            rep.add("warning", None, f"Missing global attribute {key!r} (use schema.finalize)")
+
+    # Time axis
+    if "time" in ds.coords and ds.sizes.get("time", 0) > 1:
+        t = pd.DatetimeIndex(ds["time"].values)
+        if not t.is_monotonic_increasing:
+            rep.add("error", None, "Time is not monotonically increasing")
+        if t.has_duplicates:
+            rep.add("error", None, "Time has duplicated stamps")
+        steps = pd.Series(t[1:] - t[:-1]).value_counts()
+        rep.time_step = steps.index[0]
+        if len(steps) > 1:
+            rep.add("error", None, f"Irregular time step: {dict(steps.head(3))}")
+
+    # Required and static variables
+    if "orog" not in ds:
+        rep.add("error", "orog", "Missing source cell altitude: elevation-based scaling is impossible")
+    elif "time" in ds["orog"].dims:
+        rep.add("error", "orog", "'orog' must be static (no time dimension)")
+    for name in require:
+        if name not in ds:
+            rep.add("error", name, "Required variable is missing")
+
+    # Each variable
+    for name, da in ds.data_vars.items():
+        if name not in vocabulary.VARIABLES:
+            rep.add("warning", name, "Not in the canonical vocabulary; writers will ignore it")
+            continue
+        var = vocabulary.VARIABLES[name]
+        units = da.attrs.get("units")
+        if units != var.units:
+            rep.add("error", name, f"Units {units!r}, expected {var.units!r}")
+        if da.attrs.get("standard_name") != var.standard_name:
+            rep.add("warning", name, f"standard_name should be {var.standard_name!r}")
+        if not var.static and "time" not in da.dims:
+            rep.add("error", name, "Time-varying variable without 'time' dimension")
+        if sdims and not all(d in da.dims for d in sdims):
+            rep.add("error", name, f"Missing spatial dimensions {sdims}")
+
+        values = np.asarray(da.values, dtype="float64")
+        n_nan = int(np.isnan(values).sum())
+        if n_nan:
+            rep.add("error", name, f"{n_nan} NaN values ({100 * n_nan / values.size:.2f} %)")
+        finite = values[np.isfinite(values)]
+        if finite.size:
+            lo, hi = var.valid_range
+            vmin, vmax = float(finite.min()), float(finite.max())
+            if vmin < lo or vmax > hi:
+                rep.add("error", name,
+                        f"Values {vmin:.4g} to {vmax:.4g} outside the physical range {lo:g} to {hi:g} {var.units}")
+    return rep

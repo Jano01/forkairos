@@ -1,0 +1,187 @@
+# forkairos v2: evaluación del código actual y propuesta
+
+Fecha: 22-dic-2026. Base revisada: `github.com/Jano01/forkairos`, commit `b7f63ee` (v0.1.3, 19 commits, ~1 300 líneas de Python).
+Contexto usado: `../SPTC/docs/M2a_forzantes_plan.md` y D-010, `../SnowDA7/docs/FORZANTE.md`, `DOMINIO_REGIONAL.md` y `HALLAZGOS.md` (H-17, H-18, H-25, H-29, H-32).
+
+Marcas: [C] comprobado (código o documentación, con la ubicación); [H] hipótesis; [P] propuesta; [T] pendiente.
+
+---
+
+## 1. Diagnóstico en una frase
+
+forkairos v0.1 descarga bien desde Open-Meteo y ERA5 y unifica los nombres, pero tiene **un error físico grave (la "onda larga" es radiación en el tope de la atmósfera)**, varios errores de recorte y caché que entregan datos equivocados sin avisar, tres proveedores que son casi el mismo código, y un módulo de "post-proceso" que no hace lo que necesitan SnowDA7 y SPTC. Le falta lo que más importa: **saber la elevación de la grilla del producto**, que es el requisito para cualquier reducción de escala.
+
+## 2. Errores que hay que corregir
+
+### 2.1 Graves: entregan datos equivocados sin avisar
+
+| # | Problema | Dónde | Efecto |
+|---|---|---|---|
+| E1 | `longwave_radiation` se mapea a `terrestrial_radiation` de Open-Meteo, que es la **radiación solar en el tope de la atmósfera** («solar position factor multiplied by the solar constant of 1367.7 W/m²»). Open-Meteo **no ofrece** onda larga incidente en ninguna API [C, documentación de Open-Meteo, leída el 22-dic-2026] | `providers/open_meteo.py`, `gfs.py`, `ecmwf_open.py` (`NATIVE_NAMES`) | Un forzante con "LW" de 0 W/m² de noche y ~1400 W/m² a mediodía. FSM2 o CHM lo aceptarían sin error |
+| E2 | Open-Meteo **ya reduce de escala**: por defecto ajusta las variables a la elevación del punto pedido con un DEM de 90 m, y `cell_selection=land` elige una celda de elevación parecida [C, misma fuente]. El código no fija `elevation` ni `cell_selection` | los tres proveedores Open-Meteo | Cualquier corrección por elevación posterior **la aplicaría dos veces**. Además, el forzante depende de un DEM y de un método no documentados |
+| E3 | La grilla de puntos se arma con `np.arange(south, north+0.25, 0.25)` desde el borde del recuadro, sin alinearla con la grilla del modelo | los tres proveedores Open-Meteo | Puntos que caen en la misma celda (duplicados) o entre celdas; con `cell_selection=land` cada punto puede venir de una celda distinta de la que su coordenada sugiere |
+| E4 | La API histórica usa por defecto *best match*, que mezcla **IFS HRES, ERA5 y ERA5-Land** [C, documentación] | `open_meteo.py` | Un mismo archivo puede mezclar productos según la fecha y el lugar; la procedencia no se puede declarar |
+| E5 | El nombre del archivo de caché de ERA5 depende de las variables y las fechas, **no del recuadro** | `era5.py` (`output_file`) | Una segunda cuenca con las mismas fechas recibe los datos de la primera |
+| E6 | ERA5 pide el producto cartesiano de años × meses × días y no recorta después | `era5.py` | Del 15-ene al 10-feb se descargan y entregan los días 1-31 de enero y de febrero |
+| E7 | El cambio entre la API histórica y la de pronóstico depende solo de `end` (7 días antes de hoy) | `open_meteo.py` | Un período que cruza ese límite falla o sale de un solo endpoint |
+| E8 | `freq` se valida pero nunca se aplica | todos | Pedir `"1d"` entrega datos horarios |
+
+### 2.2 Metadatos y unidades
+
+- `snow_depth` de ERA5 (`sd`) es **equivalente en agua** (m w.e.), no altura de nieve; se etiqueta como `surface_snow_thickness`.
+- `precipitation` y `snowfall` en `mm` con `standard_name = precipitation_flux`: un flujo va en kg m⁻² s⁻¹. Para cantidades por paso corresponde `lwe_thickness_of_precipitation_amount` (y `cell_methods: time: sum`).
+- Las acumulaciones horarias de ERA5 (`tp`, `ssrd`, `strd`) representan el intervalo (t−1 h, t]; no se declara. Es la misma clase de problema que H-17 (etiquetas que no dicen lo que hay).
+- `geopotential_height_*` de tres niveles es un resto: ningún modelo de nieve los usa como forzante.
+
+### 2.3 Organización
+
+- `open_meteo.py`, `gfs.py` y `ecmwf_open.py` son ~90 % el mismo código. Son **un** proveedor con un parámetro `model`.
+- Una petición por punto; Open-Meteo acepta varias coordenadas separadas por coma en una sola petición [C].
+- `processing.bias_correct` solo lanza `NotImplementedError`; `datasets.load_cr2met` carga CR2MET mensual para ella. `resolution_guide` recomienda interpolar bilinealmente a 0,0001° (~11 m), lo que no tiene sentido físico para un forzante.
+- `export.py` vacío; `_print_summary` definida dentro de `run`; versión 0.1.0 en `__init__.py` y 0.1.3 en `pyproject.toml`; `ecmwf-opendata`, `pydantic` y `tqdm` declarados y sin uso; el README dice `pip install forkairos` [T: confirmar si está en PyPI].
+- En git hay 24 archivos que no deberían estar: cachés `.sqlite`, `.cache_era5/*.nc` y `outputs/*.nc|png`. También scripts sueltos en la raíz (`tmp.py`, `test_*.py`, `check_grid.py`).
+- Los tests cubren `Domain` y la interpolación; ninguno cubre un proveedor (ni con respuestas grabadas), que es donde están E1-E8.
+
+### 2.4 Lo que sí sirve y se conserva
+
+- El vocabulario canónico (`vocabulary.py`) y la idea de "misma salida sea cual sea el producto".
+- `Domain` (shapefile → recuadro con margen en km, calculado en UTM).
+- La derivación de velocidad y dirección del viento desde u y v (la fórmula de dirección "desde" es correcta).
+- La lógica de descarga de ERA5 por variable con caché (una vez corregidos E5 y E6).
+- La decisión documentada de **no corregir sesgo por defecto** cuando el forzante alimenta una asimilación.
+
+## 3. Qué debería ser forkairos v2
+
+### 3.1 El lugar que ocupa
+
+D-010 de SPTC pide una capa de forzantes con *adaptadores por producto, una reducción de escala común y un registro de procedencia*; D-026 de SnowDA7 pide que *el forzante de entrada pueda ser cualquiera*, separando lo independiente del modelo de lo específico (Knoben et al. 2022, CWARHM). Es el mismo componente. **[P] forkairos v2 es esa capa, como paquete propio que SPTC y SnowDA7 usan**, en vez de escribirla dentro de SPTC (`src/sptc/forcing/`) y después otra vez en SnowDA7.
+
+```
+producto ──adaptador──▶ formato intermedio ──escalamiento (si procede)──▶ escritor ──▶ forzante del modelo
+(ERA5, ERA5-Land,       CF, SI, horario,      decide por variable           CF genérico,     + procedencia .json
+ Open-Meteo, NetCDF      grilla nativa,       y lo registra                 CHM 1.5, MuSA
+ local: HRES-MBCn)       CON elevación                                      (delgados)
+                         de la celda (z)
+```
+
+### 3.2 Simplificaciones
+
+| v0.1 | v2 [P] |
+|---|---|
+| 4 clases de proveedor, 3 casi iguales | 3 adaptadores: `era5` (single levels + `z` invariante + niveles de presión opcionales; sirve también para ERA5-Land), `open_meteo` (un parámetro `model`, siempre con `elevation=nan` y el modelo fijado) y **`local`** (cualquier NetCDF con un mapa de nombres y unidades en YAML: el HRES-MBCn de Courard entra por aquí) |
+| Variables "las que ofrece el proveedor" | Solo las que usan los modelos de nieve: T, HR (o Td), P, SW, LW, viento (u, v o velocidad y dirección), presión, más `z` de la celda. Nada de geopotencial en altura como salida |
+| `run(...)` con 8 argumentos | Un `config.yaml` por corrida y `forkairos run config.yaml`. La configuración se guarda dentro de la procedencia |
+| Sin procedencia | `.json` junto a cada salida: producto y versión, md5 de lo descargado, commit de forkairos, configuración y **las decisiones de escalamiento por variable** (igual que `forz_ECMWF_ElYeso_cf.nc.json` de SnowDA7) |
+| `bias_correct` (stub), CR2MET mensual, `resolution_guide` | Fuera del núcleo. La corrección de sesgo puede volver como módulo opcional; hoy ya viene hecha en HRES-MBCn (H-25) y, para la asimilación, no se recomienda |
+| Comprobaciones: ninguna | Sin NaN, rangos físicos por variable, acumulaciones no negativas, SW = 0 de noche, LW entre 100 y 500 W/m². Habrían detectado E1 en el primer uso |
+
+## 4. El módulo que falta: escalamiento "cuando se pueda y sea necesario"
+
+### 4.1 Las dos preguntas, convertidas en reglas
+
+Cada variable pasa por dos pruebas, en este orden. El resultado (método o "no se escala", y el motivo) se escribe en la procedencia.
+
+**¿Es necesario?** No lo es si se cumple cualquiera de estas:
+
+1. **El modelo de destino ya lo hace.** CHM interpola el forzante y aplica sus propios gradientes (`t_lapse_rate`, `p_lapse` de Marmot Creek, H-29), su radiación sobre terreno y WindNinja para el viento. Para CHM, forkairos debe entregar la grilla nativa con `z` y **no escalar**; si lo hiciera, la corrección se aplicaría dos veces (el mismo riesgo que E2). Para MuSA/FSM2 en la grilla de 200 m (D-011) sí es necesario: FSM2 no corrige nada por terreno.
+2. **El producto ya viene a la escala del destino** (resolución de la fuente ≤ resolución de destino, o cociente pequeño, p. ej. < 2).
+3. **El relieve dentro de la celda de la fuente es pequeño:** desviación estándar del DEM dentro de la celda bajo un umbral configurable (p. ej. 50 m de elevación para T; para SW, el umbral se mide en pendiente). En El Yeso no se cumple casi nunca; en una cuenca de llanura sí.
+4. **La variable no depende del terreno de forma conocida.** La precipitación es el caso central: no hay gradiente fiable en los Andes (H-29), así que por defecto **no se escala** y el gradiente es una opción explícita.
+
+Si no es necesario, la variable pasa con interpolación al destino (vecino más cercano o bilineal, configurable) y se marca como tal.
+
+**¿Se puede?** Depende de los insumos disponibles. Si falta un insumo, se baja al método siguiente y queda registrado:
+
+| Variable | Método preferido (si hay insumos) | Respaldo | Sin insumos |
+|---|---|---|---|
+| T | Interpolar entre niveles de presión hasta la elevación del destino (TopoSCALE, Fiddes y Gruber 2014) — requiere niveles de presión (ERA5) | Gradiente: fijo (configurable), mensual, o estimado del propio producto entre sus celdas | Interpolación horizontal (se avisa) |
+| HR | Desde el punto de rocío escalado y la T escalada (conserva la humedad absoluta) | Ídem con gradiente de punto de rocío | Interpolación horizontal |
+| Presión | Hipsométrica con T escalada | Atmósfera estándar desde el DEM (lo que hace MuSA con `"from_DEM"`) | — (siempre se puede si hay DEM) |
+| SW | Separar directa y difusa (con el índice de claridad) y corregir la directa por pendiente, orientación y sombra de horizonte; la difusa por factor de cielo visible | Solo pendiente y orientación, sin sombra | Interpolación horizontal |
+| LW | Producto ajustado por elevación con la emisividad de cielo despejado (Fiddes y Gruber 2014) y el factor de cielo visible | **Parametrizada** con T, HR y nubosidad cuando el producto no la trae (HRES-MBCn, M2a-2) [T: elegir esquema con DOI] | Error: es obligatoria para FSM2 |
+| P | Sin gradiente (por defecto) | Gradiente configurable o factor por tipo de terreno | — |
+| Viento | No se escala por defecto: sin un modelo de viento (WindNinja o WindMapper) no hay método fiable | Opcional: corrección por curvatura y pendiente (MicroMet, Liston y Elder 2006) | Interpolación horizontal |
+
+**Requisito para todo lo anterior:** la elevación de la celda de la fuente. ERA5 la trae como geopotencial invariante (`z`); HRES-MBCn la trae (`HGT_P0_L1_GST`, FORZANTE.md); en Open-Meteo hay que pedir con `elevation=nan` para obtener el valor sin escalar en la altura media de la celda [C, documentación]. **Si un producto no trae su elevación, forkairos no puede escalar por elevación y lo dice**, en vez de suponerla.
+
+### 4.2 Destinos
+
+- **Grilla regular** (p. ej. 200 m en EPSG:32719 para MuSA): el caso de SPTC.
+- **Puntos** (estaciones, para validar contra Termas del Plomo, Laguna Negra, etc.): el mismo código con una lista de coordenadas.
+- **Malla de CHM o unidades (tipos de ladera, clústeres):** posible después, por centroides o por promedio de área; no es prioritario, porque CHM escala por su cuenta.
+
+### 4.3 Propio o TopoPyScale (M2a-3)
+
+TopoPyScale (Filhol et al. 2023, JOSS) implementa TopoSCALE, incluida la LW. Según su página de PyPI [C, 22-dic-2026], espera NetCDF **con las convenciones de ERA5** (archivos `PLEV*.nc` de niveles de presión y `SURF*.nc` de superficie), y su salida puede ser los puntos de los clústeres (TopoSUB), una lista de puntos dada o **una grilla, por interpolación** de esos puntos. Sirve como referencia y como prueba cruzada, pero dos puntos inclinan a escribir un módulo propio y chico: (a) exige niveles de presión, y el producto base, HRES-MBCn, no los tiene; (b) la regla "cuando sea necesario" exige decidir por variable y destino, que no es su diseño. **[P]** Escribir el módulo propio con la tabla de 4.1 y validar T, SW y LW contra TopoPyScale en la cabecera con ERA5 (paso 6).
+
+### 4.4 Lo que el escalamiento no resuelve
+
+H-32: en las nevadas de verano el forzante pone la cota de nieve ~1000 m más alta que S2, y faltan eventos completos. Un escalamiento por elevación **reparte** la temperatura de la celda con un gradiente; no corrige una celda demasiado cálida durante la tormenta ni crea precipitación que el producto no tiene. Eso es sesgo del producto (corrección contra estaciones o perturbación en la asimilación), y hay que decirlo así en el artículo para no atribuirle al escalamiento más de lo que hace.
+
+## 5. Plan propuesto
+
+| Paso | Contenido | Criterio de cierre |
+|---|---|---|
+| 0 | Limpieza: repositorio nuevo o rama `v2`; sacar cachés y salidas de git; `.gitignore`; estructura `src/forkairos/` | `git ls-files` sin binarios |
+| 1 | Formato intermedio y comprobaciones (vocabulario corregido, unidades SI, `z` obligatoria, metadatos CF de acumulación) | Tests con datos sintéticos |
+| 2 | Adaptadores `local` (HRES-MBCn) y `era5` corregido (E5, E6, `sd`) | HRES-MBCn y ERA5 en el formato intermedio para la cabecera, 2020-21 (criterio (b) de M2a) |
+| 3 | `open_meteo` único con `elevation=nan`, modelo fijado, varias coordenadas por petición y sin LW (E1-E4, E7) | Tests con respuestas grabadas |
+| 4 | Escalamiento: decisión por variable (4.1), T/HR/presión por gradiente, SW con terreno, LW ajustada o parametrizada, P sin gradiente | Grilla de 200 m sin NaN, con la tabla de decisiones en la procedencia; comparación con estaciones informada (criterio (c) de M2a) |
+| 5 | Escritores: CF genérico, CHM 1.5 (lo de `preparar_forzante_cf.py`, con la lección de H-17) y MuSA | Prueba de humo de FSM2 en pocas celdas (criterio (d) de M2a) |
+| 6 | TopoSCALE con niveles de presión de ERA5 y validación cruzada con TopoPyScale | Opcional |
+
+Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
+
+### Avance (rama `v2`)
+
+- **Paso 0 hecho (22-dic-2026).** Fuera de git: cachés, salidas y scripts sueltos con rutas de otro equipo (quedan en la historia de `main`). Fuera del núcleo: `processing.py`, `datasets.py`, `export.py`, `pipeline.py` y los cuatro proveedores (E1-E8); la lógica de descarga de ERA5 se retoma desde `main` en el paso 2. Estructura `src/forkairos/`, versión `0.2.0.dev0`, dependencias mínimas y extras por proveedor (`era5`, `openmeteo`, `forecast`).
+- **Paso 1 hecho (22-dic-2026).** `vocabulary.py`, `units.py`, `schema.py` (`finalize`, `validate` → `Report`), `provenance.py` y `Domain.from_bbox` (D-011 de SPTC). 30 tests, incluida la regresión de E1. Dos decisiones de diseño, revisables:
+  - **Nombres cortos de CMIP** (`tas`, `pr`, `rsds`, `rlds`…) en vez de los de v0.1 (`temperature_2m`…), que quedan como alias.
+  - **Acumulaciones como flujo medio del intervalo** (kg m⁻² s⁻¹, W m⁻²), no como cantidad por paso: no dependen del paso de tiempo. Los escritores convierten a lo que pida cada modelo (p. ej. mm/h para CHM).
+- **Siguiente: paso 2** (adaptadores `local` para HRES-MBCn y `era5`).
+
+## 6. Decisiones (el usuario, 22-dic-2026)
+
+| ID | Decisión |
+|---|---|
+| FK-1 | **Las dos cosas:** forkairos v2 es un proyecto propio, con usuarios fuera de SPTC, y además la capa de forzantes de SPTC y SnowDA7, que lo instalan en versión fijada. Consecuencia: el núcleo no puede depender de nada de SPTC ni de SnowDA7; los escritores para CHM y MuSA viven en forkairos, no en esos proyectos |
+| FK-2 | Rama `v2` en `Jano01/forkairos`; `main` queda como v0.1 |
+| FK-3 | Open-Meteo se mantiene en segundo plano (pronóstico y pruebas rápidas). Revisar qué otras fuentes hay: sección 7 |
+| FK-4 | Código y API en inglés; documentos de método en español |
+| FK-5 | Umbrales de "necesario" configurables, con valores de partida reportados |
+| FK-6 | Idea para el final, **no ahora**: una herramienta de visualización tipo software (explorar forzantes, comparar productos, ver las decisiones de escalamiento). Primero el producto principal. Para no cerrarle la puerta, la v2 deja todo lo que una interfaz necesitaría en la procedencia `.json` y en el formato intermedio |
+
+## 7. Otras fuentes y herramientas (búsqueda del 22-dic-2026)
+
+### 7.1 Productos
+
+| Producto | Qué es | Acceso | Para forkairos |
+|---|---|---|---|
+| ERA5 | Reanálisis global, 0,25°, horario, desde 1940; trae LW (`strd`), orografía (`z`) y niveles de presión | CDS (cuenta gratuita). Copias en la nube: ARCO-ERA5 de Google en Zarr, 1940 a mayo de 2023 y **sin actualizar** [C, documentación de Google Cloud]; copia Icechunk/Zarr de Earthmover en AWS, con o sin cuenta de AWS [C, registro de AWS] | Adaptador principal. La copia en la nube evita la cola del CDS para años anteriores a 2023 |
+| ERA5-Land | 0,1°, horario, desde 1950; sin niveles de presión | CDS; también en Google Earth Engine (`ECMWF/ERA5_LAND/HOURLY`) [C]. El CDS tiene una versión ARCO en beta, con credenciales [C] | Segundo adaptador si 0,25° es demasiado grueso. Ya trae su propia corrección por elevación [H: verificar], igual que Open-Meteo: cuidado con escalar dos veces |
+| CR2MET v2.5 | P diaria y T máx./mín. diarias, 0,05°, Chile continental, 1960-2021; versiones `R1` (3 meses de latencia) y `NRT` (~9 días) | Zenodo, doi:10.5281/zenodo.7529682 [C]; FTP del CR2 | **No es forzante horario.** Referencia para corrección de sesgo y validación; es la referencia de MBCn en HRES-MBCn (H-25) |
+| HRES-MBCn (Courard) | 0,05°, horario, abr-2014 a mar-2023, T y P corregidas | Archivo en el clúster | Adaptador `local`; línea base de SPTC |
+| ECMWF IFS/AIFS open data y GFS | Pronósticos operacionales, 0,25° | ECMWF Open Data; NOAA NODD (AWS, Google, Azure) | Modo pronóstico. Mejor directo (vía Herbie, abajo) que a través de Open-Meteo, por E2 |
+| MSWX (GloH2O) | 0,1°, basado en ERA5 con corrección de sesgo | A pedido, licencia CC BY-NC 4.0 [C, guía de terceros]; resolución temporal y variables (¿LW?) por confirmar [T] | Candidato a evaluar: licencia no comercial, compatible con investigación |
+| Princeton GMFD (RDA d314000) | 3-horario, 0,25° y 1°, con SW, LW, humedad, presión y viento reducidos por elevación | CC BY 4.0 [C] | **Descartado:** termina en 2010 |
+| MERRA-2 | Reanálisis de NASA, ~0,5°, horario, con LW [H] | Earthdata (cuenta gratuita) [H] | Opcional, para comparar reanálisis; no prioritario |
+
+### 7.2 Herramientas parecidas (qué reusar y en qué se diferencia forkairos)
+
+| Herramienta | Qué hace | Relación con forkairos |
+|---|---|---|
+| **Herbie** (`herbie-data`) | Descarga y lee pronósticos (GFS, GEFS, HRRR, IFS y AIFS de ECMWF Open Data, y otros) desde NOMADS y la nube, bajando solo las variables pedidas por rangos de bytes [C, PyPI] | **Reusar** como motor del adaptador de pronóstico, en vez de mantener código propio de GFS/IFS |
+| **TopoPyScale** | TopoSCALE sobre datos con convenciones de ERA5; salida en clústeres, puntos o grilla [C, PyPI] | Referencia y validación cruzada del escalamiento (4.3) |
+| **CWARHM / datatool** | Flujo reproducible de SUMMA/mizuRoute: descarga y fusión de ERA5, invariantes, recorte [C, documentación] | Mismo principio (Knoben et al. 2022), atado a un modelo; forkairos es el paso independiente del modelo |
+| **EASYMORE** | Remapeo de grillas a unidades de cálculo (polígonos, cuencas, HRU) por área [C, GitHub] | Útil para el destino "malla de CHM o unidades" (4.2), en vez de escribirlo |
+| eWaterCycle, era5cli | Generación de forzantes desde ERA5 para varios modelos; descarga de ERA5 por línea de comandos | Antecedentes; no aportan escalamiento por terreno |
+
+**El nicho de forkairos v2**, que ninguna de estas cubre junta: (1) cualquier producto, incluidos archivos locales ya corregidos, al mismo formato; (2) un escalamiento que **decide por variable si hace falta y si se puede**, y lo registra; (3) escritores para modelos de nieve (CHM, FSM2/MuSA) con las lecciones de H-17 sobre etiquetas y unidades. Para descargar, conviene apoyarse en `cdsapi` y Herbie en vez de reimplementar.
+
+## Referencias (DOI por verificar antes de citar, según la regla de los proyectos)
+
+- Cannon, A. J. (2018). Climate Dynamics 50, 31-49. doi:10.1007/s00382-017-3580-6 [C en SnowDA7]
+- Fiddes, J. y Gruber, S. (2014). TopoSCALE v.1.0. Geoscientific Model Development 7, 387-405. doi:10.5194/gmd-7-387-2014 [T]
+- Filhol, S. et al. (2023). TopoPyScale. Journal of Open Source Software 8(86), 5059. doi:10.21105/joss.05059 [T]
+- Knoben, W. J. M. et al. (2022). CWARHM. Water Resources Research. doi:10.1029/2021WR031753 [C en SnowDA7]
+- Liston, G. E. y Elder, K. (2006). MicroMet. Journal of Hydrometeorology 7, 217-234. doi:10.1175/JHM486.1 [T]
