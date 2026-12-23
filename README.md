@@ -128,6 +128,10 @@ and see on the map the product cells the download will bring. Each download runs
 process and leaves its files in `outputs/app/jobs/`, so a CDS request that waits hours in the
 queue does not block the app. Results show on the map (cells coloured by model altitude or by any
 variable) and as hourly, daily or monthly series, weighted by the basin area in each cell.
+The analysis tab exports the loaded result as a CHM 1.5 forcing (native grid), with the
+temperature lapse rate CHM's `Dist_tlapse` needs: constant, from the product, or from the pressure
+levels above each cell surface. It can also resample to the CR2MET grid (0.05°) or another regular grid
+(`forkairos.regrid`: precipitation conservative, the rest bilinear; no detail is added).
 The interface is in Spanish.
 
 ## Development

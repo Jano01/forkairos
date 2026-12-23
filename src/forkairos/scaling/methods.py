@@ -39,6 +39,37 @@ def local_lapse_rate(tas: xr.DataArray, orog: xr.DataArray, dims: tuple[str, ...
     return (-slope).clip(*bounds)
 
 
+def lapse_rate_from_levels(ta: xr.DataArray, zg: xr.DataArray, orog: xr.DataArray,
+                           bounds: tuple[float, float] = (-0.005, 0.0098),
+                           fallback: float = 0.0065) -> tuple[xr.DataArray, dict]:
+    """Lapse rate of each cell and time step between the two lowest pressure levels
+    **above the cell surface** (levels below it are extrapolated by ECMWF and skipped),
+    clipped to ``bounds`` (K m-1, positive when cooling with height; the same bounds as
+    :func:`local_lapse_rate`). Where fewer than two levels are above the surface,
+    ``fallback``. Free-atmosphere gradient: no surface inversions.
+
+    ``ta``, ``zg`` with dims (time, plev, lat, lon); returns (time, lat, lon) and counts."""
+    ta = ta.transpose("time", "plev", ...)
+    zg = zg.transpose("time", "plev", ...)
+    order = np.argsort(-zg["plev"].values)              # high pressure first = lowest first
+    t, z = ta.values[:, order], zg.values[:, order]
+    above = z > orog.transpose(*ta.dims[2:]).values[None, None]
+    k = np.argmax(above, axis=1)                         # first level above the surface
+    ok = above.any(axis=1) & (k + 1 < z.shape[1])
+    k1 = np.minimum(k + 1, z.shape[1] - 1)
+    take = lambda a, i: np.take_along_axis(a, i[:, None], axis=1)[:, 0]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        g = -(take(t, k1) - take(t, k)) / (take(z, k1) - take(z, k))
+    raw = np.where(ok, g, fallback)
+    out = np.clip(raw, *bounds)
+    dims = ("time",) + ta.dims[2:]
+    coords = {c: ta.coords[c] for c in ta.coords if set(ta.coords[c].dims) <= set(dims)}
+    info = {"fallback_fraction": float((~ok).mean()),
+            "clipped_fraction": float((ok & (raw != out)).mean()),
+            "mean": float(out.mean()), "bounds": bounds, "fallback": fallback}
+    return xr.DataArray(out, dims=dims, coords=coords), info
+
+
 def interpolate_in_height(field: xr.DataArray, zg: xr.DataArray, z_t: xr.DataArray):
     """TopoSCALE (Fiddes and Gruber 2014): value at altitude ``z_t`` from pressure levels,
     linear in height between the two levels that bracket it.

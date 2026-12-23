@@ -361,3 +361,46 @@ with tab_stats:
         meta = Path(str(path) + ".json")
         if meta.exists():
             c2.download_button("Descargar procedencia (.json)", meta.read_bytes(), file_name=meta.name)
+
+        st.subheader("Exportar a CHM 1.5")
+        st.caption("Forzante en la grilla nativa del producto: CHM hace su propio escalamiento (gradientes, "
+                   "radiación en terreno, viento). Formato CF como el de SnowDA7.")
+        if basin is not None:
+            cov = core.chm_coverage(ds, basin)
+            if cov < 0.999:
+                st.warning(f"Solo el {cov:.0%} de la cuenca queda dentro del rectángulo de los centros de "
+                           "celda: CHM extrapolará en el resto. Sube el margen y vuelve a descargar.")
+            else:
+                st.caption("La cuenca queda completa entre los centros de celda.")
+        opts = core.lapse_options(ds)
+        e1, e2 = st.columns([2, 1])
+        lapse = e1.radio("Gradiente térmico (t_lapse_rate, lo usa Dist_tlapse)", opts,
+                         format_func=core.LAPSE_OPTIONS.get, horizontal=False)
+        value = e2.number_input("K/m (positivo: enfría con la altura)", value=0.0065, step=0.0005,
+                                format="%.4f", disabled=lapse != "constant",
+                                help="El forzante HRES-MBCn de Courard trae 0,0063–0,0065 K/m.")
+        g1, g2 = st.columns([2, 1])
+        grid_choice = g1.radio("Grilla del forzante", list(core.GRID_OPTIONS), format_func=core.GRID_OPTIONS.get,
+                               horizontal=True,
+                               help="Remuestrear no agrega detalle: sirve para poner productos en la misma "
+                                    "grilla (p. ej. la de CR2MET, antes de corregir sesgo fuera de forkairos) "
+                                    "o para dar a CHM más puntos de forzante.")
+        spacing = g2.number_input("Paso (°)", value=0.05, min_value=0.005, step=0.01, format="%.3f",
+                                  disabled=grid_choice != "custom")
+        if st.button("Escribir forzante CHM", type="primary"):
+            try:
+                grid = spacing if grid_choice == "custom" else grid_choice
+                out, notes = core.export_chm(path, lapse, value, grid=grid)
+                st.session_state.chm_export = (str(out), notes)
+            except Exception as exc:
+                st.error(f"{type(exc).__name__}: {exc}")
+        if st.session_state.get("chm_export") and Path(st.session_state.chm_export[0]).exists() \
+                and Path(st.session_state.chm_export[0]).parent.parent == Path(path).parent:
+            out, notes = st.session_state.chm_export
+            st.success(f"Escrito: {out}")
+            for n in notes[-3:]:
+                st.caption(n)
+            d1, d2 = st.columns(2)
+            d1.download_button("Descargar forzante CHM", Path(out).read_bytes(), file_name=Path(out).name)
+            d2.download_button("Descargar su procedencia (.json)", Path(out + ".json").read_bytes(),
+                               file_name=Path(out).name + ".json")

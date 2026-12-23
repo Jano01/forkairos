@@ -466,3 +466,99 @@ def variable_catalogue() -> dict[str, str]:
         except KeyError:
             out[v] = v
     return out
+
+
+# --------------------------------------------------------------------------- export
+
+LAPSE_OPTIONS = {
+    "constant": "Constante",
+    "levels": "Desde los niveles de presión (por hora y celda)",
+    "product": "La del producto",
+    "none": "Ninguna (CHM con t_no_lapse u otro módulo)",
+}
+
+
+def lapse_options(ds: xr.Dataset) -> list[str]:
+    """Lapse-rate choices that the result allows, the recommended one first."""
+    out = ["product"] if "tas_lapse_rate" in ds else []
+    out.append("constant")
+    if {"ta", "zg"} <= set(ds.data_vars) and ds.sizes.get("plev", 0) >= 2:
+        out.append("levels")
+    return out + ["none"]
+
+
+def chm_coverage(ds: xr.Dataset, basin: gpd.GeoDataFrame) -> float:
+    """Fraction of the basin area inside the rectangle of the cell centres. CHM
+    interpolates between the centres (as stations): outside it, it extrapolates."""
+    lat, lon = ds["lat"].values, ds["lon"].values
+    rect = box(lon.min(), lat.min(), lon.max(), lat.max())
+    geo = basin.to_crs("EPSG:4326").geometry.unary_union
+    g = gpd.GeoSeries([geo, rect], crs="EPSG:4326")
+    g = g.to_crs(g.estimate_utm_crs())
+    return float(g.iloc[0].intersection(g.iloc[1]).area / g.iloc[0].area) if g.iloc[0].area else 0.0
+
+
+def _provenance(record: dict, result: Path):
+    from forkairos.provenance import Provenance, ScalingDecision
+
+    prov = Provenance(product=record.get("product", ""), inputs=list(record.get("inputs", [])),
+                      config=dict(record.get("config", {})),
+                      scaling=[ScalingDecision(**d) for d in record.get("scaling", [])],
+                      notes=list(record.get("notes", [])))
+    prov.add_input(path=result)
+    return prov
+
+
+GRID_OPTIONS = {"native": "Nativa del producto", "cr2met": "CR2MET (0,05°)", "custom": "Otra (°)"}
+
+
+def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float = 0.0065,
+               out_dir: str | Path | None = None, grid: str | float = "native") -> tuple[Path, list[str]]:
+    """Write a result of the app as a CHM 1.5 forcing (native grid, CHM scales by itself).
+
+    ``lapse`` gives ``t_lapse_rate`` (needed by CHM's ``Dist_tlapse``): "constant"
+    (``lapse_value``, K/m, positive when cooling with height), "levels"
+    (:func:`forkairos.scaling.methods.lapse_rate_from_levels`), "product" or "none".
+    ``grid``: "native", "cr2met" or a spacing in degrees (centres at (k + 0.5) * spacing):
+    resampled with :func:`forkairos.regrid.regrid` (no information added).
+    Returns the file and the provenance notes."""
+    from forkairos.scaling.methods import lapse_rate_from_levels
+    from forkairos.writers import chm
+
+    result = Path(result)
+    ds, record = open_result(result)
+    missing = [v for v in chm.REQUIRED if v not in ds]
+    if missing:
+        raise ValueError(f"Al resultado le faltan variables que CHM necesita: {missing}")
+    prov = _provenance(record, result)
+    kw = {}
+    if lapse == "levels":
+        lr, info = lapse_rate_from_levels(ds["ta"], ds["zg"], ds["orog"])
+        lr.attrs = {"standard_name": "air_temperature_lapse_rate", "units": "K m-1",
+                    "long_name": "Temperature lapse rate from pressure levels (positive: cooling with height)"}
+        ds = ds.assign(tas_lapse_rate=lr)
+        prov.notes.append(
+            "t_lapse_rate from the two lowest pressure levels above each cell surface, per hour, clipped to "
+            f"{info['bounds']} K/m (mean {info['mean']:.4f}; clipped {100 * info['clipped_fraction']:.1f} %; "
+            f"fallback {info['fallback']} K/m in {100 * info['fallback_fraction']:.1f} %). Free atmosphere: "
+            "no surface inversions")
+    elif lapse == "product":
+        if "tas_lapse_rate" not in ds:
+            raise ValueError("El producto no trae gradiente térmico (tas_lapse_rate)")
+    else:
+        ds = ds.drop_vars("tas_lapse_rate", errors="ignore")
+        if lapse == "constant":
+            kw["lapse_rate"] = float(lapse_value)
+    ds = ds.drop_vars([v for v in vocabulary.PRESSURE_LEVEL if v in ds], errors="ignore")
+    ds = ds.drop_dims("plev", errors="ignore")
+    if grid not in (None, "native"):
+        from forkairos import regrid
+        g = regrid.GRIDS[grid] if isinstance(grid, str) else regrid.LatLonGrid(float(grid), 0.5, f"{grid}°")
+        n0 = ds.sizes["lat"] * ds.sizes["lon"]
+        ds = regrid.regrid(ds, g)
+        prov.notes.append(
+            f"Resampled from {n0} product cells to {ds.sizes['lat']} x {ds.sizes['lon']} cells of the "
+            f"{g.label or g.spacing} grid (precipitation conservative, the rest bilinear): no detail added")
+    out = Path(out_dir) if out_dir else result.parent / "chm"
+    path = chm.write(ds, out / "forcing_chm.nc", prov, **kw)
+    return path, prov.notes

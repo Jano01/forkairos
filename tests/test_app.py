@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import zipfile
 
 import geopandas as gpd
@@ -194,3 +195,52 @@ def test_ui_renders(basin, tmp_path):
     at.session_state["result"] = (str(path), *core.open_result(path))
     at.run()
     assert not at.exception, at.exception
+
+
+@pytest.mark.parametrize("lapse", ["constant", "levels", "none"])
+def test_export_chm_from_an_app_result(basin, tmp_path, monkeypatch, lapse):
+    pytest.importorskip("numcodecs")
+    from forkairos.adapters import era5_arco
+    from test_adapter_era5_arco import FakeStore
+    monkeypatch.setattr(era5_arco, "http_getter", lambda *a, **k: FakeStore())
+    monkeypatch.setattr(era5_arco, "LEVELS", (500, 600, 700, 850))
+    prov = core.providers()["era5_arco"]
+    job = core.new_job(tmp_path, prov, basin, "Yeso", 0.0, "2020-07-01", "2020-07-01", [],
+                       pressure_levels=[700, 600, 500], cache_root=tmp_path)
+    assert runner.main([str(job)]) == 0
+    result = core.read_job(job)["result"]
+    ds, _ = core.open_result(result)
+    assert core.lapse_options(ds) == ["constant", "levels", "none"]
+    out, notes = core.export_chm(result, lapse, 0.006)
+    chm_ds = xr.open_dataset(out)
+    assert {"t", "rh", "p", "u", "vw_dir", "Qsi", "Qli", "press", "z"} <= set(chm_ds.data_vars)
+    assert "plev" not in chm_ds.dims and chm_ds["t"].attrs["units"] == "C"
+    if lapse == "none":
+        assert "t_lapse_rate" not in chm_ds
+    else:
+        assert chm_ds["t_lapse_rate"].dims == ("time", "latitude", "longitude")
+        if lapse == "constant":
+            assert float(chm_ds["t_lapse_rate"].mean()) == pytest.approx(0.006)
+        else:
+            assert any("two lowest pressure levels" in n for n in notes)
+    record = json.loads(Path(str(out) + ".json").read_text(encoding="utf-8"))
+    assert record["config"]["adapter"] == "era5_arco" and record["config"]["writer"]["format"] == "chm-1.5-cf"
+    assert any(i.get("path", "").endswith("result.nc") for i in record["inputs"])
+
+
+def test_export_chm_refuses_incomplete_results(basin, tmp_path, monkeypatch):
+    real = era5.fetch
+    monkeypatch.setattr(era5, "fetch", lambda *a, **k: real(*a, client=FakeCDS(), **k))
+    job = core.new_job(tmp_path, core.providers()["era5_cds"], basin, "x", 0.0, "2020-07-01", "2020-07-01",
+                       ["tas", "pr"], cache_root=tmp_path)
+    assert runner.main([str(job)]) == 0
+    with pytest.raises(ValueError, match="faltan variables"):
+        core.export_chm(core.read_job(job)["result"])
+
+
+def test_chm_coverage(basin):
+    import xarray as xr
+    ds = xr.Dataset(coords={"lat": [-33.75, -33.5, -33.25], "lon": [-70.25, -70.0, -69.75]})
+    assert core.chm_coverage(ds, basin) == pytest.approx(1.0)
+    small = xr.Dataset(coords={"lat": [-33.75, -33.5], "lon": [-70.0, -69.75]})
+    assert 0.0 < core.chm_coverage(small, basin) < 1.0

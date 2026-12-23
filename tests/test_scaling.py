@@ -256,3 +256,23 @@ def test_emissivity_choice_is_recorded_and_used():
     assert not np.allclose(outs["konzelmann"], outs["gubler"])
     with pytest.raises(ValueError, match="clear_sky_emissivity"):
         plan(ds, t, ScalingOptions(clear_sky_emissivity="brutsaert"))
+
+
+def test_lapse_rate_from_levels_skips_underground_levels():
+    import xarray as xr
+    from forkairos.scaling.methods import lapse_rate_from_levels
+    plev = [70000.0, 60000.0, 50000.0]
+    # level heights 3000 (below the 3500 m cell), 4200, 5600; temperatures for 6.5 K/km above
+    zg = xr.DataArray(np.array([3000.0, 4200.0, 5600.0])[None, :, None, None] * np.ones((2, 3, 1, 2)),
+                      dims=("time", "plev", "lat", "lon"), coords={"plev": plev})
+    ta = 270.0 - 0.0065 * (zg - 4200.0)
+    ta[:, 0] = 300.0                        # absurd underground value: must not be used
+    orog = xr.DataArray([[3500.0, 5000.0]], dims=("lat", "lon"))
+    lr, info = lapse_rate_from_levels(ta, zg, orog)
+    assert lr.dims == ("time", "lat", "lon")
+    assert float(lr[0, 0, 0]) == pytest.approx(0.0065)        # 600-500 hPa
+    assert float(lr[0, 0, 1]) == pytest.approx(0.0065)        # only one level above 5000 m: fallback
+    assert info["fallback_fraction"] == pytest.approx(0.5)
+    ta2 = ta.copy(); ta2[:, 2] = ta2[:, 1] + 50.0              # strong inversion: clipped
+    lr2, info2 = lapse_rate_from_levels(ta2, zg, orog)
+    assert float(lr2[0, 0, 0]) == pytest.approx(-0.005) and info2["clipped_fraction"] == pytest.approx(0.5)
