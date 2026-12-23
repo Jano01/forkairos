@@ -19,9 +19,9 @@ queue or cost limit: ``gs://gcp-public-data-arco-era5``, read over plain HTTPS
   the IFS saturation over water, ice or mixed phase (as the CDS ``relative_humidity``).
   It does **not** reproduce the CDS ``relative_humidity`` exactly (El Yeso, 1-jul-2020):
   above ground, median difference 0.6-3 points and 99th percentile 10-14 points (600 and
-  500 hPa); below ground (700 hPa there) both sources extrapolate and differ by ~30
-  points. [H] the CDS interpolates relative humidity itself, here it comes from the
-  interpolated specific humidity. Temperature and geopotential are identical.
+  500 hPa). [H] the CDS interpolates relative humidity itself, here it comes from the
+  interpolated specific humidity. Below the model surface the ECMWF convention is
+  applied instead (:func:`underground_humidity`). Temperature and geopotential are identical.
 
 The downloaded box is written as one NetCDF per day with the layout of the CDS files
 (``valid_time``, ``latitude``, ``longitude``, CDS short names), so the conversion is the
@@ -98,8 +98,13 @@ def plan(domain: Domain, start: str, end: str, variables: list[str] | None = Non
          cache_dir: str | Path = ".cache_era5_arco",
          pressure_levels: list[int] | None = None) -> list[Request]:
     """One file per day with all ``variables``, one per day with the pressure levels
-    (``ta``, ``hur``, ``zg``) if ``pressure_levels`` (hPa) is given, and the altitude."""
+    (``ta``, ``hur``, ``zg``) if ``pressure_levels`` (hPa) is given, and the altitude.
+
+    With pressure levels, ``tas`` and ``tdps`` are always downloaded: they give the
+    relative humidity of the levels below the model surface (see :func:`underground_humidity`)."""
     variables = list(dict.fromkeys(variables or DEFAULT))
+    if pressure_levels:
+        variables += [v for v in ("tas", "tdps") if v not in variables]
     unknown = [v for v in variables if v not in VARIABLES]
     if unknown:
         raise KeyError(f"Not available from ERA5 here: {unknown}. Available: {sorted(VARIABLES)}")
@@ -203,6 +208,40 @@ def relative_humidity_ifs(t: np.ndarray, q: np.ndarray, p_pa: np.ndarray) -> np.
     return 100.0 * e / es
 
 
+def _es_water(t):
+    return 611.21 * np.exp(17.502 * (t - 273.16) / (t - 32.19))
+
+
+def relative_humidity_ifs_dewpoint(t, td):
+    """Relative humidity (%) from 2 m temperature and dewpoint (K): vapour pressure from the
+    dewpoint over water (as ECMWF defines ``2d``), saturation with the IFS mixed phase."""
+    t0, ti = 273.16, 250.16
+    esi = 611.21 * np.exp(22.587 * (t - t0) / (t + 0.7))
+    alpha = np.clip((t - ti) / (t0 - ti), 0.0, 1.0) ** 2
+    return 100.0 * _es_water(td) / (alpha * _es_water(t) + (1 - alpha) * esi)
+
+
+def underground_humidity(ds: xr.Dataset) -> tuple[xr.Dataset, float]:
+    """Relative humidity on the levels below the model surface, by the ECMWF convention.
+
+    Below the model orography ECMWF keeps the relative humidity (and the wind) constant,
+    equal to the lowest model level, and extrapolates the temperature from the surface
+    (ECMWF 2011, as cited by Fiddes and Gruber 2014, sect. 2.2, doi:10.5194/gmd-7-387-2014).
+    Deriving it from the specific humidity there, with the extrapolated (warmer)
+    temperature, gives air that is far too dry (58 against 89 % at 700 hPa in El Yeso,
+    1-7 jul 2020). ARCO has no lowest model level, so the 2 m humidity of the cell
+    (``tas``, ``tdps``, IFS saturation) stands for it. Returns the dataset and the
+    fraction of level values replaced."""
+    if not {"hur", "zg", "orog", "tas", "tdps"} <= set(ds.variables):
+        return ds, 0.0
+    below = ds["zg"] < ds["orog"]
+    near = relative_humidity_ifs_dewpoint(ds["tas"], ds["tdps"])
+    hur = ds["hur"].where(~below, near).transpose(*ds["hur"].dims)
+    hur.attrs = ds["hur"].attrs
+    ds = ds.assign(hur=hur)
+    return ds, float(below.mean())
+
+
 def _write_day(r: Request, getter: Getter, pool: ThreadPoolExecutor, attrs: dict) -> None:
     rows, cols, lat, lon = box_index(r.body["area"])
     day = pd.Timestamp(r.body["day"])
@@ -291,6 +330,11 @@ def from_files(requests: list[Request], domain: Domain | None = None,
                         dataset=STORE, plev_note="Pressure levels from ARCO-ERA5 (ta, zg; hur derived from "
                                                  "specific humidity with the IFS saturation: not "
                                                  "identical to the CDS relative_humidity)")
+    f.ds, frac = underground_humidity(f.ds)
+    if frac:
+        f.provenance.notes.append(
+            f"hur below the model surface ({100 * frac:.1f} % of the level values) set to the 2 m relative "
+            "humidity of the cell (ECMWF keeps relative humidity constant below the surface)")
     prelim = []
     for r in requests:
         if r.dataset != "arco-orog":

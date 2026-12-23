@@ -136,3 +136,20 @@ def test_traffic_estimate(tmp_path):
     reqs = era5_arco.plan(DOMAIN, "2020-07-01", "2020-07-31", cache_dir=tmp_path, pressure_levels=[700])
     gb = era5_arco.traffic_gb(reqs)
     assert gb == pytest.approx((31 * 24 * 8 * 2.5 + 31 * 24 * 3 * 85 + 2.5) / 1024)
+
+
+def test_underground_humidity_follows_the_ecmwf_convention():
+    import xarray as xr
+    t = xr.DataArray([[270.0]], dims=("lat", "lon"))
+    ds = xr.Dataset({
+        "hur": (("plev", "lat", "lon"), [[[30.0]], [[60.0]]]),
+        "zg": (("plev", "lat", "lon"), [[[3000.0]], [[4200.0]]]),
+        "orog": t * 0 + 3500.0, "tas": t, "tdps": t - 2.0}, coords={"plev": [70000.0, 60000.0]})
+    out, frac = era5_arco.underground_humidity(ds)
+    assert frac == 0.5
+    near = float(era5_arco.relative_humidity_ifs_dewpoint(270.0, 268.0))
+    assert float(out["hur"].sel(plev=70000.0)) == pytest.approx(near)      # below ground: 2 m value
+    assert float(out["hur"].sel(plev=60000.0)) == 60.0                     # above ground: unchanged
+    assert out["hur"].dims == ("plev", "lat", "lon")
+    # dewpoint = temperature above 0 C -> saturated
+    assert float(era5_arco.relative_humidity_ifs_dewpoint(280.0, 280.0)) == pytest.approx(100.0)
