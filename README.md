@@ -3,8 +3,9 @@
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
 > **Status: v0.2 in development (branch `v2`).** Core (format, checks, provenance), adapters
-> (local NetCDF, ERA5 from the CDS, Open-Meteo), scaling (including TopoSCALE from pressure levels)
-> and model writers (MuSA/FSM2, CHM 1.5) work.
+> (local NetCDF, ERA5 from Google's ARCO copy or the CDS, Open-Meteo), scaling (including TopoSCALE from pressure levels)
+> and model writers (MuSA/FSM2, CHM 1.5) work. A first desktop app (`forkairos-app`) shows the basin,
+> launches downloads and plots the series.
 > v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
 
@@ -65,13 +66,17 @@ report.raise_if_errors()
 
 ```python
 from forkairos import Domain
-from forkairos.adapters import local, era5, open_meteo
+from forkairos.adapters import local, era5, era5_arco, open_meteo
 from forkairos.scaling import Target, ScalingOptions, plan, downscale
 from forkairos.io import write_intermediate
 
 domain = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
 fetched = local.fetch("forz_ECMWF_ElYeso.nc", "hres_mbcn_courard", domain, "2020-07-01", "2020-07-31")
+# or: fetched = era5_arco.fetch(domain, "2020-07-01", "2020-07-31")   # no account, no queue
+#     (Google's public ARCO-ERA5: downloads each global hour and cuts it, ~10 min a month)
 # or: fetched = era5.fetch(domain, "2020-07-01", "2020-07-31")   # needs ~/.cdsapirc
+#     (one CDS request per month with all variables: the CDS queues each for hours
+#      and rejects several queued at once, so they go one after another)
 # or: fetched = open_meteo.fetch(domain, "2020-07-01", "2020-07-31", model="era5")
 #     (no credentials; non-commercial use; Open-Meteo's own downscaling disabled)
 
@@ -110,6 +115,20 @@ source (from exact cell overlaps) is recorded in the provenance. Mass-conserving
 `ScalingOptions(precipitation_remap="conservative")` (area-weighted, piecewise constant) or
 `"bilinear_conserving"` (bilinear rescaled so that each source cell keeps its mean). Known limitations are listed in
 [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md).
+
+## App
+
+```bash
+pip install -e ".[app]"
+forkairos-app            # opens http://localhost:8501
+```
+
+Load a basin (GeoPackage, GeoJSON, KML or zipped shapefile), choose the provider and the period,
+and see on the map the product cells the download will bring. Each download runs in its own
+process and leaves its files in `outputs/app/jobs/`, so a CDS request that waits hours in the
+queue does not block the app. Results show on the map (cells coloured by model altitude or by any
+variable) and as hourly, daily or monthly series, weighted by the basin area in each cell.
+The interface is in Spanish.
 
 ## Development
 

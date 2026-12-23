@@ -34,8 +34,13 @@ dependencies = [
 [project.optional-dependencies]
 era5 = ["cdsapi>=0.7"]
 openmeteo = ["requests>=2.31"]
+arco = ["numcodecs>=0.12", "requests>=2.31"]
 forecast = ["herbie-data>=2024.1"]
+app = ["streamlit>=1.37", "plotly>=5.20", "psutil>=5.9", "cdsapi>=0.7", "requests>=2.31", "numcodecs>=0.12"]
 dev = ["pytest>=7.4"]
+
+[project.scripts]
+forkairos-app = "forkairos.app:main"
 
 [project.urls]
 Repository = "https://github.com/Jano01/forkairos"

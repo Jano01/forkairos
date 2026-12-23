@@ -133,6 +133,10 @@ class LevelCDS(FakeCDS):
     def retrieve(self, dataset, body, target):
         if dataset != era5.DATASET_PLEV:
             return super().retrieve(dataset, body, target)
+        with self.lock:                     # HDF5 is not thread-safe
+            self._plev(body, target)
+
+    def _plev(self, body, target):
         self.calls.append(body)
         n, w, s, e = body["area"]
         lat = np.arange(n, s - 1e-9, -0.25)
@@ -140,14 +144,15 @@ class LevelCDS(FakeCDS):
         days = [pd.Timestamp(f"{body['year'][0]}-{body['month'][0]}-{d}") for d in body["day"]]
         time = pd.DatetimeIndex([d + pd.Timedelta(hours=h) for d in days for h in range(24)])
         lv = np.array([float(x) for x in body["pressure_level"]])
-        name = body["variable"][0]
-        short = {"temperature": "t", "relative_humidity": "r", "geopotential": "z"}[name]
         per_level = {"t": 278.0 - (700 - lv) / 20, "r": np.full(lv.size, 70.0),
-                     "z": np.array([LEVELS[int(x)] for x in lv]) * era5.G0}[short]
-        data = np.broadcast_to(per_level[None, :, None, None], (time.size, lv.size, lat.size, lon.size)).copy()
-        xr.Dataset({short: (("valid_time", "pressure_level", "latitude", "longitude"), data)},
-                   coords={"valid_time": time, "pressure_level": lv, "latitude": lat, "longitude": lon,
-                           "number": 0}).to_netcdf(target)
+                     "z": np.array([LEVELS[int(x)] for x in lv]) * era5.G0}
+        short = {"temperature": "t", "relative_humidity": "r", "geopotential": "z"}
+        dims = ("valid_time", "pressure_level", "latitude", "longitude")
+        data = {short[name]: (dims, np.broadcast_to(per_level[short[name]][None, :, None, None],
+                                                    (time.size, lv.size, lat.size, lon.size)).copy())
+                for name in body["variable"]}
+        xr.Dataset(data, coords={"valid_time": time, "pressure_level": lv, "latitude": lat,
+                                 "longitude": lon, "number": 0}).to_netcdf(target)
 
 
 def test_era5_levels(domain, tmp_path):
@@ -157,7 +162,7 @@ def test_era5_levels(domain, tmp_path):
     ds = f.ds
     plev_reqs = [r for r in era5.plan(domain, "2020-07-01", "2020-07-02", cache_dir=tmp_path,
                                       pressure_levels=[600, 700, 500]) if r.dataset == era5.DATASET_PLEV]
-    assert len(plev_reqs) == 3 and all("era5plev" in r.target.name for r in plev_reqs)
+    assert len(plev_reqs) == 1 and "era5plev_700-600-500" in plev_reqs[0].target.name
     assert ds["plev"].values.tolist() == [70000.0, 60000.0, 50000.0]
     assert float(ds["zg"].sel(plev=60000).max()) == pytest.approx(4300.0)
     assert float(ds["ta"].sel(plev=70000).max()) == pytest.approx(278.0)

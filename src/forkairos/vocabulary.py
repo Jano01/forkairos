@@ -91,7 +91,10 @@ _VARS = [
     Variable("ta", "air_temperature", "K",
              "Air temperature on pressure levels", (173.0, 333.0)),
     Variable("hur", "relative_humidity", "%",
-             "Relative humidity on pressure levels", (0.0, 105.0)),
+             # Upper bound 160, not 105: ERA5 reports supersaturation over ice (up to ~123 %
+             # at 500-700 hPa over the Andes in July 2020, checked on the CDS file 23-dic-2026);
+             # the scaling clips the derived hurs to 100.
+             "Relative humidity on pressure levels", (0.0, 160.0)),
     Variable("zg", "geopotential_height", "m",
              "Geopotential height of pressure levels", (-1000.0, 20000.0)),
     Variable("orog", "surface_altitude", "m",

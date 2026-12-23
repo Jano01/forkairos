@@ -2,12 +2,21 @@
 
 Two halves, so the conversion can be tested without network:
 
-- :func:`plan` and :func:`download` build and run the CDS requests: one per
-  variable and month, for **exactly** the requested days (v0.1 asked for the
-  cartesian product of years x months x days), with a cache name that includes
-  the area (v0.1 reused another basin's file). The area is snapped outwards to
-  the 0.25 degree grid. The cell altitude comes from the invariant geopotential.
+- :func:`plan` and :func:`download` build and run the CDS requests: **one per month
+  and dataset, with all the variables together**, for **exactly** the requested
+  days (v0.1 asked for the cartesian product of years x months x days), with a
+  cache name that includes the area and the variables (v0.1 reused another
+  basin's file). The area is snapped outwards to the 0.25 degree grid. The cell
+  altitude comes from the invariant geopotential.
 - :func:`from_files` converts downloaded NetCDF files.
+
+Why one request per month and dataset (checked on the CDS, 22-dic-2026): since
+the "Data Stores Service protection measures" the CDS rejects a request when the
+user already has too many queued for the same dataset ("Maximum number queued
+requests for this dataset has been reached. Please configure your scripts to
+request data sequentially"), and a request then waited about 5.5 h in the queue
+before running for one minute. One request per variable (11 a month) was
+therefore days per month; bundling makes the queue wait once per month.
 
 Assumptions (CDS documentation for ERA5 hourly single levels; to keep checked):
 accumulated variables (``tp``, ``sf``, ``ssrd``, ``strd``) are sums over the
@@ -16,9 +25,13 @@ hour ending at ``valid_time``. ERA5-Land is different (accumulated since
 """
 from __future__ import annotations
 
+import hashlib
 import math
+import tempfile
+import time
 import zipfile
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -36,6 +49,8 @@ DATASET_PLEV = "reanalysis-era5-pressure-levels"
 PLEV_VARIABLES = {"ta": ("temperature", "t"), "hur": ("relative_humidity", "r"), "zg": ("geopotential", "z")}
 GRID = 0.25
 G0 = 9.80665  # m s-2, to turn geopotential into altitude
+# Text of the CDS answer when the per-dataset queue is full: worth waiting and retrying.
+QUEUE_FULL = "maximum number queued"
 
 # canonical -> (CDS request name, short name in the NetCDF, units, accumulated)
 VARIABLES = {
@@ -56,10 +71,15 @@ DEFAULT = ["tas", "tdps", "pr", "rsds", "rlds", "uas", "vas", "ps"]
 
 @dataclass
 class Request:
-    variable: str          # canonical name, or "orog" for the invariant
+    variables: list[str]   # canonical names in the file, or ["orog"] for the invariant
     body: dict
     target: Path
     dataset: str = DATASET
+
+    @property
+    def variable(self) -> str:
+        """The single variable of a one-variable request (kept for older callers)."""
+        return self.variables[0] if len(self.variables) == 1 else ",".join(self.variables)
 
 
 def snapped_area(domain: Domain) -> list[float]:
@@ -73,58 +93,50 @@ def _area_tag(area: list[float]) -> str:
     return "_".join(f"{v:+08.2f}" for v in area)
 
 
+def _vars_tag(variables: list[str]) -> str:
+    """Short, order-independent tag of a variable set, for the cache name."""
+    return hashlib.sha1(",".join(sorted(variables)).encode()).hexdigest()[:8]
+
+
 def plan(domain: Domain, start: str, end: str, variables: list[str] | None = None,
          cache_dir: str | Path = ".cache_era5", pressure_levels: list[int] | None = None) -> list[Request]:
-    """CDS requests (one per variable and month) plus one for the invariant altitude.
-
-    ``pressure_levels`` (hPa) adds monthly requests of temperature, relative humidity
-    and geopotential on those levels (dataset ``reanalysis-era5-pressure-levels``).
+    """CDS requests: one per month with all ``variables``, one per month with the
+    pressure levels if ``pressure_levels`` (hPa) is given (temperature, relative
+    humidity and geopotential, dataset ``reanalysis-era5-pressure-levels``), and one
+    for the invariant altitude.
     """
-    variables = variables or DEFAULT
+    variables = list(dict.fromkeys(variables or DEFAULT))
     unknown = [v for v in variables if v not in VARIABLES]
     if unknown:
         raise KeyError(f"Not available from ERA5 here: {unknown}. Available: {sorted(VARIABLES)}")
     cache = Path(cache_dir)
     area = snapped_area(domain)
     tag = _area_tag(area)
+    vtag = _vars_tag(variables)
     days = pd.date_range(start, end, freq="D")
     if days.empty:
         raise ValueError(f"Empty period {start}..{end}")
+    levels = sorted({int(x) for x in pressure_levels}, reverse=True) if pressure_levels else []
 
     reqs = []
     for (year, month), group in days.to_series().groupby([days.year, days.month]):
-        for v in variables:
-            cds_name = VARIABLES[v][0]
-            body = {
-                "product_type": ["reanalysis"],
-                "variable": [cds_name],
-                "year": [f"{year}"],
-                "month": [f"{month:02d}"],
+        when = {"year": [f"{year}"], "month": [f"{month:02d}"],
                 "day": [f"{d.day:02d}" for d in group],
-                "time": [f"{h:02d}:00" for h in range(24)],
-                "area": area,
-                "data_format": "netcdf",
-                "download_format": "unarchived",
-            }
-            first, last = group.iloc[0].day, group.iloc[-1].day
-            name = f"era5_{v}_{year}-{month:02d}-{first:02d}-{last:02d}_{tag}.nc"
-            reqs.append(Request(v, body, cache / name))
-        if pressure_levels:
-            levels = sorted({int(x) for x in pressure_levels}, reverse=True)
+                "time": [f"{h:02d}:00" for h in range(24)]}
+        common = {"area": area, "data_format": "netcdf", "download_format": "unarchived"}
+        span = f"{year}-{month:02d}-{group.iloc[0].day:02d}-{group.iloc[-1].day:02d}"
+        reqs.append(Request(variables, {
+            "product_type": ["reanalysis"],
+            "variable": [VARIABLES[v][0] for v in variables], **when, **common,
+        }, cache / f"era5_{span}_{tag}_{vtag}.nc"))
+        if levels:
             lvtag = "-".join(str(x) for x in levels)
-            for v, (cds_name, _) in PLEV_VARIABLES.items():
-                body = {
-                    "product_type": ["reanalysis"], "variable": [cds_name],
-                    "pressure_level": [str(x) for x in levels],
-                    "year": [f"{year}"], "month": [f"{month:02d}"],
-                    "day": [f"{d.day:02d}" for d in group],
-                    "time": [f"{h:02d}:00" for h in range(24)],
-                    "area": area, "data_format": "netcdf", "download_format": "unarchived",
-                }
-                first, last = group.iloc[0].day, group.iloc[-1].day
-                name = f"era5plev_{v}_{lvtag}_{year}-{month:02d}-{first:02d}-{last:02d}_{tag}.nc"
-                reqs.append(Request(v, body, cache / name, DATASET_PLEV))
-    reqs.append(Request("orog", {
+            reqs.append(Request(list(PLEV_VARIABLES), {
+                "product_type": ["reanalysis"],
+                "variable": [c for c, _ in PLEV_VARIABLES.values()],
+                "pressure_level": [str(x) for x in levels], **when, **common,
+            }, cache / f"era5plev_{lvtag}_{span}_{tag}.nc", DATASET_PLEV))
+    reqs.append(Request(["orog"], {
         "product_type": ["reanalysis"], "variable": ["geopotential"],
         "year": ["2000"], "month": ["01"], "day": ["01"], "time": ["00:00"],
         "area": area, "data_format": "netcdf", "download_format": "unarchived",
@@ -132,24 +144,84 @@ def plan(domain: Domain, start: str, end: str, variables: list[str] | None = Non
     return reqs
 
 
-def download(requests: list[Request], client=None) -> list[Path]:
-    """Run the requests that are not cached yet. Needs ``cdsapi`` and a ``~/.cdsapirc``."""
+def _unpack(tmp: Path, target: Path) -> None:
+    """Move the CDS answer to ``target``. Mixing instantaneous and accumulated
+    variables, the CDS answers with a zip of several NetCDF (one per step type):
+    they are merged into one file."""
+    if not zipfile.is_zipfile(tmp):
+        tmp.replace(target)
+        return
+    with tempfile.TemporaryDirectory() as d, zipfile.ZipFile(tmp) as z:
+        members = [n for n in z.namelist() if n.endswith(".nc")]
+        if not members:
+            raise ValueError(f"The CDS answer {tmp.name} has no NetCDF inside")
+        parts = []
+        for n in members:
+            path = Path(z.extract(n, d))
+            with xr.open_dataset(path) as ds:
+                parts.append(ds.load())
+        xr.merge(parts, compat="override", join="outer").to_netcdf(target)
+    tmp.unlink()
+
+
+def download(requests: list[Request], client=None, retry_wait: float = 120.0,
+             max_wait: float = 24 * 3600.0, parallel_datasets: bool = True) -> list[Path]:
+    """Run the requests that are not cached yet. Needs ``cdsapi`` and a ``~/.cdsapirc``.
+
+    The CDS rejects a request when the user already has too many queued for the same
+    dataset, so the requests of each dataset are sent **one after another**; the two
+    datasets (single and pressure levels) go in parallel if ``parallel_datasets``.
+    A rejection for a full queue is retried every ``retry_wait`` seconds, up to
+    ``max_wait`` in all. Other errors are collected: the files already downloaded stay
+    cached, so running again asks only for what is missing.
+    """
     todo = [r for r in requests if not r.target.exists()]
-    if todo and client is None:
+    if not todo:
+        return [r.target for r in requests]
+    if client is None:
         import cdsapi  # optional dependency: pip install "forkairos[era5]"
-        client = cdsapi.Client()
-    for r in todo:
+
+        def make_client():
+            return cdsapi.Client()
+    else:
+        def make_client():
+            return client
+
+    def run(r: Request, cds) -> None:
         r.target.parent.mkdir(parents=True, exist_ok=True)
         tmp = r.target.with_suffix(".part")
-        client.retrieve(r.dataset, r.body, str(tmp))
-        if zipfile.is_zipfile(tmp):  # the CDS may still answer with a zip
-            with zipfile.ZipFile(tmp) as z:
-                member = next(n for n in z.namelist() if n.endswith(".nc"))
-                with z.open(member) as src, open(r.target, "wb") as dst:
-                    dst.write(src.read())
-            tmp.unlink()
-        else:
-            tmp.replace(r.target)
+        waited = 0.0
+        while True:
+            try:
+                cds.retrieve(r.dataset, r.body, str(tmp))
+                break
+            except Exception as exc:
+                if QUEUE_FULL not in str(exc).lower() or waited >= max_wait:
+                    raise
+                time.sleep(retry_wait)
+                waited += retry_wait
+        _unpack(tmp, r.target)
+
+    def run_queue(queue: list[Request]) -> list[str]:
+        cds, errors = make_client(), []
+        for r in queue:
+            try:
+                run(r, cds)
+            except Exception as exc:  # keep going; report all at the end
+                errors.append(f"{r.target.name}: {exc}")
+        return errors
+
+    queues: dict[str, list[Request]] = {}
+    for r in todo:
+        queues.setdefault(r.dataset, []).append(r)
+    if parallel_datasets and len(queues) > 1:
+        with ThreadPoolExecutor(max_workers=len(queues)) as pool:
+            errors = [e for errs in pool.map(run_queue, queues.values()) for e in errs]
+    else:
+        errors = [e for q in queues.values() for e in run_queue(q)]
+    if errors:
+        raise RuntimeError(f"{len(errors)} of {len(todo)} CDS requests failed (the rest are cached):\n"
+                           + "\n".join(errors))
     return [r.target for r in requests]
 
 
@@ -161,11 +233,21 @@ def _open(path: Path) -> xr.Dataset:
     return ds.drop_vars([c for c in ("number", "expver") if c in ds.variables])
 
 
+PRODUCT = "ERA5 hourly single levels (Copernicus CDS)"
+PLEV_NOTE = "Pressure levels from reanalysis-era5-pressure-levels (ta, hur, zg)"
+
+
 def from_files(requests: list[Request], domain: Domain | None = None,
-               start: str | None = None, end: str | None = None, pad_cells: int = 0) -> base.Fetched:
-    """Build the intermediate dataset from downloaded files (see :func:`plan`)."""
-    prov = Provenance(product="ERA5 hourly single levels (Copernicus CDS)")
-    prov.config = {"adapter": "era5", "dataset": DATASET, "start": start, "end": end,
+               start: str | None = None, end: str | None = None, pad_cells: int = 0,
+               product: str = PRODUCT, adapter: str = "era5", dataset: str = DATASET,
+               plev_note: str = PLEV_NOTE) -> base.Fetched:
+    """Build the intermediate dataset from downloaded files (see :func:`plan`).
+
+    ``product``, ``adapter``, ``dataset`` and ``plev_note`` only change the provenance:
+    other sources of the same ERA5 fields (:mod:`forkairos.adapters.era5_arco`) write
+    files with this layout and reuse the conversion."""
+    prov = Provenance(product=product)
+    prov.config = {"adapter": adapter, "dataset": dataset, "start": start, "end": end,
                    "domain": repr(domain) if domain else None}
     prov.notes.append("Accumulations assumed to cover the hour ending at the time stamp")
 
@@ -174,11 +256,12 @@ def from_files(requests: list[Request], domain: Domain | None = None,
     for r in requests:
         prov.add_input(path=r.target)
         ds = _open(r.target)
-        if r.variable == "orog":
+        if r.variables == ["orog"]:
             z = ds["z"].squeeze(drop=True)
             orog = (z / G0).drop_vars([c for c in z.coords if c not in ("lat", "lon")])
         else:
-            by_var.setdefault(r.variable, []).append(ds)
+            for v in r.variables:
+                by_var.setdefault(v, []).append(ds)
     if orog is None:
         raise ValueError("The invariant geopotential file (orog) is missing from the requests")
 
@@ -192,7 +275,7 @@ def from_files(requests: list[Request], domain: Domain | None = None,
         out[v] = da.sortby("plev", ascending=False)
     if "plev" in out.coords:
         out["plev"].attrs = {"standard_name": "air_pressure", "units": "Pa"}
-        prov.notes.append("Pressure levels from reanalysis-era5-pressure-levels (ta, hur, zg)")
+        prov.notes.append(plev_note)
     for v, parts in by_var.items():
         _, short, units, accumulated = VARIABLES[v]
         da = xr.concat([p[short] for p in parts], dim="time").sortby("time")
@@ -219,9 +302,9 @@ def from_files(requests: list[Request], domain: Domain | None = None,
 
 def fetch(domain: Domain, start: str, end: str, variables: list[str] | None = None,
           cache_dir: str | Path = ".cache_era5", client=None,
-          pressure_levels: list[int] | None = None) -> base.Fetched:
+          pressure_levels: list[int] | None = None, retry_wait: float = 120.0) -> base.Fetched:
     """Download (or reuse the cache) and convert. The download box is snapped to the grid,
     so every cell touching the domain is kept (``pad_cells=0``)."""
     reqs = plan(domain, start, end, variables, cache_dir, pressure_levels)
-    download(reqs, client=client)
+    download(reqs, client=client, retry_wait=retry_wait)
     return from_files(reqs, domain=None, start=start, end=end)

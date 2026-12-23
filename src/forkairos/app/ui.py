@@ -1,0 +1,363 @@
+"""forkairos app (Streamlit): basin, provider, downloads, map and time series.
+
+Run with ``forkairos-app`` (or ``streamlit run src/forkairos/app/ui.py``).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+from forkairos import schema
+from forkairos.app import core
+from forkairos.domain import Domain
+
+st.set_page_config(page_title="forkairos", layout="wide")
+
+BASEMAPS = {
+    "Topográfico (OpenTopoMap)": ("white-bg", "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+                                  "© OpenStreetMap, SRTM | OpenTopoMap (CC-BY-SA)"),
+    "Satélite (Esri)": ("white-bg", "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/"
+                        "MapServer/tile/{z}/{y}/{x}", "Esri, Maxar, Earthstar Geographics"),
+    "Calles (OpenStreetMap)": ("open-street-map", None, None),
+    "Claro (Carto)": ("carto-positron", None, None),
+}
+STATE_LABEL = {"queued": "en espera", "running": "descargando", "done": "lista",
+               "failed": "falló", "lost": "interrumpida"}
+
+
+# --------------------------------------------------------------------------- helpers
+
+def _zoom(bounds) -> tuple[float, dict]:
+    w, s, e, n = bounds
+    span = max(e - w, (n - s) * 1.3, 1e-3)
+    return float(np.clip(np.log2(360.0 / span) - 0.6, 3, 15)), {"lat": (s + n) / 2, "lon": (w + e) / 2}
+
+
+def _outline(fig, gdf: gpd.GeoDataFrame, name: str, color: str, width: float = 2.5, dash: bool = False):
+    lats, lons = [], []
+    for geom in gdf.to_crs("EPSG:4326").geometry:
+        polys = getattr(geom, "geoms", [geom])
+        for p in polys:
+            rings = [p.exterior, *p.interiors] if hasattr(p, "exterior") else [p]
+            for r in rings:
+                x, y = r.xy
+                lons += list(x) + [None]
+                lats += list(y) + [None]
+    fig.add_trace(go.Scattermapbox(lat=lats, lon=lons, mode="lines", name=name, hoverinfo="skip",
+                                   line={"color": color, "width": width}))
+    if dash:  # Scattermapbox has no dashes: a lighter, thinner line marks the buffer box
+        fig.data[-1].line.width = 1.5
+
+
+def map_figure(basin, box, planned, result, color_by: str | None, basemap: str) -> go.Figure:
+    fig = go.Figure()
+    shown = result if result is not None and not result.empty else planned
+    if shown is not None and not shown.empty and shown.geom_type.iloc[0] == "Polygon":
+        gj = json.loads(shown.to_json())
+        if color_by and color_by in shown:
+            label, units = core.display_info(color_by)
+            z = shown[color_by].values
+            conv = core.DISPLAY.get(color_by, (None, None, None, None))[2]
+            if conv is not None:
+                z = conv(z)
+            if core.DISPLAY.get(color_by, ("", "", None, ""))[3] == "sum_flux":
+                z = z * 86400.0          # mean flux -> mm per day
+                units = "mm/día"
+            fig.add_trace(go.Choroplethmapbox(
+                geojson=gj, locations=list(range(len(shown))), featureidkey="id", z=z,
+                colorscale="Viridis", marker_opacity=0.45, marker_line_width=0.8,
+                marker_line_color="white", colorbar={"title": units, "thickness": 12},
+                customdata=np.c_[shown["lat"], shown["lon"]],
+                hovertemplate=f"{label}: %{{z:.1f}} {units}<br>lat %{{customdata[0]:.3f}}, "
+                              "lon %{customdata[1]:.3f}<extra></extra>", name=label))
+        else:
+            fig.add_trace(go.Choroplethmapbox(
+                geojson=gj, locations=list(range(len(shown))), featureidkey="id",
+                z=np.zeros(len(shown)), colorscale=[[0, "rgba(80,80,80,0.08)"], [1, "rgba(80,80,80,0.08)"]],
+                showscale=False, marker_line_width=1.0, marker_line_color="#444",
+                customdata=np.c_[shown["lat"], shown["lon"]],
+                hovertemplate="celda lat %{customdata[0]:.3f}, lon %{customdata[1]:.3f}<extra></extra>",
+                name="celdas del producto"))
+    elif shown is not None and not shown.empty:
+        fig.add_trace(go.Scattermapbox(lat=shown["lat"], lon=shown["lon"], mode="markers",
+                                       marker={"size": 5, "color": "#444"}, name="celdas"))
+    if box is not None:
+        _outline(fig, box, "caja de descarga", "#e67e22", dash=True)
+    if basin is not None:
+        _outline(fig, basin, "cuenca", "#1f4fd1", width=3)
+    style, tiles, attribution = BASEMAPS[basemap]
+    layers = [{"sourcetype": "raster", "source": [tiles], "below": "traces", "sourceattribution": attribution}] \
+        if tiles else []
+    bounds = (box if box is not None else basin).to_crs("EPSG:4326").total_bounds
+    zoom, center = _zoom(bounds)
+    fig.update_layout(mapbox={"style": style, "layers": layers, "zoom": zoom, "center": center},
+                      margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=560,
+                      legend={"yanchor": "top", "y": 0.99, "xanchor": "left", "x": 0.01,
+                              "bgcolor": "rgba(255,255,255,0.8)"})
+    return fig
+
+
+def series_figure(ds, variables, freq, how, weights, cell, plev) -> go.Figure:
+    fig = make_subplots(rows=len(variables), cols=1, shared_xaxes=True, vertical_spacing=0.04)
+    for i, v in enumerate(variables, start=1):
+        s = core.series(ds, v, freq, how, weights, cell, plev)
+        label, units = core.display_info(v, ds)
+        if core.DISPLAY.get(v, ("", "", None, ""))[3] == "sum_flux":
+            unit = {"h": "mm/h", "D": "mm/día", "MS": "mm/mes"}[freq]
+            fig.add_trace(go.Bar(x=s.index, y=s.values, name=label, marker_color="#2f7ed8"), row=i, col=1)
+        else:
+            unit = units
+            mode = "markers" if v == "sfcWindDir" else "lines"
+            fig.add_trace(go.Scatter(x=s.index, y=s.values, name=label, mode=mode,
+                                     line={"width": 1.3}, marker={"size": 3}), row=i, col=1)
+        fig.update_yaxes(title_text=f"{v} [{unit}]", row=i, col=1)
+    fig.update_layout(height=max(260, 220 * len(variables)), showlegend=False,
+                      margin={"l": 10, "r": 10, "t": 10, "b": 10}, hovermode="x unified")
+    return fig
+
+
+# --------------------------------------------------------------------------- sidebar
+
+st.sidebar.title("forkairos")
+work = Path(st.sidebar.text_input("Carpeta de trabajo", value=str(Path.cwd() / "outputs" / "app"))).resolve()
+uploads = work / "uploads"
+
+st.sidebar.header("1 · Cuenca")
+source = st.sidebar.radio("Origen", ["Archivo", "Ruta en disco", "Caja (bbox)"], horizontal=True,
+                          label_visibility="collapsed")
+basin, basin_name = None, "cuenca"
+try:
+    if source == "Archivo":
+        up = st.sidebar.file_uploader("GeoPackage, GeoJSON, KML o shapefile en .zip",
+                                      type=[s.lstrip(".") for s in core.VECTOR_SUFFIXES])
+        if up is not None:
+            path = core.save_upload(up.name, up.getvalue(), uploads)
+            basin, basin_name = core.read_basin(path), Path(up.name).stem
+    elif source == "Ruta en disco":
+        p = st.sidebar.text_input("Ruta del archivo vectorial")
+        if p:
+            basin, basin_name = core.read_basin(p), Path(p).stem
+    else:
+        c1, c2 = st.sidebar.columns(2)
+        crs = st.sidebar.text_input("CRS", value="EPSG:4326")
+        default = (-70.25, -33.75, -69.95, -33.45) if crs == "EPSG:4326" else (410000.0, 6281000.0, 420000.0, 6291000.0)
+        xmin = c1.number_input("x mín (oeste)", value=default[0], format="%.4f")
+        ymin = c2.number_input("y mín (sur)", value=default[1], format="%.4f")
+        xmax = c1.number_input("x máx (este)", value=default[2], format="%.4f")
+        ymax = c2.number_input("y máx (norte)", value=default[3], format="%.4f")
+        if xmax > xmin and ymax > ymin:
+            basin, basin_name = core.basin_from_bbox((xmin, ymin, xmax, ymax), crs), "caja"
+except Exception as exc:
+    st.sidebar.error(f"No pude leer la cuenca: {exc}")
+basin_name = st.sidebar.text_input("Nombre", value=basin_name)
+buffer_km = st.sidebar.slider("Margen alrededor de la cuenca [km]", 0.0, 30.0, 5.0, 0.5)
+
+st.sidebar.header("2 · Proveedor")
+provs = core.providers()
+pkey = st.sidebar.selectbox("Producto", list(provs), format_func=lambda k: provs[k].label)
+prov = provs[pkey]
+for note in prov.notes:
+    st.sidebar.caption(note)
+local_path = None
+if prov.kind == "local":
+    local_path = st.sidebar.text_input("NetCDF del producto")
+
+st.sidebar.header("3 · Período y variables")
+today = dt.date.today()
+default_start = today - dt.timedelta(days=2) if "Pronóstico" in " ".join(prov.notes) else dt.date(2020, 7, 1)
+default_end = today + dt.timedelta(days=2) if "Pronóstico" in " ".join(prov.notes) else dt.date(2020, 7, 31)
+c1, c2 = st.sidebar.columns(2)
+start = c1.date_input("Desde", value=default_start, format="YYYY-MM-DD")
+end = c2.date_input("Hasta", value=default_end, format="YYYY-MM-DD")
+catalogue = core.variable_catalogue()
+variables = st.sidebar.multiselect("Variables", list(prov.variables), default=list(prov.default),
+                                   format_func=lambda v: f"{v} · {catalogue.get(v, v)}") if prov.variables else []
+levels = []
+if prov.pressure_levels:
+    levels = st.sidebar.multiselect("Niveles de presión [hPa] (TopoSCALE)",
+                                    [850, 800, 750, 700, 650, 600, 550, 500, 450, 400], default=[])
+
+domain = None
+if basin is not None:
+    try:
+        domain = Domain(gdf=basin, buffer_km=buffer_km, name=basin_name)
+    except Exception as exc:
+        st.sidebar.error(f"Dominio inválido: {exc}")
+
+# --------------------------------------------------------------------------- main
+
+st.title("forkairos · forzantes meteorológicas")
+if "result" not in st.session_state:
+    st.session_state.result = None          # (path, ds, provenance)
+
+tab_map, tab_jobs, tab_series, tab_stats = st.tabs(["Mapa", "Descargas", "Series de tiempo", "Análisis"])
+
+ds = st.session_state.result[1] if st.session_state.result else None
+weights = None
+if ds is not None and basin is not None:
+    try:
+        weights = core.basin_weights(ds, basin)
+    except Exception:
+        weights = None
+
+with tab_map:
+    if basin is None:
+        st.info("Carga una cuenca en la barra lateral (archivo, ruta o caja) para verla aquí.")
+    else:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Área de la cuenca", f"{core.basin_area_km2(basin):,.1f} km²")
+        planned = core.planned_cells(prov, domain) if domain is not None else None
+        rcells = core.result_cells(ds) if ds is not None else None
+        if domain is not None and start <= end:
+            est = core.estimate(prov, domain, str(start), str(end), levels)
+            c2.metric("Celdas a descargar", est["cells"] if prov.spacing else "según archivo")
+            c3.metric("Días", est["days"])
+            if "requests" in est:
+                c4.metric("Peticiones", est["requests"])
+            elif "traffic_gb" in est:
+                c4.metric("Tráfico", f"{est['traffic_gb']:,.1f} GB")
+        colorable = ([c for c in ("orog", *core.time_variables(ds)) if rcells is not None and c in rcells]
+                     if ds is not None else [])
+        m1, m2 = st.columns([1, 1])
+        basemap = m1.selectbox("Mapa base", list(BASEMAPS))
+        color_by = m2.selectbox("Colorear celdas del resultado por", ["(ninguno)", *colorable],
+                                format_func=lambda v: "altura del modelo (orog)" if v == "orog"
+                                else core.display_info(v)[0] if v != "(ninguno)" else v) if colorable else None
+        fig = map_figure(basin, core.domain_box(domain) if domain is not None else None, planned, rcells,
+                         None if color_by in (None, "(ninguno)") else color_by, basemap)
+        st.plotly_chart(fig, use_container_width=True)
+        if ds is not None:
+            st.caption(f"Celdas del resultado cargado: {Path(st.session_state.result[0]).parent.name}. "
+                       "Sin resultado, se dibujan las celdas que incluiría la descarga.")
+        if planned is not None and prov.spacing and weights is None and ds is None:
+            st.caption(f"Grilla de {prov.spacing}° del producto; la caja naranja incluye el margen de "
+                       f"{buffer_km} km.")
+
+with tab_jobs:
+    st.subheader("Nueva descarga")
+    problems = []
+    if domain is None:
+        problems.append("falta la cuenca")
+    if start > end:
+        problems.append("el período está al revés")
+    if prov.kind == "local" and not local_path:
+        problems.append("falta la ruta del NetCDF")
+    if prov.variables and not variables:
+        problems.append("no hay variables elegidas")
+    st.write(f"**{prov.label}** · {basin_name} (+{buffer_km} km) · {start} → {end}"
+             + (f" · niveles {sorted(levels, reverse=True)} hPa" if levels else ""))
+    if problems:
+        st.warning("No se puede descargar: " + ", ".join(problems) + ".")
+    elif st.button("Descargar", type="primary"):
+        job = core.new_job(work, prov, basin, basin_name, buffer_km, str(start), str(end), variables,
+                           levels, local_path, cache_root=Path.cwd())
+        core.launch(job)
+        st.success(f"Descarga lanzada en segundo plano: {job.name}. Puedes cerrar la app; "
+                   "sigue corriendo y el resultado queda en la carpeta de trabajo.")
+
+    st.subheader("Abrir un resultado existente")
+    c1, c2 = st.columns([4, 1])
+    existing = c1.text_input("NetCDF de forkairos (formato intermedio)", label_visibility="collapsed",
+                             placeholder="ruta a un .nc escrito por forkairos")
+    if c2.button("Abrir") and existing:
+        try:
+            st.session_state.result = (existing, *core.open_result(existing))
+            st.rerun()
+        except Exception as exc:
+            st.error(f"No pude abrirlo: {exc}")
+
+    def jobs_panel():
+        st.subheader("Descargas")
+        jobs = core.list_jobs(work)
+        if not jobs:
+            st.caption(f"Aún no hay descargas en {work}.")
+        for j in jobs:
+            state = STATE_LABEL.get(j["state"], j["state"])
+            title = f"{j['created']} · {j['label']} · {j['name']} · {j['start']}→{j['end']} · **{state}**"
+            with st.expander(title, expanded=j["state"] in ("running", "failed")):
+                if j.get("error"):
+                    st.error(j["error"])
+                if j["log_tail"]:
+                    st.code("\n".join(j["log_tail"]), language=None)
+                if j["result"] is not None and st.button("Cargar en el mapa y las series", key=str(j["dir"])):
+                    st.session_state.result = (str(j["result"]), *core.open_result(j["result"]))
+                    st.rerun()
+                st.caption(str(j["dir"]))
+        st.button("Actualizar")
+
+    if hasattr(st, "fragment"):
+        st.fragment(jobs_panel, run_every=15)()
+    else:
+        jobs_panel()
+
+with tab_series:
+    if ds is None:
+        st.info("Carga un resultado (pestaña Descargas) para ver sus series.")
+    else:
+        tvars = core.time_variables(ds)
+        c1, c2, c3 = st.columns([3, 1, 2])
+        default_vars = [v for v in ("tas", "pr", "rsds", "rlds") if v in tvars] or tvars[:2]
+        chosen = c1.multiselect("Variables", tvars, default=default_vars,
+                                format_func=lambda v: f"{v} · {core.display_info(v, ds)[0]}")
+        freq = core.FREQS[c2.radio("Paso", list(core.FREQS), index=1)]
+        options = {"Media ponderada en la cuenca": "basin", "Media de todas las celdas": "mean",
+                   "Una celda": "cell"}
+        if weights is None:
+            options.pop("Media ponderada en la cuenca")
+        how = options[c3.radio("Espacio", list(options))]
+        cell, plev = None, None
+        if how == "cell":
+            cells = core.result_cells(ds)
+            idx = st.selectbox("Celda", range(len(cells)), format_func=lambda i: (
+                f"lat {cells.lat.iloc[i]:.3f}, lon {cells.lon.iloc[i]:.3f}"
+                + (f" · {cells.orog.iloc[i]:.0f} m" if "orog" in cells and np.isfinite(cells.orog.iloc[i]) else "")))
+            cell = (float(cells.lat.iloc[idx]), float(cells.lon.iloc[idx]))
+        if any("plev" in ds[v].dims for v in chosen):
+            plev = st.select_slider("Nivel de presión [hPa]",
+                                    options=[int(p / 100) for p in ds["plev"].values]) * 100.0
+        t0, t1 = pd.Timestamp(ds["time"].values[0]), pd.Timestamp(ds["time"].values[-1])
+        st.caption(f"Período del resultado: {t0:%Y-%m-%d %H:%M} → {t1:%Y-%m-%d %H:%M} UTC, "
+                   f"{ds.sizes['time']} pasos. Flujos y precipitación: valor del intervalo que termina "
+                   "en cada hora, asignado al inicio del intervalo al agregar.")
+        if chosen:
+            st.plotly_chart(series_figure(ds, chosen, freq, how, weights, cell, plev), use_container_width=True)
+            table = pd.concat([core.series(ds, v, freq, how, weights, cell, plev) for v in chosen], axis=1)
+            st.download_button("Descargar estas series (CSV)", table.to_csv().encode("utf-8"),
+                               file_name=f"forkairos_series_{freq}.csv", mime="text/csv")
+
+with tab_stats:
+    if ds is None:
+        st.info("Carga un resultado para ver el análisis.")
+    else:
+        path, _, provenance = st.session_state.result
+        st.subheader("Resumen del período" + (" (ponderado por la cuenca)" if weights is not None else ""))
+        st.dataframe(core.summary(ds, weights).style.format(precision=2, na_rep="–"), use_container_width=True)
+        st.subheader("Valores mensuales")
+        st.dataframe(core.monthly_table(ds, weights).style.format(precision=2, na_rep="–"),
+                     use_container_width=True)
+        if weights is not None:
+            st.subheader("Peso de cada celda en la cuenca")
+            w = weights.to_series().rename("peso").reset_index()
+            w = w[w.peso > 0]
+            if "orog" in ds:
+                w["orog [m]"] = [float(ds["orog"].sel(lat=a, lon=b)) for a, b in zip(w.lat, w.lon)]
+            st.dataframe(w.style.format({"peso": "{:.1%}", "lat": "{:.3f}", "lon": "{:.3f}", "orog [m]": "{:.0f}"}),
+                         use_container_width=True, hide_index=True)
+        st.subheader("Validación del formato")
+        rep = schema.validate(ds)
+        (st.success if rep.ok else st.error)(str(rep) or "Sin problemas.")
+        with st.expander("Procedencia (provenance)"):
+            st.json(provenance or {"nota": "Sin archivo .json junto al NetCDF."})
+        c1, c2 = st.columns(2)
+        c1.download_button("Descargar NetCDF", Path(path).read_bytes(), file_name=Path(path).name)
+        meta = Path(str(path) + ".json")
+        if meta.exists():
+            c2.download_button("Descargar procedencia (.json)", meta.read_bytes(), file_name=meta.name)
