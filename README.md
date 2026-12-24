@@ -81,12 +81,21 @@ fetched = local.fetch("forz_ECMWF_ElYeso.nc", "hres_mbcn_courard", domain, "2020
 #     (no credentials; non-commercial use; Open-Meteo's own downscaling disabled)
 
 target = Target.from_dem("dem_32719.tif", bounds=(410000, 6281000, 420000, 6291000), resolution=200)
+# or download the DEM (public, no account): cop30, cop90, nasadem or alos
+#     from forkairos import dem
+#     target = dem.fetch(domain, "cop30").target(resolution=200)
 decisions, diagnostics = plan(fetched.ds, target)       # what would be done, and why
 ds, prov = downscale(fetched.ds, target,
                      ScalingOptions(rlds_parameterization="crawford_duchon"),  # product has no longwave
                      provenance=fetched.provenance)
 write_intermediate(ds, "forcing_200m.nc", prov)         # + forcing_200m.nc.json
 ```
+
+DEMs for the target (`forkairos.dem`), read only over the domain from public Cloud-Optimized
+GeoTIFFs: Copernicus GLO-30 and GLO-90 (AWS; surface model, EGM2008), NASADEM (SRTM, EGM96)
+and ALOS AW3D30 (surface model, EGM96), the last two from Microsoft Planetary Computer with an
+anonymous token. The output is a GeoTIFF in the domain's UTM zone, with a margin for the horizon
+computation and a provenance record citing the product's DOI.
 
 Model writers, checked against the models' own readers:
 
