@@ -31,6 +31,28 @@ not at all. forkairos:
 4. writes a **provenance record** next to every output: product, checksums, version,
    configuration and scaling decisions.
 
+## Examples
+
+Real outputs for the El Yeso basin (central Andes of Chile), made with
+[`docs/img/make_figures.py`](docs/img/make_figures.py).
+
+**What a download brings.** ERA5 cells over the basin and its 5 km margin, each with the
+altitude of the model (`orog`, required in the intermediate format): more than 2,500 m below the
+peaks, which is why scaling to the terrain matters.
+
+![ERA5 cells and their altitude over the El Yeso basin](docs/img/domain_cells.png)
+
+**One format for every product.** A month of hourly ERA5 in the intermediate format, read back
+in reading units.
+
+![Daily temperature, precipitation and shortwave radiation, ERA5, July 2020](docs/img/series_era5.png)
+
+**Scaled to the terrain, only where needed.** The same month on a 200 m grid from the
+Copernicus GLO-30 DEM: temperature from the pressure levels (TopoSCALE), shortwave with slope,
+aspect and horizon shading. Unscaled, ERA5 gives one value for the whole box.
+
+![Terrain, temperature and shortwave at 200 m](docs/img/scaled_200m.png)
+
 ## Intermediate format
 
 Short names follow CMIP. Accumulated quantities are stored as **mean fluxes over the interval
@@ -130,7 +152,13 @@ source (from exact cell overlaps) is recorded in the provenance. Mass-conserving
 ```bash
 pip install -e ".[app]"
 forkairos-app            # opens http://localhost:8501
+forkairos-window         # the same app in its own window (Chrome or Edge in app mode)
 ```
+
+`forkairos-window` starts the app in the background if it is not running, so a desktop shortcut
+to it (`pythonw path/to/src/forkairos/app/window.py --dir WORK_FOLDER` also works without
+installing) opens forkairos like a program; downloads go on after the window is closed.
+
 
 Load a basin (GeoPackage, GeoJSON, KML or zipped shapefile), choose the provider and the period,
 and see on the map the product cells the download will bring. Each download runs in its own

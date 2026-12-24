@@ -306,3 +306,16 @@ def test_ui_dem_selector(tmp_path):
     next(c for c in at.sidebar.checkbox if c.label.startswith("Solo el DEM")).check().run()
     assert not at.exception, at.exception
     assert any("Solo DEM" in m.value for m in at.markdown)
+
+
+def test_window_launcher(tmp_path, monkeypatch):
+    from forkairos.app import window
+    fake = tmp_path / "chrome.exe"
+    fake.write_text("")
+    assert window.find_browser(str(fake)) == str(fake)
+    opened, started = [], []
+    monkeypatch.setattr(window, "open_window", lambda url, b: opened.append((url, b)))
+    monkeypatch.setattr(window, "start_server", lambda *a: started.append(a))
+    monkeypatch.setattr(window, "is_up", lambda port: True)            # already running: reuse it
+    assert window.main(["--port", "8600", "--browser", str(fake)]) == 0
+    assert opened == [("http://localhost:8600", str(fake))] and started == []

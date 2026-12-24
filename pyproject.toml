@@ -42,6 +42,9 @@ dev = ["pytest>=7.4"]
 [project.scripts]
 forkairos-app = "forkairos.app:main"
 
+[project.gui-scripts]
+forkairos-window = "forkairos.app.window:main"
+
 [project.urls]
 Repository = "https://github.com/Jano01/forkairos"
 Issues = "https://github.com/Jano01/forkairos/issues"
