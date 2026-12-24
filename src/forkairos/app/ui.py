@@ -19,7 +19,12 @@ from forkairos import schema
 from forkairos.app import core
 from forkairos.domain import Domain
 
-st.set_page_config(page_title="forkairos", layout="wide")
+try:
+    from PIL import Image
+    _ICON = Image.open(Path(__file__).with_name("forkairos.ico"))
+except Exception:          # missing file or no Pillow: Streamlit's default icon
+    _ICON = None
+st.set_page_config(page_title="forkairos", page_icon=_ICON, layout="wide")
 
 BASEMAPS = {
     "Topográfico (OpenTopoMap)": ("white-bg", "https://tile.opentopomap.org/{z}/{x}/{y}.png",

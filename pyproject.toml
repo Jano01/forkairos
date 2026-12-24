@@ -57,6 +57,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "forkairos.products" = ["*.yaml"]
+"forkairos.app" = ["*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
