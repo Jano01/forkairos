@@ -6,6 +6,8 @@
 - Jobs: each download runs in its own process (:mod:`forkairos.app.runner`) and
   leaves its files in a folder, so a CDS request that waits hours in the queue
   does not block the app and survives closing it.
+- DEM: optionally, a job also downloads a DEM of the domain (:mod:`forkairos.dem`),
+  first, since it takes seconds; or only the DEM.
 - Analysis: cell polygons of a result, basin-weighted series in display units,
   summaries.
 """
@@ -31,7 +33,7 @@ import pandas as pd
 import xarray as xr
 from shapely.geometry import box
 
-from forkairos import vocabulary
+from forkairos import dem, vocabulary
 from forkairos.adapters import era5, era5_arco, open_meteo
 from forkairos.domain import Domain
 
@@ -185,10 +187,20 @@ STATE_FILE, JOB_FILE, LOG_FILE, RESULT = "status.json", "job.json", "log.txt", "
 def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, name: str,
             buffer_km: float, start: str, end: str, variables: list[str],
             pressure_levels: list[int] | None = None, local_path: str | None = None,
-            cache_root: str | Path | None = None) -> Path:
-    """Write a job folder (configuration + basin); :func:`launch` runs it."""
+            cache_root: str | Path | None = None, dem_product: str | None = None,
+            dem_resolution: float | None = None, dem_only: bool = False) -> Path:
+    """Write a job folder (configuration + basin); :func:`launch` runs it.
+
+    ``dem_product`` (a key of :data:`forkairos.dem.PRODUCTS`) also downloads a DEM of the
+    domain into ``<job>/dem/``; with ``dem_only`` the job downloads nothing else.
+    """
+    if dem_only and not dem_product:
+        raise ValueError("dem_only needs a dem_product")
+    if dem_product and dem_product not in dem.PRODUCTS:
+        raise ValueError(f"Unknown DEM product {dem_product!r}")
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    folder = Path(work_dir) / "jobs" / f"{stamp}_{_slug(name)}_{provider.key.replace(':', '-')}_{uuid.uuid4().hex[:4]}"
+    what = f"dem-{dem_product}" if dem_only else provider.key.replace(":", "-")
+    folder = Path(work_dir) / "jobs" / f"{stamp}_{_slug(name)}_{what}_{uuid.uuid4().hex[:4]}"
     folder.mkdir(parents=True)
     basin.to_file(folder / "basin.gpkg", driver="GPKG")
     cache_root = Path(cache_root or Path.cwd()).resolve()
@@ -199,6 +211,8 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
            "cache": {"era5": str(cache_root / ".cache_era5"),
                      "era5_arco": str(cache_root / ".cache_era5_arco"),
                      "open_meteo": str(cache_root / ".cache_openmeteo")},
+           "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only)}
+                   if dem_product else None),
            "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     (folder / JOB_FILE).write_text(json.dumps(job, indent=2, ensure_ascii=False), encoding="utf-8")
     write_state(folder, "queued")
@@ -253,8 +267,9 @@ def read_job(job_dir: str | Path) -> dict:
         state["state"] = "lost"
     log = job_dir / LOG_FILE
     tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:] if log.exists() else []
-    return {"dir": job_dir, **job, **state,
-            "log_tail": tail, "result": job_dir / RESULT if (job_dir / RESULT).exists() else None}
+    return {"dir": job_dir, **job, **state, "log_tail": tail,
+            "result": job_dir / RESULT if (job_dir / RESULT).exists() else None,
+            "dem_file": job_dem(job_dir)}
 
 
 def list_jobs(work_dir: str | Path) -> list[dict]:
@@ -269,6 +284,49 @@ def list_jobs(work_dir: str | Path) -> list[dict]:
             except (OSError, ValueError):
                 continue
     return out
+
+
+# --------------------------------------------------------------------------- DEM
+
+DEM_DIR = "dem"
+
+
+def dem_options() -> dict[str, str]:
+    """Choices for the DEM selector: none, or a product of :mod:`forkairos.dem`."""
+    out = {"none": "Sin DEM"}
+    out.update({k: f"{p.label} ({int(p.resolution_m)} m, {p.surface})" for k, p in dem.PRODUCTS.items()})
+    return out
+
+
+def dem_notes(key: str) -> list[str]:
+    """What to know before choosing a DEM product (Spanish, for the app)."""
+    if key not in dem.PRODUCTS:
+        return []
+    p = dem.PRODUCTS[key]
+    kind = ("Modelo de superficie (DSM): incluye vegetación y edificios; en bosque, el terreno "
+            "queda a la altura del dosel." if p.surface == "DSM" else
+            "Modelo de terreno (DEM), del radar SRTM de febrero de 2000 reprocesado.")
+    where = ("AWS Open Data, sin cuenta." if p.token_collection is None else
+             "Microsoft Planetary Computer, sin cuenta (token anónimo).")
+    return [kind, f"Alturas sobre el geoide {p.vertical_datum}, como los forzantes. {where}",
+            f"Citar doi:{p.doi}."]
+
+
+def job_dem(job_dir: str | Path) -> Path | None:
+    """The DEM GeoTIFF a job downloaded, if any."""
+    files = sorted((Path(job_dir) / DEM_DIR).glob("*.tif"))
+    return files[0] if files else None
+
+
+def dem_summary(path: str | Path) -> dict:
+    """Size, spacing and altitude range of a DEM file."""
+    import rasterio
+    with rasterio.open(path) as f:
+        z = f.read(1, masked=True).astype("float64").filled(np.nan)
+        return {"crs": f.crs.to_string(), "resolution_m": float(f.res[0]), "shape": z.shape,
+                "min": float(np.nanmin(z)), "max": float(np.nanmax(z)), "mean": float(np.nanmean(z)),
+                "empty": int(np.isnan(z).sum()), "mb": Path(path).stat().st_size / 1e6,
+                "product": f.tags().get("product", "")}
 
 
 def _slug(text: str) -> str:

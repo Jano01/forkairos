@@ -185,6 +185,21 @@ if prov.pressure_levels:
     levels = st.sidebar.multiselect("Niveles de presión [hPa] (TopoSCALE)",
                                     [850, 800, 750, 700, 650, 600, 550, 500, 450, 400], default=[])
 
+st.sidebar.header("4 · DEM (opcional)")
+dem_opts = core.dem_options()
+dem_key = st.sidebar.selectbox("Modelo de elevación", list(dem_opts), format_func=lambda k: dem_opts[k])
+dem_res, dem_only = None, False
+if dem_key != "none":
+    for note in core.dem_notes(dem_key):
+        st.sidebar.caption(note)
+    nominal = int(core.dem.PRODUCTS[dem_key].resolution_m)
+    dem_res = float(st.sidebar.number_input("Resolución [m]", min_value=float(nominal), value=float(nominal),
+                                            step=float(nominal),
+                                            help="La nominal del producto o más gruesa (promedio)."))
+    dem_only = st.sidebar.checkbox("Solo el DEM (sin forzante)")
+    st.sidebar.caption("Se guarda en el UTM de la cuenca, con 5 km extra para los horizontes, "
+                       "en la carpeta de la descarga.")
+
 domain = None
 if basin is not None:
     try:
@@ -248,17 +263,23 @@ with tab_jobs:
         problems.append("falta la cuenca")
     if start > end:
         problems.append("el período está al revés")
-    if prov.kind == "local" and not local_path:
+    if not dem_only and prov.kind == "local" and not local_path:
         problems.append("falta la ruta del NetCDF")
-    if prov.variables and not variables:
+    if not dem_only and prov.variables and not variables:
         problems.append("no hay variables elegidas")
-    st.write(f"**{prov.label}** · {basin_name} (+{buffer_km} km) · {start} → {end}"
-             + (f" · niveles {sorted(levels, reverse=True)} hPa" if levels else ""))
+    dem_text = f" · DEM {core.dem.PRODUCTS[dem_key].label} a {dem_res:g} m" if dem_key != "none" else ""
+    if dem_only:
+        st.write(f"**Solo DEM** · {basin_name} (+{buffer_km} km){dem_text}")
+    else:
+        st.write(f"**{prov.label}** · {basin_name} (+{buffer_km} km) · {start} → {end}"
+                 + (f" · niveles {sorted(levels, reverse=True)} hPa" if levels else "") + dem_text)
     if problems:
         st.warning("No se puede descargar: " + ", ".join(problems) + ".")
     elif st.button("Descargar", type="primary"):
         job = core.new_job(work, prov, basin, basin_name, buffer_km, str(start), str(end), variables,
-                           levels, local_path, cache_root=Path.cwd())
+                           levels, local_path, cache_root=Path.cwd(),
+                           dem_product=None if dem_key == "none" else dem_key,
+                           dem_resolution=dem_res, dem_only=dem_only)
         core.launch(job)
         st.success(f"Descarga lanzada en segundo plano: {job.name}. Puedes cerrar la app; "
                    "sigue corriendo y el resultado queda en la carpeta de trabajo.")
@@ -281,10 +302,26 @@ with tab_jobs:
             st.caption(f"Aún no hay descargas en {work}.")
         for j in jobs:
             state = STATE_LABEL.get(j["state"], j["state"])
-            title = f"{j['created']} · {j['label']} · {j['name']} · {j['start']}→{j['end']} · **{state}**"
+            only = (j.get("dem") or {}).get("only")
+            what = (f"Solo DEM ({j['dem']['product']})" if only else
+                    f"{j['label']} · {j['start']}→{j['end']}" + (f" + DEM {j['dem']['product']}" if j.get("dem") else ""))
+            title = f"{j['created']} · {what} · {j['name']} · **{state}**"
             with st.expander(title, expanded=j["state"] in ("running", "failed")):
                 if j.get("error"):
                     st.error(j["error"])
+                if j.get("dem_error"):
+                    st.warning(f"El DEM falló (el forzante siguió): {j['dem_error']}")
+                if j.get("dem_file") is not None:
+                    try:
+                        info = core.dem_summary(j["dem_file"])
+                        st.write(f"**DEM** {info['product']}: {info['shape'][1]} × {info['shape'][0]} celdas de "
+                                 f"{info['resolution_m']:g} m ({info['crs']}), {info['min']:,.0f}–{info['max']:,.0f} m "
+                                 f"(media {info['mean']:,.0f}), {info['mb']:.1f} MB"
+                                 + (f", {info['empty']} celdas vacías" if info["empty"] else ""))
+                        st.download_button("Descargar el DEM (GeoTIFF)", Path(j["dem_file"]).read_bytes(),
+                                           file_name=Path(j["dem_file"]).name, key=f"dem-{j['dir']}")
+                    except Exception as exc:
+                        st.warning(f"No pude leer el DEM: {exc}")
                 if j["log_tail"]:
                     st.code("\n".join(j["log_tail"]), language=None)
                 if j["result"] is not None and st.button("Cargar en el mapa y las series", key=str(j["dir"])):

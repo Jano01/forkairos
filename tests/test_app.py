@@ -244,3 +244,65 @@ def test_chm_coverage(basin):
     assert core.chm_coverage(ds, basin) == pytest.approx(1.0)
     small = xr.Dataset(coords={"lat": [-33.75, -33.5], "lon": [-70.0, -69.75]})
     assert 0.0 < core.chm_coverage(small, basin) < 1.0
+
+
+def test_dem_only_job(basin, tmp_path, monkeypatch):
+    from forkairos import dem
+    from test_dem import FakeTiles
+    monkeypatch.setattr(dem, "http_opener", lambda *a, **k: FakeTiles())
+    assert "none" in core.dem_options() and "cop30" in core.dem_options()
+    assert any("EGM96" in n for n in core.dem_notes("nasadem")) and core.dem_notes("none") == []
+    prov = core.providers()["era5_cds"]
+    with pytest.raises(ValueError, match="dem_only needs"):
+        core.new_job(tmp_path, prov, basin, "x", 0.0, "2020-07-01", "2020-07-01", [], dem_only=True)
+    job = core.new_job(tmp_path, prov, basin, "Yeso", 1.0, "2020-07-01", "2020-07-01", [],
+                       cache_root=tmp_path, dem_product="cop90", dem_resolution=500.0, dem_only=True)
+    assert runner.main([str(job)]) == 0
+    j = core.read_job(job)
+    assert j["state"] == "done" and j["result"] is None and j["dem_file"].name == "dem_cop90.tif"
+    assert j["dem"] == {"product": "cop90", "resolution": 500.0, "only": True}   # not overwritten by the state
+    assert "dem-cop90" in job.name and core.list_jobs(tmp_path)[0]["dem"]["only"]
+    info = core.dem_summary(j["dem_file"])
+    assert info["resolution_m"] == 500 and info["crs"] == "EPSG:32719" and info["empty"] == 0
+    assert 2000 < info["mean"] < 4000 and "Copernicus" in info["product"]
+
+
+def test_forcing_job_with_dem_and_failed_dem(basin, tmp_path, monkeypatch):
+    from forkairos import dem
+    from test_dem import FakeTiles
+    real = era5.fetch
+    monkeypatch.setattr(era5, "fetch", lambda *a, **k: real(*a, client=FakeCDS(), **k))
+    monkeypatch.setattr(dem, "http_opener", lambda *a, **k: FakeTiles())
+    prov = core.providers()["era5_cds"]
+    job = core.new_job(tmp_path, prov, basin, "Yeso", 0.0, "2020-07-01", "2020-07-01", ["tas"],
+                       cache_root=tmp_path, dem_product="cop90", dem_resolution=1000.0)
+    assert runner.main([str(job)]) == 0
+    j = core.read_job(job)
+    assert j["result"].exists() and j["dem_file"].exists() and not j.get("dem_error")
+
+    def broken(*a, **k):
+        def open_tile(*a):
+            raise OSError("no network")
+        return open_tile
+    monkeypatch.setattr(dem, "http_opener", broken)
+    job = core.new_job(tmp_path, prov, basin, "Yeso", 0.0, "2020-07-01", "2020-07-01", ["tas"],
+                       cache_root=tmp_path, dem_product="cop90")
+    assert runner.main([str(job)]) == 0                  # the forcing does not depend on the DEM
+    j = core.read_job(job)
+    assert j["state"] == "done" and j["result"].exists() and "no network" in j["dem_error"]
+    assert j["dem_file"] is None
+
+
+def test_ui_dem_selector(tmp_path):
+    st_testing = pytest.importorskip("streamlit.testing.v1")
+    at = st_testing.AppTest.from_file(str(Path(core.__file__).with_name("ui.py")), default_timeout=60)
+    at.run()
+    at.sidebar.text_input[0].set_value(str(tmp_path)).run()
+    at.sidebar.radio[0].set_value("Caja (bbox)").run()
+    sel = next(s for s in at.sidebar.selectbox if s.label == "Modelo de elevación")
+    sel.set_value("nasadem").run()
+    assert not at.exception, at.exception
+    assert any("EGM96" in c.value for c in at.sidebar.caption)
+    next(c for c in at.sidebar.checkbox if c.label.startswith("Solo el DEM")).check().run()
+    assert not at.exception, at.exception
+    assert any("Solo DEM" in m.value for m in at.markdown)

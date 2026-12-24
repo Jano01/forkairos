@@ -277,7 +277,8 @@ Los pasos 1, 2 y 4 son los que necesita SPTC para M2a; 3 y 6 pueden esperar.
   - **Prueba real, Mataquito** (cuencas de CAMELS-CL): Colorado en junta con Palos (7112001) con GLO-30, 20 s, sin vacíos; Mataquito en Licantén (7123001), que llega a la costa, con GLO-90, 29 s. Ambas dan un `Target` de 500 m sin problemas.
   - Los DSM incluyen la vegetación: en cuencas con bosque (Mataquito bajo) suben el terreno en la altura del dosel. Para la nieve sobre la línea de árboles da lo mismo; abajo conviene NASADEM o anotarlo.
   - 155 tests (nombres de teselas; teselas que cubren una caja; un plano sintético sobrevive la reproyección; tesela ausente = mar; vacíos; `Target` desde el resultado; errores; token en caché; uno con red, opcional).
-- **Siguiente:** armar Mataquito de punta a punta (DEM, ERA5, CR2MET, exportación); correr CHM con el forzante exportado; validación cruzada con TopoPyScale; adaptador de ERA5-Land del CDS; exportar a MuSA desde la app; DEM en la app.
+- **DEM en la app (24-dic-2026, a pedido del usuario).** Sección "4 · DEM (opcional)" en la barra lateral: producto, resolución (la nominal o más gruesa) y "solo el DEM". La descarga baja el DEM primero (segundos) a `<descarga>/dem/`, así está aunque el forzante espere en la cola del CDS; si el DEM falla, el forzante sigue y el error queda anotado. Cada descarga muestra tamaño, resolución y rango de alturas del DEM, con un botón para bajarlo. Prueba real [C]: solo DEM, Colorado en junta con Palos, GLO-30, 26 s. 158 tests.
+- **Siguiente:** armar Mataquito de punta a punta (DEM, ERA5, CR2MET, exportación); correr CHM con el forzante exportado; validación cruzada con TopoPyScale; adaptador de ERA5-Land del CDS; exportar a MuSA desde la app.
 
 ## 6. Decisiones (el usuario, 22-dic-2026)
 

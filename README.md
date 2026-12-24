@@ -141,7 +141,9 @@ The analysis tab exports the loaded result as a CHM 1.5 forcing (native grid), w
 temperature lapse rate CHM's `Dist_tlapse` needs: constant, from the product, or from the pressure
 levels above each cell surface. It can also resample to the CR2MET grid (0.05°) or another regular grid
 (`forkairos.regrid`: precipitation conservative, the rest bilinear; no detail is added).
-The interface is in Spanish.
+A download can also bring a DEM of the basin (`forkairos.dem`: Copernicus GLO-30/90, NASADEM or
+ALOS AW3D30), first and in seconds, or only the DEM; it is saved in the job folder and can be
+downloaded from the app. The interface is in Spanish.
 
 ## Development
 
