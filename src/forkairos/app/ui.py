@@ -35,7 +35,7 @@ BASEMAPS = {
     "Claro (Carto)": ("carto-positron", None, None),
 }
 STATE_LABEL = {"queued": "en espera", "running": "descargando", "done": "lista",
-               "failed": "falló", "lost": "interrumpida"}
+               "failed": "falló", "lost": "interrumpida", "cancelled": "cancelada"}
 
 
 # --------------------------------------------------------------------------- helpers
@@ -182,6 +182,27 @@ default_end = today + dt.timedelta(days=2) if "Pronóstico" in " ".join(prov.not
 c1, c2 = st.sidebar.columns(2)
 start = c1.date_input("Desde", value=default_start, format="YYYY-MM-DD")
 end = c2.date_input("Hasta", value=default_end, format="YYYY-MM-DD")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _availability(key: str, local_path: str | None) -> dict:
+    return core.availability(core.providers()[key], local_path)
+
+
+avail = _availability(pkey, local_path or None)
+if avail["start"] or avail["end"]:
+    span = f"{avail['start'] or '?'} → {avail['end'] or '?'}"
+    st.sidebar.caption(f"**Datos disponibles: {span}**" + ("" if avail["live"] else " (aprox.)")
+                       + f". {avail['note']}")
+else:
+    st.sidebar.caption(avail["note"])
+out_of_range = []
+if avail["start"] and start < avail["start"]:
+    out_of_range.append(f"empieza antes del primer dato ({avail['start']})")
+if avail["end"] and end > avail["end"]:
+    out_of_range.append(f"termina después del último dato ({avail['end']})")
+if out_of_range:
+    st.sidebar.warning("El período " + " y ".join(out_of_range) + ".")
 catalogue = core.variable_catalogue()
 variables = st.sidebar.multiselect("Variables", list(prov.variables), default=list(prov.default),
                                    format_func=lambda v: f"{v} · {catalogue.get(v, v)}") if prov.variables else []
@@ -268,6 +289,8 @@ with tab_jobs:
         problems.append("falta la cuenca")
     if start > end:
         problems.append("el período está al revés")
+    if out_of_range and not dem_only:
+        problems.append("el período " + " y ".join(out_of_range))
     if not dem_only and prov.kind == "local" and not local_path:
         problems.append("falta la ruta del NetCDF")
     if not dem_only and prov.variables and not variables:
@@ -310,10 +333,35 @@ with tab_jobs:
             only = (j.get("dem") or {}).get("only")
             what = (f"Solo DEM ({j['dem']['product']})" if only else
                     f"{j['label']} · {j['start']}→{j['end']}" + (f" + DEM {j['dem']['product']}" if j.get("dem") else ""))
+            prog = j.get("progress")
+            if prog and j["state"] == "running":
+                state = f"{state} {prog['fraction']:.0%}"
             title = f"{j['created']} · {what} · {j['name']} · **{state}**"
             with st.expander(title, expanded=j["state"] in ("running", "failed")):
+                if prog:
+                    unit = "días/meses" if prog["source"] == "CDS" else "partes (un día de superficie o de niveles)"
+                    text = (f"{prog['done']:,} de {prog['total']:,} {unit}".replace(",", ".")
+                            + f" · {prog['fraction'] * 100:.1f} %".replace(".", ","))
+                    if j["state"] == "running":
+                        text += (f" · faltan {core.duration_text(prog['left_s'])} (termina ~{prog['finish']})"
+                                 f" · {core.duration_text(prog['pace_s'])} por parte")
+                    st.progress(min(1.0, prog["fraction"]), text=text)
+                    if prog["source"] == "CDS":
+                        st.caption("El CDS pone cada petición en cola: el tiempo que falta es solo una estimación.")
+                elif j["state"] == "running":
+                    st.caption("Sin avance todavía (preparando la descarga, o el DEM).")
                 if j.get("error"):
                     st.error(j["error"])
+                if j["state"] == "running":
+                    if st.button("Cancelar", key=f"cancel-{j['dir']}",
+                                 help="Detiene la descarga. Lo ya bajado queda guardado y se puede reanudar."):
+                        core.cancel(j["dir"])
+                        st.rerun()
+                elif j["state"] in ("cancelled", "lost", "failed"):
+                    if st.button("Reanudar", key=f"resume-{j['dir']}",
+                                 help="Lanza de nuevo la descarga: solo baja lo que falta."):
+                        core.resume(j["dir"])
+                        st.rerun()
                 if j.get("dem_error"):
                     st.warning(f"El DEM falló (el forzante siguió): {j['dem_error']}")
                 if j.get("dem_file") is not None:

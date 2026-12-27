@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -133,6 +134,75 @@ def providers() -> dict[str, Provider]:
             f"local:{spec}", f"Archivo local ({spec})", "local", None, (), (),
             notes=("Lee un NetCDF que ya tienes, con la especificación del producto.",), model=spec)
     return out
+
+
+# Open-Meteo metadata names of the models (they differ from the API model names)
+_OM_META = {"era5": "copernicus_era5", "era5_land": "copernicus_era5_land", "ecmwf_ifs025": "ecmwf_ifs025",
+            "ecmwf_aifs025_single": "ecmwf_aifs025_single", "gfs025": "ncep_gfs025"}
+_OM_START = {"era5": "1940-01-01", "era5_land": "1950-01-01"}
+OM_FORECAST_PAST_DAYS = 93     # the forecast API accepts start_date back to today - 93 days (checked 24-dic-2026)
+
+
+def _json(url: str, timeout: float = 10.0):
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.load(r)
+
+
+def availability(provider: Provider, local_path: str | None = None, fetch_json=None,
+                 today: pd.Timestamp | None = None) -> dict:
+    """First and last day with data for ``provider``, asked to the provider when possible.
+
+    Returns ``{"start", "end"}`` (``datetime.date`` or None if unknown), ``"note"`` (Spanish,
+    for the app) and ``"live"`` (True if read from the provider now, False if from a rule).
+    ARCO and Open-Meteo publish their coverage (small metadata files); the CDS needs an
+    account, so its end is the ERA5T rule (about 5 days behind real time, ECMWF), checked
+    against ARCO when it answers. A local file is opened to read its time axis.
+    """
+    fetch_json = fetch_json or _json
+    today = pd.Timestamp(today) if today is not None else pd.Timestamp.now(tz="UTC")
+    today = (today.tz_localize(None) if today.tzinfo is not None else today).normalize()
+    day = lambda v: pd.Timestamp(v).date()
+    try:
+        if provider.kind in ("era5_arco", "era5_cds"):
+            meta = fetch_json(f"{era5_arco.STORE}/.zmetadata")["metadata"][".zattrs"]
+            start, stop, stop_t = meta["valid_time_start"], meta["valid_time_stop"], meta["valid_time_stop_era5t"]
+            if provider.kind == "era5_arco":
+                return {"start": day(start), "end": day(stop_t), "live": True,
+                        "note": f"ERA5 definitivo hasta {day(stop)}; después, preliminar (ERA5T)."}
+            return {"start": day(start), "end": day(stop_t), "live": True,
+                    "note": f"El CDS publica ERA5T unos 5 días atrás; ARCO, su copia, llega a {day(stop_t)}. "
+                            f"Definitivo hasta {day(stop)}."}
+        if provider.kind == "open_meteo":
+            meta = fetch_json(f"https://api.open-meteo.com/data/{_OM_META[provider.model]}/static/meta.json")
+            end = pd.Timestamp(meta["data_end_time"], unit="s") - pd.Timedelta(seconds=1)
+            if provider.model in _OM_START:
+                return {"start": day(_OM_START[provider.model]), "end": end.date(), "live": True,
+                        "note": "Reanálisis: unos 5-6 días de atraso."}
+            run = pd.Timestamp(meta["last_run_initialisation_time"], unit="s")
+            return {"start": (today - pd.Timedelta(days=OM_FORECAST_PAST_DAYS)).date(), "end": end.date(),
+                    "live": True, "note": f"Pronóstico: última corrida {run:%Y-%m-%d %H:%M} UTC; "
+                                          f"hacia atrás, {OM_FORECAST_PAST_DAYS} días."}
+        if provider.kind == "local" and local_path:
+            with xr.open_dataset(local_path, decode_times=True) as ds:
+                tname = next(n for n in ("time", "valid_time", "Time", "t") if n in ds.variables)
+                t = pd.to_datetime(ds[tname].values)
+            return {"start": t.min().date(), "end": t.max().date(), "live": True, "note": "Según el archivo."}
+    except Exception as exc:   # offline, provider down, unreadable file: fall back to rules
+        err = f" (no pude consultarlo: {type(exc).__name__})"
+    else:
+        err = ""
+    if provider.kind in ("era5_arco", "era5_cds"):
+        return {"start": day("1940-01-01"), "end": (today - pd.Timedelta(days=6)).date(), "live": False,
+                "note": "ERA5T llega unos 5-6 días atrás." + err}
+    if provider.kind == "open_meteo" and provider.model in _OM_START:
+        return {"start": day(_OM_START[provider.model]), "end": (today - pd.Timedelta(days=6)).date(),
+                "live": False, "note": "Reanálisis: unos 5-6 días de atraso." + err}
+    if provider.kind == "open_meteo":
+        return {"start": (today - pd.Timedelta(days=OM_FORECAST_PAST_DAYS)).date(),
+                "end": (today + pd.Timedelta(days=7)).date(), "live": False,
+                "note": "Pronóstico: unos 7-16 días hacia adelante según el modelo." + err}
+    return {"start": None, "end": None, "live": False, "note": "Indica el archivo para ver su período." + err}
 
 
 def local_products() -> list[str]:
@@ -257,6 +327,56 @@ def _alive(pid: int | None) -> bool:
         return False
 
 
+def _runner(job_dir: Path, pid: int | None):
+    """The process of this job's runner, or None (gone, or the pid now belongs to another program)."""
+    import psutil
+    if not pid or not psutil.pid_exists(pid):
+        return None
+    p = psutil.Process(pid)
+    try:
+        cmd = " ".join(p.cmdline())
+    except (psutil.AccessDenied, psutil.ZombieProcess):
+        return None
+    return p if "forkairos.app.runner" in cmd and job_dir.name in cmd else None
+
+
+def cancel(job_dir: str | Path, timeout: float = 10.0) -> bool:
+    """Stop a running job. What was downloaded stays in the cache (each file is written
+    whole or not at all), so :func:`resume` goes on from there. Returns False if the job
+    was not running."""
+    job_dir = Path(job_dir)
+    state = json.loads((job_dir / STATE_FILE).read_text(encoding="utf-8"))
+    if state.get("state") != "running":
+        return False
+    p = _runner(job_dir, state.get("pid"))
+    if p is not None:
+        import psutil
+        procs = [*p.children(recursive=True), p]
+        for q in procs:
+            try:
+                q.terminate()
+            except psutil.NoSuchProcess:
+                pass
+        _, alive = psutil.wait_procs(procs, timeout=timeout)
+        for q in alive:
+            q.kill()
+    with open(job_dir / LOG_FILE, "a", encoding="utf-8") as log:
+        log.write(f"[forkairos] cancelled {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+    write_state(job_dir, "cancelled", pid=None)
+    return True
+
+
+def resume(job_dir: str | Path) -> int:
+    """Launch again a cancelled, interrupted or failed job: it downloads only what is
+    not cached yet. Returns the new pid."""
+    job_dir = Path(job_dir)
+    state = read_job(job_dir)["state"]
+    if state not in ("cancelled", "lost", "failed"):
+        raise ValueError(f"Only a cancelled, interrupted or failed job can be resumed (this one is {state})")
+    write_state(job_dir, "queued", error=None)
+    return launch(job_dir)
+
+
 def read_job(job_dir: str | Path) -> dict:
     """Configuration and state of a job. A job marked running whose process is gone
     is reported as ``lost`` (closed computer, killed process)."""
@@ -267,9 +387,64 @@ def read_job(job_dir: str | Path) -> dict:
         state["state"] = "lost"
     log = job_dir / LOG_FILE
     tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:] if log.exists() else []
+    text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
     return {"dir": job_dir, **job, **state, "log_tail": tail,
             "result": job_dir / RESULT if (job_dir / RESULT).exists() else None,
-            "dem_file": job_dem(job_dir)}
+            "dem_file": job_dem(job_dir),
+            "progress": progress(text) if state["state"] in ("running", "lost", "failed", "cancelled") else None}
+
+
+_PROGRESS = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]\d+ INFO (ARCO-ERA5|CDS) (\d+)/(\d+) \S+ \((\d+) s\)",
+                       re.MULTILINE)
+
+
+def progress(log_text: str, now: float | None = None) -> dict | None:
+    """Download progress from the adapters' log lines (``ARCO-ERA5 i/n file (t s)``, ``CDS ...``).
+
+    ``fraction`` counts the parts still to download when the job started (the cached
+    ones are not in ``n``). The time left extrapolates the median pace of the last parts
+    (robust to the computer sleeping); with ARCO every day has the same cost, so it is a
+    fair estimate; with the CDS each request waits in a queue of its own, so it is rough.
+    """
+    found = _PROGRESS.findall(log_text)
+    if not found:
+        return None
+    stamp, source, i, n, elapsed = found[-1]
+    i, n, elapsed = int(i), int(n), float(elapsed)
+    at = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+    now = time.time() if now is None else now
+    # pace: mean time per part over the last parts of this run, without pauses (the computer
+    # asleep: steps over 10 times the median); the mean since the start if too few parts
+    run = [(int(k), float(t)) for _, src, k, m, t in found if src == source and int(m) == n]
+    run = run[-21:]
+    steps = sorted((t1 - t0) / (k1 - k0) for (k0, t0), (k1, t1) in zip(run, run[1:]) if k1 > k0)
+    if len(steps) >= 4:
+        typical = steps[len(steps) // 2]
+        kept = [x for x in steps if x <= 10 * typical]      # drop pauses, keep the mix of parts
+        pace = sum(kept) / len(kept)
+    else:
+        pace = elapsed / i if i else None
+    left = max(0.0, at + pace * (n - i) - now) if pace else None
+    return {"source": source, "done": i, "total": n, "fraction": i / n if n else 1.0,
+            "elapsed_s": elapsed, "pace_s": pace, "left_s": left,
+            "finish": time.strftime("%Y-%m-%d %H:%M", time.localtime(now + left)) if left is not None else None}
+
+
+def duration_text(seconds: float | None) -> str:
+    """Readable duration in Spanish: '~45 s', '~12 min', '~3 h 20 min', '~2 días 4 h'."""
+    if seconds is None:
+        return "?"
+    s = int(round(seconds))
+    if s < 90:
+        return f"~{s} s"
+    m = s // 60
+    if m < 90:
+        return f"~{m} min"
+    h, m = divmod(m, 60)
+    if h < 48:
+        return f"~{h} h {m:02d} min" if m else f"~{h} h"
+    d, h = divmod(h, 24)
+    return f"~{d} días {h} h" if h else f"~{d} días"
 
 
 def list_jobs(work_dir: str | Path) -> list[dict]:

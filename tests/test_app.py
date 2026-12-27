@@ -319,3 +319,100 @@ def test_window_launcher(tmp_path, monkeypatch):
     monkeypatch.setattr(window, "is_up", lambda port: True)            # already running: reuse it
     assert window.main(["--port", "8600", "--browser", str(fake)]) == 0
     assert opened == [("http://localhost:8600", str(fake))] and started == []
+
+
+def test_progress_from_log():
+    log = ("2026-12-24 10:50:45,333 INFO DEM nasadem: x.tif\n"
+           "2026-12-24 10:51:10,856 INFO ARCO-ERA5 1/200 arco_2020-07-01_a.nc (20 s)\n"
+           "2026-12-24 10:52:50,000 INFO ARCO-ERA5 5/200 arcoplev_x_2020-07-03_a.nc (120 s)\n")
+    import time
+    at = time.mktime(time.strptime("2026-12-24 10:52:50", "%Y-%m-%d %H:%M:%S"))
+    p = core.progress(log, now=at + 60)
+    assert (p["source"], p["done"], p["total"]) == ("ARCO-ERA5", 5, 200)
+    assert p["pace_s"] == 24 and p["left_s"] == pytest.approx(24 * 195 - 60)
+    assert core.progress("nothing here") is None
+    p = core.progress("2026-12-24 10:00:00,1 INFO CDS 2/7 era5_2020-07.nc (7200 s)\n", now=at)
+    assert p["source"] == "CDS" and p["fraction"] == pytest.approx(2 / 7)
+    assert [core.duration_text(x) for x in (30, 600, 3 * 3600 + 1200, 50 * 3600)] == \
+        ["~30 s", "~10 min", "~3 h 20 min", "~2 días 2 h"]
+
+
+def test_cds_logs_progress(basin, tmp_path, caplog):
+    import logging
+    domain = Domain(gdf=basin, buffer_km=0)
+    with caplog.at_level(logging.INFO, logger="forkairos.adapters.era5"):
+        era5.fetch(domain, "2020-07-01", "2020-08-31", ["tas"], cache_dir=tmp_path, client=FakeCDS())
+    p = core.progress("\n".join(f"2026-12-24 10:00:00,0 INFO {r.getMessage()}" for r in caplog.records))
+    assert p is not None and p["source"] == "CDS" and p["done"] == p["total"]
+
+
+def test_cancel_and_resume(basin, tmp_path, monkeypatch):
+    import os, subprocess, sys
+    psutil = pytest.importorskip("psutil")
+    prov = core.providers()["era5_cds"]
+    job = core.new_job(tmp_path, prov, basin, "x", 0.0, "2020-07-01", "2020-07-01", ["tas"], cache_root=tmp_path)
+    # a stand-in for the runner: same command-line markers, just sleeps
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "forkairos.app.runner", str(job)])
+    core.write_state(job, "running", pid=p.pid)
+    assert core.cancel(job) is True
+    p.wait(timeout=15)                                   # raises if it is still running
+    j = core.read_job(job)
+    assert j["state"] == "cancelled" and "cancelled" in (job / core.LOG_FILE).read_text(encoding="utf-8")
+    assert core.cancel(job) is False                     # not running any more
+    launched = []
+    monkeypatch.setattr(core, "launch", lambda d: launched.append(d) or 4242)
+    assert core.resume(job) == 4242 and launched == [job]
+    with pytest.raises(ValueError, match="can be resumed"):
+        core.write_state(job, "done")
+        core.resume(job)
+
+
+def test_cancel_never_kills_another_program(basin, tmp_path):
+    import os
+    pytest.importorskip("psutil")
+    prov = core.providers()["era5_cds"]
+    job = core.new_job(tmp_path, prov, basin, "x", 0.0, "2020-07-01", "2020-07-01", ["tas"], cache_root=tmp_path)
+    core.write_state(job, "running", pid=os.getpid())   # a reused pid: this test process
+    assert core.cancel(job, timeout=1) is True           # marked cancelled, and pytest is still alive
+    assert core.read_job(job)["state"] == "cancelled"
+
+
+def test_availability_from_metadata_and_fallback(tmp_path):
+    import datetime as dt
+    P = core.providers()
+    arco = {"metadata": {".zattrs": {"valid_time_start": "1940-01-01", "valid_time_stop": "2026-09-30",
+                                     "valid_time_stop_era5t": "2026-12-18"}}}
+    a = core.availability(P["era5_arco"], fetch_json=lambda url: arco)
+    assert (a["start"], a["end"], a["live"]) == (dt.date(1940, 1, 1), dt.date(2026, 12, 18), True)
+    assert "2026-09-30" in a["note"]
+    om = {"data_end_time": pd.Timestamp("2026-12-19").timestamp(),
+          "last_run_initialisation_time": pd.Timestamp("2026-12-24 06:00").timestamp()}
+    a = core.availability(P["openmeteo:era5_land"], fetch_json=lambda url: om)
+    assert (a["start"], a["end"]) == (dt.date(1950, 1, 1), dt.date(2026, 12, 18))
+    a = core.availability(P["openmeteo:gfs025"], fetch_json=lambda url: om, today=pd.Timestamp("2026-12-24"))
+    assert a["start"] == dt.date(2026, 9, 22)
+    def offline(url):
+        raise OSError("no network")
+    a = core.availability(P["era5_cds"], fetch_json=offline, today=pd.Timestamp("2026-12-24"))
+    assert a["live"] is False and a["end"] == dt.date(2026, 12, 18) and "no pude" in a["note"]
+    path = tmp_path / "f.nc"
+    xr.Dataset(coords={"time": pd.date_range("2017-04-01", "2021-03-31", freq="D")}).to_netcdf(path)
+    spec = next(k for k in P if k.startswith("local:"))
+    a = core.availability(P[spec], str(path))
+    assert (a["start"], a["end"]) == (dt.date(2017, 4, 1), dt.date(2021, 3, 31))
+
+
+def test_progress_ignores_a_pause():
+    lines, t = [], 0
+    for k in range(1, 25):
+        t += 130 if k % 2 == 0 else 20            # niveles / superficie
+        if k == 21:
+            t += 48 * 3600                        # el PC suspendido dos días
+        lines.append(f"2026-12-24 12:00:00,0 INFO ARCO-ERA5 {k}/367 f.nc ({t} s)")
+    p = core.progress("\n".join(lines), now=time_of("2026-12-24 12:00:00"))
+    assert 20 <= p["pace_s"] <= 130               # not the ~7,000 s/part of the mean
+
+
+def time_of(stamp):
+    import time
+    return time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))

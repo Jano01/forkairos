@@ -26,8 +26,10 @@ hour ending at ``valid_time``. ERA5-Land is different (accumulated since
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import tempfile
+import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +44,8 @@ from forkairos.adapters import base
 from forkairos.domain import Domain
 from forkairos.provenance import Provenance
 from forkairos.units import to_canonical
+
+log = logging.getLogger(__name__)
 
 DATASET = "reanalysis-era5-single-levels"
 DATASET_PLEV = "reanalysis-era5-pressure-levels"
@@ -160,7 +164,9 @@ def _unpack(tmp: Path, target: Path) -> None:
             path = Path(z.extract(n, d))
             with xr.open_dataset(path) as ds:
                 parts.append(ds.load())
-        xr.merge(parts, compat="override", join="outer").to_netcdf(target)
+        part = target.with_name(target.name + ".part")     # atomic: a cancelled job leaves no half file
+        xr.merge(parts, compat="override", join="outer").to_netcdf(part)
+        part.replace(target)
     tmp.unlink()
 
 
@@ -202,6 +208,8 @@ def download(requests: list[Request], client=None, retry_wait: float = 120.0,
                 waited += retry_wait
         _unpack(tmp, r.target)
 
+    t0, n, done, lock = time.time(), len(todo), [0], threading.Lock()
+
     def run_queue(queue: list[Request]) -> list[str]:
         cds, errors = make_client(), []
         for r in queue:
@@ -209,6 +217,9 @@ def download(requests: list[Request], client=None, retry_wait: float = 120.0,
                 run(r, cds)
             except Exception as exc:  # keep going; report all at the end
                 errors.append(f"{r.target.name}: {exc}")
+            with lock:                # progress line, read by the app
+                done[0] += 1
+                log.info("CDS %d/%d %s (%.0f s)", done[0], n, r.target.name, time.time() - t0)
         return errors
 
     queues: dict[str, list[Request]] = {}
