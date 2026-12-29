@@ -60,6 +60,11 @@ def run(job_dir: Path, dem_opener=None) -> Path | None:
         cache = job["cache"].get("era5_arco") or str(Path(job["cache"]["era5"]).with_name(".cache_era5_arco"))
         f = era5_arco.fetch(domain, job["start"], job["end"], job["variables"] or None,
                             cache_dir=cache, pressure_levels=levels)
+    elif job["kind"] == "ecmwf_open":
+        from forkairos.adapters import ecmwf_open
+        cache = job["cache"].get("ecmwf_open") or str(Path(job["cache"]["era5"]).with_name(".cache_ecmwf_open"))
+        f = ecmwf_open.fetch(domain, job["start"], job["end"], job["variables"] or None,
+                             cache_dir=cache, pressure_levels=levels, resolution=job["model"])
     elif job["kind"] == "open_meteo":
         from forkairos.adapters import open_meteo
         f = open_meteo.fetch(domain, job["start"], job["end"], job["model"], job["variables"] or None,

@@ -116,8 +116,9 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
         "date_ini": times[0].strftime("%Y-%m-%d %H:%M"), "date_end": times[-1].strftime("%Y-%m-%d %H:%M"),
         "files": [{"path": f.name, "md5": md5(f)} for f in files],
     }}
+    dt = int((times[1] - times[0]).total_seconds()) if len(times) > 1 else 3600
     provenance.notes.append("MuSA config: date_ini/date_end must equal the writer's date_ini/date_end, "
-                            "and dt = 3600")
+                            f"and dt = {dt}")
     provenance.write(out_dir)   # <folder>.json, outside the folder (MuSA reads every .nc in it)
     return files
 

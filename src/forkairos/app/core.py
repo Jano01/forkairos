@@ -35,7 +35,7 @@ import xarray as xr
 from shapely.geometry import box
 
 from forkairos import dem, vocabulary
-from forkairos.adapters import era5, era5_arco, open_meteo
+from forkairos.adapters import ecmwf_open, era5, era5_arco, open_meteo
 from forkairos.domain import Domain
 
 VECTOR_SUFFIXES = (".gpkg", ".geojson", ".json", ".shp", ".kml", ".zip")
@@ -94,13 +94,14 @@ def domain_box(domain: Domain) -> gpd.GeoDataFrame:
 class Provider:
     key: str
     label: str
-    kind: str                          # "open_meteo", "era5_cds", "era5_arco" or "local"
+    kind: str                          # "open_meteo", "era5_cds", "era5_arco", "ecmwf_open" or "local"
     spacing: float | None              # degrees; None when the grid is not known in advance
     variables: tuple[str, ...]
     default: tuple[str, ...]
     pressure_levels: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
-    model: str | None = None           # Open-Meteo model or local product spec
+    model: str | None = None           # Open-Meteo model, ECMWF resolution or local product spec
+    levels: tuple[int, ...] = (850, 800, 750, 700, 650, 600, 550, 500, 450, 400)   # hPa offered
 
 
 def providers() -> dict[str, Provider]:
@@ -119,6 +120,19 @@ def providers() -> dict[str, Provider]:
         notes=("Necesita cdsapi y ~/.cdsapirc.",
                "Una petición por mes; hoy cada una espera horas en la cola del CDS.",
                "Incluye onda larga (rlds) y, si se piden, niveles de presión para TopoSCALE."))
+    for res, label in (("0p1", "0,1°"), ("0p25", "0,25°")):
+        out[f"ecmwf_open:{res}"] = Provider(
+            f"ecmwf_open:{res}", f"ECMWF HRES {label} (Open Data, pronóstico oficial)", "ecmwf_open",
+            ecmwf_open.RESOLUTIONS[res], tuple(ecmwf_open.VARIABLES), tuple(ecmwf_open.DEFAULT),
+            pressure_levels=True, model=res,
+            levels=tuple(x for x in ecmwf_open.LEVELS if 400 <= x <= 925),
+            notes=(f"Pronóstico HRES de ECMWF, CC BY 4.0, sin cuenta; desde {ecmwf_open.FIRST_DAY[res]}.",
+                   "No es reanálisis: une las corridas de 00 y 12 UTC (plazos 3-12 h). Paso de 3 h: "
+                   "en MuSA, dt = 10800.",
+                   "Nieve (prsn) y nubosidad (clt) solo desde 2025-11-21; altura del modelo desde 2024-12-03.",
+                   "Niveles 925, 850, 700, 600, 500 y 400 hPa. Un día con 3 niveles: ~0,45 GB y ~25 s a "
+                   "0,1°; ~0,08 GB y ~17 s a 0,25° (medido, dic-2026).",
+                   "Necesita eccodes y requests."))
     for name, m in open_meteo.MODELS.items():
         forecast = m.endpoint == open_meteo.FORECAST
         notes = ["Rápido (segundos a minutos); sin onda larga (rlds).",
@@ -149,8 +163,32 @@ def _json(url: str, timeout: float = 10.0):
         return json.load(r)
 
 
+def _exists(url: str, timeout: float = 10.0) -> bool:
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=timeout):
+            return True
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 404):
+            return False
+        raise
+
+
+def ecmwf_last_day(res: str, today: pd.Timestamp, exists=None) -> pd.Timestamp:
+    """Last day whose 12 UTC run is published (it ends day D at D+1 00:00)."""
+    exists = exists or _exists
+    for back in range(0, 4):
+        d = today - pd.Timedelta(days=back)
+        run = d + pd.Timedelta(hours=12)
+        stem = ecmwf_open.candidates(run, ecmwf_open.STEPS[-1], res, "sfc")[0]
+        if exists(f"{ecmwf_open.MIRRORS[0]}/{stem}.index"):
+            return d
+    raise RuntimeError("no recent ECMWF run found")
+
+
 def availability(provider: Provider, local_path: str | None = None, fetch_json=None,
-                 today: pd.Timestamp | None = None) -> dict:
+                 today: pd.Timestamp | None = None, exists=None) -> dict:
     """First and last day with data for ``provider``, asked to the provider when possible.
 
     Returns ``{"start", "end"}`` (``datetime.date`` or None if unknown), ``"note"`` (Spanish,
@@ -183,6 +221,11 @@ def availability(provider: Provider, local_path: str | None = None, fetch_json=N
             return {"start": (today - pd.Timedelta(days=OM_FORECAST_PAST_DAYS)).date(), "end": end.date(),
                     "live": True, "note": f"Pronóstico: última corrida {run:%Y-%m-%d %H:%M} UTC; "
                                           f"hacia atrás, {OM_FORECAST_PAST_DAYS} días."}
+        if provider.kind == "ecmwf_open":
+            last = ecmwf_last_day(provider.model, today, exists)
+            return {"start": day(ecmwf_open.FIRST_DAY[provider.model]), "end": last.date(), "live": True,
+                    "note": "Archivo de pronósticos HRES; el día de hoy se completa con la corrida de 12 UTC "
+                            "(publicada ~19 UTC)."}
         if provider.kind == "local" and local_path:
             with xr.open_dataset(local_path, decode_times=True) as ds:
                 tname = next(n for n in ("time", "valid_time", "Time", "t") if n in ds.variables)
@@ -195,6 +238,9 @@ def availability(provider: Provider, local_path: str | None = None, fetch_json=N
     if provider.kind in ("era5_arco", "era5_cds"):
         return {"start": day("1940-01-01"), "end": (today - pd.Timedelta(days=6)).date(), "live": False,
                 "note": "ERA5T llega unos 5-6 días atrás." + err}
+    if provider.kind == "ecmwf_open":
+        return {"start": day(ecmwf_open.FIRST_DAY[provider.model]), "end": (today - pd.Timedelta(days=1)).date(),
+                "live": False, "note": "Archivo de pronósticos HRES, hasta ayer." + err}
     if provider.kind == "open_meteo" and provider.model in _OM_START:
         return {"start": day(_OM_START[provider.model]), "end": (today - pd.Timedelta(days=6)).date(),
                 "live": False, "note": "Reanálisis: unos 5-6 días de atraso." + err}
@@ -221,6 +267,10 @@ def planned_cells(provider: Provider, domain: Domain) -> gpd.GeoDataFrame:
         n, w, s, e = era5.snapped_area(domain)
         lat = np.arange(round(s / d), round(n / d) + 1) * d
         lon = np.arange(round(w / d), round(e / d) + 1) * d
+    elif provider.kind == "ecmwf_open":
+        n, w, s, e = ecmwf_open.snapped_area(domain, d)
+        lat = np.round(np.arange(round(s / d), round(n / d) + 1) * d, 6)
+        lon = np.round(np.arange(round(w / d), round(e / d) + 1) * d, 6)
     else:
         lat, lon = open_meteo.grid_nodes(domain, d)
     rows = [{"lat": float(a), "lon": float(b), "geometry": box(b - d / 2, a - d / 2, b + d / 2, a + d / 2)}
@@ -243,6 +293,15 @@ def estimate(provider: Provider, domain: Domain, start: str, end: str,
         out["traffic_gb"] = round(era5_arco.traffic_gb(reqs), 1)
         out["note"] = ("Descarga el globo completo de cada hora y lo recorta; el tiempo depende "
                        "de tu conexión (25-40 MB/s medidos, dic-2026).")
+    elif provider.kind == "ecmwf_open":
+        try:
+            reqs = ecmwf_open.plan(domain, start, end, None, Path(".cache_ecmwf_open"), pressure_levels,
+                                   provider.model)
+            out["traffic_gb"] = round(ecmwf_open.traffic_gb(reqs), 1)
+        except ValueError as exc:       # dates or levels the archive does not have
+            out["error"] = str(exc)
+        out["hours"] = 8 * len(days)
+        out["note"] = "Baja solo los campos pedidos de cada archivo global (~25 s por día a 0,1°)."
     elif provider.kind == "open_meteo":
         out["requests"] = max(1, math.ceil(cells / 25))
         out["note"] = "Open-Meteo responde en segundos a minutos."
@@ -280,6 +339,7 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
            "pressure_levels": list(pressure_levels or []), "local_path": local_path,
            "cache": {"era5": str(cache_root / ".cache_era5"),
                      "era5_arco": str(cache_root / ".cache_era5_arco"),
+                     "ecmwf_open": str(cache_root / ".cache_ecmwf_open"),
                      "open_meteo": str(cache_root / ".cache_openmeteo")},
            "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only)}
                    if dem_product else None),
@@ -394,7 +454,7 @@ def read_job(job_dir: str | Path) -> dict:
             "progress": progress(text) if state["state"] in ("running", "lost", "failed", "cancelled") else None}
 
 
-_PROGRESS = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]\d+ INFO (ARCO-ERA5|CDS) (\d+)/(\d+) \S+ \((\d+) s\)",
+_PROGRESS = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]\d+ INFO (ARCO-ERA5|CDS|ECMWF) (\d+)/(\d+) \S+ \((\d+) s\)",
                        re.MULTILINE)
 
 

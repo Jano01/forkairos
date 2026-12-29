@@ -416,3 +416,17 @@ def test_progress_ignores_a_pause():
 def time_of(stamp):
     import time
     return time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+
+
+def test_ui_hres_provider(tmp_path, monkeypatch):
+    st_testing = pytest.importorskip("streamlit.testing.v1")
+    monkeypatch.setattr(core, "_exists", lambda url, timeout=10.0: False)    # offline: rule-based dates
+    at = st_testing.AppTest.from_file(str(Path(core.__file__).with_name("ui.py")), default_timeout=60)
+    at.run()
+    at.sidebar.text_input[0].set_value(str(tmp_path)).run()
+    at.sidebar.radio[0].set_value("Caja (bbox)").run()
+    next(s for s in at.sidebar.selectbox if s.label == "Producto").set_value("ecmwf_open:0p1").run()
+    assert not at.exception, at.exception
+    levels = next(m for m in at.sidebar.multiselect if m.label.startswith("Niveles"))
+    assert 750 not in levels.options and "700" in [str(o) for o in levels.options]
+    assert any("Datos disponibles" in c.value and "2026-10-21" in c.value for c in at.sidebar.caption)

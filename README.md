@@ -3,7 +3,7 @@
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
 > **Status: v0.2 in development (branch `v2`).** Core (format, checks, provenance), adapters
-> (local NetCDF, ERA5 from Google's ARCO copy or the CDS, Open-Meteo), scaling (including TopoSCALE from pressure levels)
+> (local NetCDF, ERA5 from Google's ARCO copy or the CDS, ECMWF HRES from ECMWF Open Data, Open-Meteo), scaling (including TopoSCALE from pressure levels)
 > and model writers (MuSA/FSM2, CHM 1.5) work. A first desktop app (`forkairos-app`) shows the basin,
 > launches downloads and plots the series.
 > v0.1 lives on `main`.
@@ -88,7 +88,7 @@ report.raise_if_errors()
 
 ```python
 from forkairos import Domain
-from forkairos.adapters import local, era5, era5_arco, open_meteo
+from forkairos.adapters import local, era5, era5_arco, ecmwf_open, open_meteo
 from forkairos.scaling import Target, ScalingOptions, plan, downscale
 from forkairos.io import write_intermediate
 
@@ -99,6 +99,9 @@ fetched = local.fetch("forz_ECMWF_ElYeso.nc", "hres_mbcn_courard", domain, "2020
 # or: fetched = era5.fetch(domain, "2020-07-01", "2020-07-31")   # needs ~/.cdsapirc
 #     (one CDS request per month with all variables: the CDS queues each for hours
 #      and rejects several queued at once, so they go one after another)
+# or: fetched = ecmwf_open.fetch(domain, "2026-11-01", "2026-11-30", resolution="0p1")
+#     (official HRES forecast, CC BY 4.0, no account: 00/12 UTC runs stitched, 3-hourly;
+#      0.25 degree from 2024-03-06, 0.1 degree from 2026-10-21; needs eccodes)
 # or: fetched = open_meteo.fetch(domain, "2020-07-01", "2020-07-31", model="era5")
 #     (no credentials; non-commercial use; Open-Meteo's own downscaling disabled)
 

@@ -209,7 +209,7 @@ variables = st.sidebar.multiselect("Variables", list(prov.variables), default=li
 levels = []
 if prov.pressure_levels:
     levels = st.sidebar.multiselect("Niveles de presión [hPa] (TopoSCALE)",
-                                    [850, 800, 750, 700, 650, 600, 550, 500, 450, 400], default=[])
+                                    list(prov.levels), default=[])
 
 st.sidebar.header("4 · DEM (opcional)")
 dem_opts = core.dem_options()
@@ -265,6 +265,8 @@ with tab_map:
                 c4.metric("Peticiones", est["requests"])
             elif "traffic_gb" in est:
                 c4.metric("Tráfico", f"{est['traffic_gb']:,.1f} GB")
+            if est.get("error"):
+                st.warning(f"Este proveedor no sirve para lo pedido: {est['error']}")
         colorable = ([c for c in ("orog", *core.time_variables(ds)) if rcells is not None and c in rcells]
                      if ds is not None else [])
         m1, m2 = st.columns([1, 1])
