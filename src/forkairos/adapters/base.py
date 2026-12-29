@@ -70,6 +70,26 @@ CONVENTIONS = {
         "native_resolution": "the model's grid (nodes requested exactly, elevation=nan)",
         "provider_corrections": "Open-Meteo's own downscaling switched off (elevation=nan) [C]",
     },
+    "wrf_saag": {
+        "hurs": "derived by forkairos over liquid water from Q2 (mixing ratio), PSFC and T2 with Magnus [C: Q2 "
+                "is 'QV at 2 M' in the files, 29-dic-2026]",
+        "hur": "not read (2D files only)",
+        "accumulations": "PREC_ACC_NC/SNOW_ACC_NC: mm over PREC_ACC_DT = 60 min, CU_PHYSICS = 0 so total "
+                         "precipitation [C: file attributes, 29-dic-2026]; the hour ending at the stamp [C: at El Yeso, "
+                         "2020-07-04, PREC_ACC_NC(t) equals the growth of SNOW from t-1 to t with RMSE "
+                         "0.013 mm, 1.4 mm shifted one hour; verification/results/wrf_saag_live.json]",
+        "radiation": "ACSWDNB/ACLWDNB + bucket counters x BUCKET_J, differenced hour by hour: mean over the hour "
+                     "ending at the stamp [C: around noon of 2020-07-04 at El Yeso it matches the mean of "
+                     "SWDOWN at the ends of the same hour, RMSE 32 W m-2, against 97-108 shifted]",
+        "wind": "U10/V10 grid-relative, rotated with COSALPHA/SINALPHA: Ue = U cos a - V sin a, "
+                "Ve = U sin a + V cos a [C: the angle a equals the direction of the grid x axis measured "
+                "from XLAT/XLONG within 0.04 degree, El Yeso]",
+        "heights": "T2/Q2 at 2 m, U10/V10 at 10 m [C: variable descriptions]",
+        "ps": "PSFC of the model [C]",
+        "native_resolution": "4 km Lambert conformal (WRF mass grid), hourly [C: forkairos Lambert "
+                             "coordinates match XLAT/XLONG within 2.3 m]",
+        "provider_corrections": "none (dynamical downscaling of ERA5)",
+    },
     "local": {
         "hurs": "as declared in the specification (convention not verified unless derived from a dew point)",
         "hur": "not read by the local adapter",

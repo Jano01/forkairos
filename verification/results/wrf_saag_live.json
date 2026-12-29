@@ -1,0 +1,187 @@
+{
+ "day": "2020-07-04",
+ "access": {
+  "https_gdex": {
+   "url": "https://data.gdex.ucar.edu/d616000/INVARIANT/wrfconstants_SAAG.nc",
+   "status": 200,
+   "byte_ranges": true
+  },
+  "thredds_catalog": {
+   "url": "https://tds.gdex.ucar.edu/thredds/catalog/files/d616000/hist2D/catalog.html",
+   "status": 502,
+   "byte_ranges": null
+  },
+  "thredds_opendap": {
+   "url": "https://tds.gdex.ucar.edu/thredds/dodsC/files/d616000/INVARIANT/wrfconstants_SAAG.nc.dds",
+   "status": 503,
+   "byte_ranges": null
+  },
+  "aws_registry_bucket": {
+   "url": "https://saag-wrf.s3.us-west-2.amazonaws.com/?list-type=2&max-keys=1",
+   "status": 404,
+   "byte_ranges": null
+  },
+  "globus": {
+   "note": "Globus endpoint of GDEX d616000 (needs a Globus account; not probed)"
+  },
+  "local": {
+   "note": "files already downloaded, read with root=..."
+  }
+ },
+ "grid": {
+  "window_rows_cols": [
+   691,
+   698,
+   464,
+   471
+  ],
+  "cells": [
+   7,
+   7
+  ],
+  "max_error_m_x": 1.77,
+  "max_error_m_y": 2.25
+ },
+ "estimate_MB": 0.0,
+ "day_fetch": {
+  "download": {
+   "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+   "files": 26,
+   "seconds": 223.4,
+   "MB": 147.8,
+   "note": "first run, 29-dic-2026; the result below was rerun from the cache with the final checks"
+  },
+  "sizes": {
+   "time": 24,
+   "y": 7,
+   "x": 7
+  },
+  "variables": [
+   "orog",
+   "pr",
+   "rsds",
+   "tas"
+  ],
+  "first": "2020-07-04 01:00:00",
+  "last": "2020-07-05 00:00:00",
+  "coverage": [
+   "2020-07-04T00:00:00",
+   "2020-07-05T00:00:00",
+   "PT1H"
+  ],
+  "validation": [],
+  "units": {
+   "tas": "K",
+   "pr": "kg m-2 s-1",
+   "rsds": "W m-2",
+   "orog": "m"
+  },
+  "nan": {
+   "tas": 0,
+   "pr": 0,
+   "rsds": 0,
+   "orog": 0
+  },
+  "pr_mm_day_mean": 110.48,
+  "tas_range_C": [
+   -24.3,
+   -4.3
+  ],
+  "rsds_max": 528.0,
+  "rsds_min": 0.0,
+  "orog_range": [
+   2639,
+   4849
+  ]
+ },
+ "precipitation_timing": {
+  "stamps": [
+   "2020-07-04 03:00:00",
+   "2020-07-04 04:00:00",
+   "2020-07-04 05:00:00",
+   "2020-07-04 06:00:00",
+   "2020-07-04 07:00:00"
+  ],
+  "T2_max_C": -4.5,
+  "basin_mean_mm_PREC_ACC_NC": [
+   4.771,
+   6.087,
+   5.338,
+   5.501,
+   5.586
+  ],
+  "basin_mean_mm_SNOW_ACC_NC": [
+   4.409,
+   6.037,
+   5.261,
+   5.462,
+   5.571
+  ],
+  "basin_mean_mm_SNOW_growth_to_stamp": [
+   null,
+   6.08,
+   5.342,
+   5.498,
+   5.594
+  ],
+  "max_abs_PREC_ACC_minus_LSM_input_same_stamp": 0.028,
+  "rmse_PREC_ACC_t_vs_SNOW_growth_t-1_to_t": 0.013,
+  "rmse_PREC_ACC_t_vs_SNOW_growth_t_to_t+1": 1.397
+ },
+ "shortwave_timing": {
+  "stamps": [
+   "2020-07-04 14:00:00",
+   "2020-07-04 15:00:00",
+   "2020-07-04 16:00:00",
+   "2020-07-04 17:00:00",
+   "2020-07-04 18:00:00",
+   "2020-07-04 19:00:00",
+   "2020-07-04 20:00:00"
+  ],
+  "acc_hour_mean_basin": [
+   211.2,
+   342.6,
+   318.7,
+   441.9,
+   463.8,
+   346.3,
+   230.2
+  ],
+  "swdown_ends_mean_basin": [
+   204.7,
+   328.1,
+   340.2,
+   399.0,
+   451.1,
+   351.3,
+   230.9
+  ],
+  "rmse_same_hour": 32.46,
+  "rmse_acc_vs_hour_before": 108.08,
+  "rmse_acc_vs_hour_after": 96.8
+ },
+ "wind_rotation": {
+  "x_axis_angle_deg_from_coordinates": [
+   -4.709,
+   -4.583
+  ],
+  "alpha_deg_from_file": [
+   -4.691,
+   -4.587
+  ],
+  "max_abs_diff_deg_same_sign": 0.0366,
+  "max_abs_diff_deg_opposite_sign": 9.3922
+ },
+ "cache_and_format": {
+  "offline_fetch_identical": true,
+  "provenance_problems": [],
+  "roundtrip_max_diff": {
+   "tas": 0.0,
+   "pr": 0.0,
+   "rsds": 0.0,
+   "orog": 0.0
+  },
+  "crs_written": true
+ },
+ "run": "2026-12-29, Windows 11, conda base Python; control fields: ~60 MB more"
+}

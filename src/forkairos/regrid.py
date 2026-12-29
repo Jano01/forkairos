@@ -97,7 +97,8 @@ def regrid(ds: xr.Dataset, grid: LatLonGrid | str) -> xr.Dataset:
     key of :data:`GRIDS`)."""
     grid = GRIDS[grid] if isinstance(grid, str) else grid
     if not {"lat", "lon"} <= set(ds.dims):
-        raise ValueError("regrid needs a regular lat-lon dataset (dims lat, lon)")
+        raise ValueError("regrid needs a regular lat-lon dataset (dims lat, lon); a projected source "
+                         "(dims y, x, e.g. WRF-SAAG) is not supported yet (docs/desarrollo/FUENTES_v03.md)")
     lat, lon = target_axes(ds, grid)
     if len(lat) == 0 or len(lon) == 0:
         raise ValueError(f"No {grid.spacing} degree cell fits inside the source domain")

@@ -84,7 +84,9 @@ def coverage(src: xr.Dataset | xr.DataArray, target: Target) -> dict:
     cell used) and its fraction."""
     lat, lon = np.asarray(src["lat"].values), np.asarray(src["lon"].values)
     if lat.ndim != 1 or lon.ndim != 1:
-        raise ValueError("Horizontal interpolation needs a regular lat/lon product grid")
+        raise ValueError("Horizontal interpolation needs a regular lat/lon product grid; this product is on a "
+                         "projected grid (dims y, x, 2D lat/lon, e.g. WRF-SAAG): scaling it is not supported yet "
+                         "(see docs/desarrollo/FUENTES_v03.md, projected grids)")
     if lat.size < 2 or lon.size < 2:
         raise ValueError(f"The product subset has {lat.size} x {lon.size} cells: bilinear interpolation needs "
                          "at least 2 x 2; enlarge the domain or its margin (pad_cells)")
