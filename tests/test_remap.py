@@ -1,6 +1,8 @@
 """Mass-conserving remapping of precipitation (scaling.remap)."""
 import numpy as np
 import pytest
+import xarray as xr
+from scipy import sparse
 
 from forkairos.scaling import ScalingOptions, Target, downscale, plan, remap
 from forkairos.scaling import _to_target
@@ -89,3 +91,60 @@ def test_points_fall_back_to_bilinear():
 def test_unknown_method_fails(grid):
     with pytest.raises(ValueError, match="precipitation_remap"):
         plan(src_field(), grid, ScalingOptions(precipitation_remap="nearest"))
+
+
+# ----------------------------------------------------------------- conservation, step by step
+def _toy(areas, src, bil, target_area=None):
+    A = sparse.csr_matrix(np.asarray(areas, dtype=float))
+    nt_cells, ns = A.shape
+    ov = remap.Overlap(A, np.ones(nt_cells) if target_area is None else np.asarray(target_area, float),
+                       (1, ns), (1, nt_cells))
+    P = xr.DataArray(np.asarray(src, float)[:, None, :], dims=("time", "lat", "lon"))
+    B = xr.DataArray(np.asarray(bil, float)[:, None, :], dims=("time", "y", "x"))
+    return ov, P, B
+
+
+def test_fallback_keeps_the_mass_of_shared_cells():
+    """Regression: a target cell shared by a source cell with zero bilinear mean and a
+    sane neighbour used to take the whole conservative value on top of the neighbour's
+    share (13.5 became 16.5)."""
+    ov, P, B = _toy([[1, 0], [.5, .5], [0, 1]], [[3, 6]], [[0, 0, 4]])
+    out, frac = remap.bilinear_conserving(P, B, ov)
+    assert remap.mass(out, ov) == pytest.approx(remap.source_mass(P, ov))
+    assert remap.source_mass(P, ov)[0] == pytest.approx(13.5)
+    assert frac == pytest.approx(2 / 3)                       # t0 and t1 receive a constant part
+    assert out.ravel() == pytest.approx([3.0, 1.5, 9.0])   # t1: half of t0's constant, zero bilinear
+
+
+@pytest.mark.parametrize("case", ["partial", "zero", "fallback", "boundary"])
+def test_mass_is_conserved_at_every_time_step(case):
+    rng = np.random.default_rng(1)
+    nt = 5
+    areas = [[1, 0, 0], [.4, .6, 0], [0, 1, 0], [0, .3, .7], [0, 0, .5]]   # last target cell half outside
+    src = rng.uniform(0, 5, (nt, 3))
+    bil = rng.uniform(0, 5, (nt, 5))
+    if case == "zero":
+        src[2] = 0.0
+        bil[2] = 0.0
+    if case == "fallback":
+        bil[:, :2] = 0.0                                          # bilinear mean of cell 0 is zero
+    if case == "boundary":
+        bil[1, 1] = 0.0
+        src[1, 0] = 0.0
+    ov, P, B = _toy(areas, src, bil)
+    out, _ = remap.bilinear_conserving(P, B, ov)
+    assert np.allclose(remap.mass(out, ov), remap.source_mass(P, ov), rtol=1e-12)
+    assert np.isfinite(out).all() and (out >= 0).all()
+
+
+@pytest.mark.parametrize("step_h", [1, 3])
+def test_conserving_remaps_keep_mass_per_step_on_a_grid(grid, step_h):
+    ds = src_field(times=8)
+    ds = ds.assign_coords(time=ds["time"].values[0] + np.arange(8) * np.timedelta64(step_h, "h"))
+    ds["pr"][2] = 0.0                                              # a dry step
+    ds["pr"][3, 0, 0] = 1e-4                                       # one wet cell among dry ones
+    ds["pr"][3, 1:, :] = 0.0
+    ov = remap.overlap(ds, grid)
+    bil = _to_target(ds["pr"], grid)
+    for out in (remap.conservative(ds["pr"], ov), remap.bilinear_conserving(ds["pr"], bil, ov)[0]):
+        assert np.allclose(remap.mass(out, ov), remap.source_mass(ds["pr"], ov), rtol=1e-10, atol=1e-30)

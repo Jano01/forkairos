@@ -12,12 +12,15 @@ the target CRS, exact polygon intersections):
     piecewise constant (blocky at the source cell edges).
 
 ``bilinear_conserving``
-    Bilinear values rescaled by a factor per source cell (source value over
-    the bilinear mean on that cell). A target cell straddling several source
-    cells takes their area-weighted factor, so the mean over each source cell
-    is only approximately kept; the mass over the covered target is conserved
-    exactly. Where a source cell has precipitation but its bilinear mean is
-    zero, the cells it touches fall back to ``conservative``.
+    Each source cell s contributes to the target cells it overlaps, on the
+    overlap pieces A[t, s]: the bilinear value times a factor (source value over
+    the bilinear mean on s) or, where s has precipitation but its bilinear mean
+    is zero, the constant source value (the ``conservative`` contribution of s
+    only). The contributions of every source cell integrate exactly to its mass,
+    so the mass over the covered target is conserved exactly at every time step.
+    The target value is the area-weighted sum of the contributions it receives,
+    so the mean of the final raster over a source cell is **not** in general the
+    source value (target cells straddling a boundary mix contributions).
 """
 from __future__ import annotations
 
@@ -91,25 +94,27 @@ def conservative(da: xr.DataArray, ov: Overlap) -> np.ndarray:
 
 
 def bilinear_conserving(da: xr.DataArray, bilinear: xr.DataArray, ov: Overlap) -> tuple[np.ndarray, float]:
-    """Bilinear field rescaled per source cell. Returns the values and the fraction of
-    target cells (over time) that fell back to ``conservative``."""
+    """Bilinear field rescaled per source cell, contribution by contribution (see the module
+    docstring). Returns the values and the fraction of target values (over time) that
+    receive a constant (``conservative``) contribution from a source cell whose bilinear
+    mean is zero."""
     nt = da.sizes["time"]
     s = _flat_src(da)                                                  # (time, ns)
     b = bilinear.transpose("time", "y", "x").values.reshape(nt, -1)    # (time, nt_cells)
     col = np.asarray(ov.areas.sum(axis=0)).ravel()                     # area of s inside the target
     with np.errstate(invalid="ignore", divide="ignore"):
         mean_b = (ov.areas.T @ b.T).T / col                            # bilinear mean over each s
-        factor = np.where(mean_b > 0, s / mean_b, np.where(s > 0, np.nan, 1.0))
-    factor[:, col <= 0] = 1.0                                          # cells outside the target: unused
-    bad = np.isnan(factor)
+        factor = np.where(mean_b > 0, s / mean_b, 0.0)
+        const = np.where(mean_b > 0, 0.0, s)                           # zero bilinear mean: constant value
+    factor[:, col <= 0] = 0.0                                          # cells outside the target: unused
+    const[:, col <= 0] = 0.0
     rows = np.asarray(ov.areas.sum(axis=1)).ravel()
-    W = sparse.diags(1.0 / rows) @ ov.areas
-    f_t = (W @ np.where(bad, 0.0, factor).T).T
-    out = b * f_t
-    touched = (ov.areas.astype(bool).astype(float) @ bad.T.astype(float)).T > 0
-    if touched.any():
-        cons = conservative(da, ov).reshape(nt, -1)
-        out = np.where(touched, cons, out)
+    with np.errstate(divide="ignore"):
+        inv = np.where(rows > 0, 1.0 / rows, np.nan)                   # uncovered target cells: NaN
+    W = sparse.diags(np.nan_to_num(inv)) @ ov.areas
+    out = b * (W @ factor.T).T + (W @ const.T).T
+    out[:, rows <= 0] = np.nan
+    touched = (ov.areas.astype(bool).astype(float) @ (const > 0).T.astype(float)).T > 0
     return out.reshape((nt,) + ov.shape_tgt), float(touched.mean())
 
 

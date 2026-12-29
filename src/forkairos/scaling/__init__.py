@@ -237,8 +237,9 @@ def _remap_choice(src: xr.Dataset, target: Target, opts: ScalingOptions) -> tupl
         return "bilinear", "bilinear: mass-conserving remap needs a regular lat/lon source of at least 2 x 2 cells"
     if choice == "conservative":
         return "conservative", "area-weighted remap from the source cells (conserves mass; piecewise constant)"
-    return "bilinear_conserving", ("bilinear rescaled per source cell so each cell keeps its mean "
-                                   "(conserves mass over the target)")
+    return "bilinear_conserving", ("bilinear rescaled per source cell, contribution by contribution "
+                                   "(conserves mass over the covered target at every step; the raster mean "
+                                   "over a source cell is not exactly its value)")
 
 
 def _lapse_choice(src: xr.Dataset, opts: ScalingOptions) -> tuple[str | float, str]:
