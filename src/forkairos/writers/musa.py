@@ -123,5 +123,19 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
     return files
 
 
+def write_mask(inside: xr.DataArray, path: str | Path, crs: str) -> Path:
+    """Write MuSA's mask file: variable ``mask`` on (northing, easting), 1 where MuSA
+    runs and NaN elsewhere (MuSA v2.5.1 ``internal_fns.obs_array``: NaN is out of the
+    area of interest; ``mask == 1`` is active). ``inside``: boolean on (y, x)."""
+    m = xr.where(inside, 1.0, np.nan).rename({"y": "northing", "x": "easting"}).rename("mask")
+    m = m.drop_vars([c for c in m.coords if c not in ("northing", "easting")])
+    m.attrs = {"long_name": "Cells simulated by MuSA (1) or not (NaN)", "grid_mapping": "crs"}
+    out = m.to_dataset()
+    out["crs"] = _crs_var(crs)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    out.to_netcdf(path)
+    return Path(path)
+
+
 def _inverse(musa_name: str) -> str:
     return next(k for k, v in NAMES.items() if v == musa_name)

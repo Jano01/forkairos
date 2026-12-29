@@ -430,3 +430,87 @@ def test_ui_hres_provider(tmp_path, monkeypatch):
     levels = next(m for m in at.sidebar.multiselect if m.label.startswith("Niveles"))
     assert 750 not in levels.options and "700" in [str(o) for o in levels.options]
     assert any("Datos disponibles" in c.value and "2026-10-21" in c.value for c in at.sidebar.caption)
+
+
+def test_export_musa_from_an_app_result(basin, tmp_path, monkeypatch):
+    from forkairos import dem
+    from test_dem import FakeTiles
+    real = era5.fetch
+    monkeypatch.setattr(era5, "fetch", lambda *a, **k: real(*a, client=FakeCDS(), **k))
+    monkeypatch.setattr(dem, "http_opener", lambda *a, **k: FakeTiles())
+    prov = core.providers()["era5_cds"]
+    job = core.new_job(tmp_path, prov, basin, "Yeso", 2.0, "2020-07-01", "2020-07-02",
+                       ["tas", "tdps", "pr", "rsds", "rlds", "uas", "vas", "ps"], cache_root=tmp_path,
+                       dem_product="cop90", dem_resolution=500.0)
+    assert runner.main([str(job)]) == 0
+    j = core.read_job(job)
+    ds, _ = core.open_result(j["result"])
+    assert core.musa_lapse_options(ds) == ["auto", "constant"]        # no pressure levels
+
+    grid = core.musa_grid(j["result"], j["dem_file"], 2000.0)
+    assert grid["crs"] == "EPSG:32719" and grid["cells"] == grid["nx"] * grid["ny"] > 0
+    assert all(v % 2000 == 0 for v in grid["bounds"])
+
+    out = core.export_musa(j["result"], resolution_m=2000.0, freq="D")
+    files = sorted(out["forcing_dir"].glob("*.nc"))
+    assert [f.name for f in files] == ["forcing_2020-07-01.nc", "forcing_2020-07-02.nc"]
+    with xr.open_dataset(files[0]) as f0:
+        assert {"SW", "LW", "PRECC", "TEMP", "RH", "UA", "PRESS"} <= set(f0.data_vars)
+        assert f0["TEMP"].dims == ("time", "northing", "easting")
+        assert (f0.sizes["northing"], f0.sizes["easting"]) == (grid["ny"], grid["nx"])
+        assert float(f0["TEMP"].std()) > 0                    # scaled with altitude, not copied
+    with xr.open_dataset(out["dem"]) as demf:
+        assert demf["DEM"].shape == (grid["ny"], grid["nx"])
+    assert out["dem"].parent != out["forcing_dir"] and out["mask"].parent != out["forcing_dir"]
+    with xr.open_dataset(out["mask"]) as mk:
+        m = mk["mask"].values
+        assert m.shape == (grid["ny"], grid["nx"]) and set(np.unique(m[~np.isnan(m)])) == {1.0}
+        assert 0 < out["active_cells"] == int((m == 1).sum()) <= m.size
+    assert out["dt"] == 3600 and out["date_ini"] == pd.Timestamp(ds["time"].values[0]).strftime("%Y-%m-%d %H:%M")
+    assert ("tas", "lapse_rate") in out["decisions"]
+    record = json.loads(out["provenance"].read_text(encoding="utf-8"))
+    assert record["config"]["writer"]["format"] == "musa"
+    assert any(str(i.get("path", "")).endswith(".tif") for i in record["inputs"])
+    # again: the forcing folder is replaced, not mixed
+    out = core.export_musa(j["result"], resolution_m=2000.0, lapse="constant", lapse_value=0.006, freq="MS")
+    assert [f.name for f in sorted(out["forcing_dir"].glob("*.nc"))] == ["forcing_2020-07-01.nc"]
+    assert any(d.get("parameters", {}).get("lapse_rate") == 0.006
+               for d in json.loads(out["provenance"].read_text(encoding="utf-8"))["scaling"])
+
+
+def test_export_musa_needs_a_dem(basin, tmp_path, monkeypatch):
+    real = era5.fetch
+    monkeypatch.setattr(era5, "fetch", lambda *a, **k: real(*a, client=FakeCDS(), **k))
+    job = core.new_job(tmp_path, core.providers()["era5_cds"], basin, "x", 0.0, "2020-07-01", "2020-07-01",
+                       ["tas", "pr"], cache_root=tmp_path)
+    assert runner.main([str(job)]) == 0
+    with pytest.raises(ValueError, match="no tiene DEM"):
+        core.export_musa(core.read_job(job)["result"])
+
+
+def test_ui_musa_export(basin, tmp_path, monkeypatch):
+    st_testing = pytest.importorskip("streamlit.testing.v1")
+    from forkairos import dem
+    from test_dem import FakeTiles
+    real = era5.fetch
+    monkeypatch.setattr(era5, "fetch", lambda *a, **k: real(*a, client=FakeCDS(), **k))
+    monkeypatch.setattr(dem, "http_opener", lambda *a, **k: FakeTiles())
+    job = core.new_job(tmp_path, core.providers()["era5_cds"], basin, "Yeso", 2.0, "2020-07-01", "2020-07-01",
+                       ["tas", "tdps", "pr", "rsds", "rlds", "uas", "vas", "ps"], cache_root=tmp_path,
+                       dem_product="cop90", dem_resolution=500.0)
+    assert runner.main([str(job)]) == 0
+    result = core.read_job(job)["result"]
+    at = st_testing.AppTest.from_file(str(Path(core.__file__).with_name("ui.py")), default_timeout=120)
+    at.run()
+    at.sidebar.text_input[0].set_value(str(tmp_path)).run()
+    at.session_state["result"] = (str(result), *core.open_result(result))
+    at.run()
+    assert not at.exception, at.exception
+    assert any(s.value == "Exportar a MuSA (FSM2)" for s in at.subheader)
+    next(n for n in at.number_input if n.label.startswith("Resolución de la grilla MuSA")).set_value(2000.0).run()
+    assert any("celdas de 2000 m" in c.value for c in at.caption)
+    next(b for b in at.button if b.label == "Escribir forzante MuSA").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert any("dt = 3600" in c.value and "nc_maks_path" in c.value for c in at.code)
+    assert len(list((job / "musa" / "forcing").glob("*.nc"))) == 1

@@ -496,3 +496,75 @@ with tab_stats:
             d1.download_button("Descargar forzante CHM", Path(out).read_bytes(), file_name=Path(out).name)
             d2.download_button("Descargar su procedencia (.json)", Path(out + ".json").read_bytes(),
                                file_name=Path(out).name + ".json")
+
+        st.subheader("Exportar a MuSA (FSM2)")
+        st.caption("Escala el resultado al DEM (temperatura, humedad, radiación en terreno, precipitación "
+                   "conservando la masa) en el recuadro de la cuenca, y escribe la carpeta de forzantes, "
+                   "el DEM y la máscara de la cuenca para MuSA. Cada decisión queda en la procedencia.")
+        job_dir = Path(path).parent
+        dem_file = core.job_dem(job_dir)
+        if dem_file is None:
+            st.info("Este trabajo no bajó un DEM. Descárgalo con el trabajo (opción DEM) o indica un GeoTIFF "
+                    "proyectado (en metros) que cubra la cuenca.")
+            typed = st.text_input("Ruta al DEM (GeoTIFF)", key="musa_dem")
+            dem_file = Path(typed) if typed and Path(typed).exists() else None
+        if not (job_dir / "basin.gpkg").exists():
+            st.info("El resultado no está en una carpeta de trabajo (falta basin.gpkg): ábrelo desde la lista "
+                    "de trabajos.")
+        elif dem_file is not None:
+            info = core.dem_summary(dem_file)
+            st.caption(f"DEM: {dem_file.name} ({info['resolution_m']:.0f} m, {info['crs']}, "
+                       f"{info['min']:.0f}–{info['max']:.0f} m).")
+            m1, m2 = st.columns(2)
+            res_m = m1.number_input("Resolución de la grilla MuSA (m)", min_value=float(info["resolution_m"]),
+                                    value=max(500.0, float(info["resolution_m"])), step=100.0, format="%.0f")
+            freq_label = m2.radio("Un archivo por", ["mes", "día"], horizontal=True,
+                                  help="MuSA lee todos los .nc de la carpeta, ordenados por nombre.")
+            try:
+                grid = core.musa_grid(path, dem_file, res_m)
+                st.caption(f"Grilla: {grid['nx']} × {grid['ny']} = {grid['cells']:,} celdas de {res_m:.0f} m "
+                           f"en {grid['crs']}.")
+                if grid["cells"] * ds.sizes["time"] > 2e8:
+                    st.warning("Grilla y período grandes: la exportación puede tardar y los archivos pesar varios "
+                               "GB. Prueba con menos resolución o un período más corto.")
+            except ValueError as exc:
+                grid = None
+                st.error(str(exc))
+            lopts = core.musa_lapse_options(ds)
+            l1, l2 = st.columns([2, 1])
+            mlapse = l1.radio("Gradiente térmico para escalar la temperatura", lopts,
+                              format_func=core.MUSA_LAPSE.get, key="musa_lapse")
+            mvalue = l2.number_input("K/m (positivo: enfría con la altura)", value=0.0065, step=0.0005,
+                                     format="%.4f", key="musa_lapse_value",
+                                     help="Se usa con «Constante», y con «Automático» si no hay niveles ni "
+                                          "gradiente del producto.")
+            rlds_param = None
+            if "rlds" not in ds:
+                st.warning("El producto no trae onda larga incidente: se parametriza con la nubosidad estimada "
+                           "desde la radiación solar (Crawford y Duchon 1999).")
+                rlds_param = "crawford_duchon"
+            if st.button("Escribir forzante MuSA", type="primary", disabled=grid is None):
+                try:
+                    with st.spinner("Escalando y escribiendo…"):
+                        res = core.export_musa(path, dem_file, res_m, mlapse, mvalue, rlds_param,
+                                               freq="MS" if freq_label == "mes" else "D")
+                    st.session_state.musa_export = (str(job_dir), res)
+                except Exception as exc:
+                    st.error(f"{type(exc).__name__}: {exc}")
+            if st.session_state.get("musa_export") and st.session_state.musa_export[0] == str(job_dir):
+                res = st.session_state.musa_export[1]
+                st.success(f"Escritos {len(res['files'])} archivos en {res['forcing_dir']}")
+                st.markdown("Valores para la configuración de MuSA (`config.py`):")
+                st.code(f'nc_forcing_path = "{Path(res["forcing_dir"]).as_posix()}/"\n'
+                        f'dem_path = "{Path(res["dem"]).as_posix()}"\n'
+                        f'nc_maks_path = "{Path(res["mask"]).as_posix()}"\n'
+                        f'date_ini = "{res["date_ini"]}"\n'
+                        f'date_end = "{res["date_end"]}"\n'
+                        f'dt = {res["dt"]}', language="python")
+                st.caption(f"Máscara: {res['active_cells']:,} de {res['grid']['cells']:,} celdas con el centro "
+                           "en la cuenca.")
+                st.dataframe(pd.DataFrame(res["decisions"], columns=["variable", "método"]), hide_index=True,
+                             use_container_width=True)
+                with st.expander("Notas de la procedencia"):
+                    for n in res["notes"]:
+                        st.caption(n)

@@ -855,3 +855,105 @@ def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float =
     out = Path(out_dir) if out_dir else result.parent / "chm"
     path = chm.write(ds, out / "forcing_chm.nc", prov, **kw)
     return path, prov.notes
+
+
+MUSA_LAPSE = {
+    "auto": "Automático (niveles de presión, si no el del producto, si no constante)",
+    "pressure_levels": "Desde los niveles de presión",
+    "constant": "Constante",
+}
+
+
+def musa_lapse_options(ds: xr.Dataset) -> list[str]:
+    """Lapse-rate choices for scaling the temperature, the recommended one first."""
+    out = ["auto"]
+    if {"ta", "zg"} <= set(ds.data_vars) and ds.sizes.get("plev", 0) >= 2:
+        out.append("pressure_levels")
+    return out + ["constant"]
+
+
+def musa_grid(result: str | Path, dem_path: str | Path, resolution_m: float,
+              basin: gpd.GeoDataFrame | None = None) -> dict:
+    """The MuSA grid: the basin's box in the DEM's CRS, snapped outward to ``resolution_m``.
+
+    The box must leave the DEM's margin (5 km, for the horizon) outside it. ``basin``
+    defaults to the job's ``basin.gpkg`` next to the result."""
+    import rasterio
+    result = Path(result)
+    if resolution_m <= 0:
+        raise ValueError("La resolución debe ser positiva")
+    if basin is None:
+        gpkg = result.parent / "basin.gpkg"
+        if not gpkg.exists():
+            raise ValueError("No encuentro la cuenca del trabajo (basin.gpkg junto al resultado)")
+        basin = gpd.read_file(gpkg)
+    with rasterio.open(dem_path) as f:
+        if f.crs is None or f.crs.is_geographic:
+            raise ValueError("El DEM debe estar en un sistema proyectado (metros)")
+        crs, ext, dem_res = f.crs.to_string(), f.bounds, float(f.res[0])
+    xmin, ymin, xmax, ymax = basin.to_crs(crs).total_bounds
+    r = float(resolution_m)
+    b = (math.floor(xmin / r) * r, math.floor(ymin / r) * r, math.ceil(xmax / r) * r, math.ceil(ymax / r) * r)
+    margin = min(b[0] - ext.left, b[1] - ext.bottom, ext.right - b[2], ext.top - b[3])
+    if margin < 0:
+        raise ValueError("El DEM no cubre la cuenca: descárgalo con el trabajo o elige otro")
+    nx, ny = int(round((b[2] - b[0]) / r)), int(round((b[3] - b[1]) / r))
+    return {"crs": crs, "bounds": b, "nx": nx, "ny": ny, "cells": nx * ny, "dem_resolution_m": dem_res,
+            "horizon_buffer_m": float(min(5000.0, margin))}
+
+
+def export_musa(result: str | Path, dem_path: str | Path | None = None, resolution_m: float = 500.0,
+                lapse: str = "auto", lapse_value: float = 0.0065, rlds_parameterization: str | None = None,
+                freq: str = "MS", out_dir: str | Path | None = None) -> dict:
+    """Scale a result of the app to a DEM grid and write it as MuSA forcing (FSM2).
+
+    The grid is the basin's box (:func:`musa_grid`) at ``resolution_m``; the DEM is the
+    job's (``<job>/dem/*.tif``) unless ``dem_path`` is given. ``lapse``: "auto",
+    "pressure_levels" or "constant" (``lapse_value`` K/m, positive when cooling with
+    height). ``rlds_parameterization`` (e.g. "crawford_duchon") is needed when the product
+    has no longwave. Writes ``<out>/forcing/*.nc`` (one file per ``freq`` period),
+    ``<out>/DEM/DEM.nc``, ``<out>/mask/mask.nc`` (1 where the cell centre is in the
+    basin, NaN elsewhere; MuSA's ``nc_maks_path``) and ``<out>/forcing.json`` (provenance); ``out`` defaults to
+    ``<job>/musa``. Returns the paths, the dates and step MuSA's config needs, and the notes.
+    """
+    from forkairos.scaling import ScalingOptions, Target, downscale
+    from forkairos.writers import musa
+
+    result = Path(result)
+    dem_path = Path(dem_path) if dem_path else job_dem(result.parent)
+    if dem_path is None or not Path(dem_path).exists():
+        raise ValueError("Este trabajo no tiene DEM: descárgalo con el trabajo (opción DEM) o indica uno")
+    ds, record = open_result(result)
+    missing = [v for v in musa.REQUIRED if v not in ds and v != "rlds"]
+    if missing:
+        raise ValueError(f"Al resultado le faltan variables que MuSA necesita: {missing}")
+    if "rlds" not in ds and not rlds_parameterization:
+        raise ValueError("El producto no trae onda larga (rlds): elige una parametrización")
+    grid = musa_grid(result, dem_path, resolution_m)
+    target = Target.from_dem(str(dem_path), grid["bounds"], float(resolution_m),
+                             horizon_buffer_m=grid["horizon_buffer_m"])
+    opts = ScalingOptions(model="fsm2", rlds_parameterization=rlds_parameterization,
+                          lapse_rate=float(lapse_value) if lapse == "constant" else lapse,
+                          fixed_lapse_rate=float(lapse_value))
+    prov = _provenance(record, result)
+    prov.add_input(path=dem_path)
+    scaled, prov = downscale(ds, target, opts, provenance=prov)
+    out = Path(out_dir) if out_dir else result.parent / "musa"
+    dem_file = out / "DEM" / "DEM.nc"
+    # mask: cells whose centre is in the basin (MuSA simulates only those)
+    basin = gpd.read_file(result.parent / "basin.gpkg").to_crs(grid["crs"]).geometry.union_all()
+    xx, yy = np.meshgrid(scaled["x"].values, scaled["y"].values)
+    import shapely
+    inside = shapely.contains_xy(basin, xx, yy)
+    inside_da = xr.DataArray(inside, dims=("y", "x"), coords={"y": scaled["y"], "x": scaled["x"]})
+    mask_file = musa.write_mask(inside_da, out / "mask" / "mask.nc", grid["crs"])
+    prov.notes.append(f"MuSA mask: {int(inside.sum())} of {inside.size} cells have their centre in the basin "
+                      "(nc_maks_path); the forcing covers the whole box")
+    files = musa.write(scaled, out / "forcing", prov, freq=freq, dem_path=dem_file, overwrite=True)
+    w = prov.config["writer"]
+    times = pd.DatetimeIndex(scaled["time"].values)
+    return {"forcing_dir": out / "forcing", "files": files, "dem": dem_file, "mask": mask_file,
+            "active_cells": int(inside.sum()),
+            "provenance": out / "forcing.json", "date_ini": w["date_ini"], "date_end": w["date_end"],
+            "dt": int((times[1] - times[0]).total_seconds()) if len(times) > 1 else 3600,
+            "grid": grid, "decisions": [(d.variable, d.method) for d in prov.scaling], "notes": prov.notes}
