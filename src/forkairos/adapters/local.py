@@ -96,6 +96,7 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
     raw = xr.open_dataset(path, decode_times=True)
 
     tdim = spec.dims["time"]
+    raw_times = raw[tdim].values
     sources = [v.source for v in spec.variables.values()]
     keep = sources + [c for c in (spec.orog, spec.coords.get("lat"), spec.coords.get("lon")) if c]
     ds = raw[[v for v in keep if v in raw.variables and v not in raw.dims]]
@@ -114,8 +115,7 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
     # stamps (below), so a start-labelled file loses no interval at the edges.
     if start or end:
         lo, hi, _ = base.period_bounds(start, end)
-        step = pd.Timedelta(ds["time"].values[1] - ds["time"].values[0]) if ds.sizes["time"] > 1 else pd.Timedelta(0)
-        lead = step if spec.accumulation_label == "start" else pd.Timedelta(0)
+        lead = _step(raw_times) if spec.accumulation_label == "start" else pd.Timedelta(0)
         ds = ds.sel(time=slice(lo - lead if lo is not None else None, hi))
         if ds.sizes["time"] == 0:
             raise ValueError(f"No time steps between {start} and {end} in {path.name}")
@@ -156,6 +156,7 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
         out = base.select_period(out, start, end)
         if out.sizes["time"] == 0:
             raise ValueError(f"No time steps between {start} and {end} in {path.name}")
+    out = base.require_period(out, start, end, _step(raw_times), what=path.name)
 
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
@@ -165,6 +166,14 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
                           **({"references": spec.reference} if spec.reference else {}))
     raw.close()
     return base.Fetched(out, prov)
+
+
+def _step(times) -> pd.Timedelta:
+    """Nominal step of the file: the most common difference between its stamps."""
+    t = pd.DatetimeIndex(times)
+    if len(t) < 2:
+        raise ValueError("The file has fewer than 2 time steps: its time step is unknown")
+    return pd.Series(t[1:] - t[:-1]).mode().iloc[0]
 
 
 def _no_attrs(da: xr.DataArray) -> xr.DataArray:

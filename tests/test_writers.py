@@ -41,6 +41,8 @@ def test_chm_precipitation_is_per_step(tmp_path):
     f = local.fetch(chm14_file(tmp_path / "f.nc"), "hres_mbcn_courard")
     ds = f.ds.isel(time=slice(0, None, 3))
     ds = ds.assign_coords(time=ds.indexes["time"])            # 3-hourly time axis
+    for k in ("time_coverage_start", "time_coverage_end", "time_coverage_resolution"):
+        ds.attrs.pop(k)                                       # resampled: the hourly coverage no longer holds
     out = xr.open_dataset(chm.write(ds, tmp_path / "chm3.nc", f.provenance))
     np.testing.assert_allclose(out["p"].values, ds["pr"].values * 10800.0)
     assert out["p"].attrs["units"] == "mm"

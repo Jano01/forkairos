@@ -72,6 +72,82 @@ def period_bounds(start: str | None, end: str | None) -> tuple[pd.Timestamp | No
     return lower, upper, inclusive
 
 
+def expected_times(start: str | None, end: str | None, step: pd.Timedelta,
+                   first: pd.Timestamp | None = None, last: pd.Timestamp | None = None) -> pd.DatetimeIndex:
+    """Every time stamp the period asked for must have, at ``step`` (end-of-interval labels).
+
+    Dates mean whole days (:func:`period_bounds`): with an hourly step ``D 01:00 .. E+1
+    00:00``; 3-hourly ``D 03:00 .. E+1 00:00``. A missing ``start`` or ``end`` is taken
+    from ``first`` / ``last`` (the data), so an open period checks only the inside."""
+    lower, upper, inclusive = period_bounds(start, end)
+    step = pd.Timedelta(step)
+    if lower is None:
+        lower, inclusive = first, True
+    if upper is None:
+        upper = last
+    if lower is None or upper is None:
+        return pd.DatetimeIndex([])
+    t0 = lower if inclusive else lower + step
+    return pd.date_range(t0, upper, freq=step)
+
+
+def coverage_problems(times, expected: pd.DatetimeIndex) -> list[str]:
+    """What is wrong with ``times`` against the ``expected`` stamps (empty list: complete)."""
+    t = pd.DatetimeIndex(times)
+    out = []
+    if t.has_duplicates:
+        out.append(f"{int(t.duplicated().sum())} duplicated time stamp(s)")
+    t = t.unique()
+    if len(expected) == 0:
+        return out + (["no time stamps expected"] if len(t) else [])
+    missing = expected.difference(t)
+    extra = t.difference(expected)
+    if len(t) == 0:
+        return out + [f"no data; expected {len(expected)} stamps {expected[0]} .. {expected[-1]}"]
+    if t[0] > expected[0]:
+        out.append(f"starts at {t[0]}, expected {expected[0]}")
+    if t[-1] < expected[-1]:
+        out.append(f"ends at {t[-1]}, expected {expected[-1]}")
+    if len(missing):
+        days = sorted({str((m - pd.Timedelta(seconds=1)).date()) for m in missing})
+        out.append(f"{len(missing)} of {len(expected)} stamps missing (days {days[0]}..{days[-1]}, "
+                   f"{len(days)} day(s) incomplete)")
+    if len(extra):
+        out.append(f"{len(extra)} stamp(s) off the {expected.freq or 'expected'} grid or outside the period")
+    return out
+
+
+def require_period(ds: xr.Dataset, start: str | None, end: str | None, step,
+                   what: str = "the product") -> xr.Dataset:
+    """Fail unless ``ds`` has exactly the stamps of the period at ``step``; record the period.
+
+    A regular but incomplete time axis is not valid: missing first or last intervals, gaps,
+    incomplete days and duplicates all raise. The physical period is written to the ACDD
+    attributes ``time_coverage_start`` / ``time_coverage_end`` (interval bounds, not stamps)
+    and ``time_coverage_resolution``, which :func:`forkairos.schema.validate` checks again."""
+    step = pd.Timedelta(step)
+    t = pd.DatetimeIndex(ds["time"].values)
+    exp = expected_times(start, end, step, first=t[0] if len(t) else None, last=t[-1] if len(t) else None)
+    problems = coverage_problems(t, exp)
+    if problems:
+        raise ValueError(f"Incomplete period in {what} for {start or '(start of data)'}.."
+                         f"{end or '(end of data)'} at {_iso_duration(step)}: " + "; ".join(problems))
+    ds = ds.copy()
+    ds.attrs.update(time_coverage_start=(exp[0] - step).isoformat(),
+                    time_coverage_end=exp[-1].isoformat(),
+                    time_coverage_resolution=_iso_duration(step))
+    return ds
+
+
+def _iso_duration(step: pd.Timedelta) -> str:
+    s = int(pd.Timedelta(step).total_seconds())
+    if s % 3600 == 0:
+        return f"PT{s // 3600}H"
+    if s % 60 == 0:
+        return f"PT{s // 60}M"
+    return f"PT{s}S"
+
+
 def select_period(ds: xr.Dataset, start: str | None, end: str | None) -> xr.Dataset:
     """Keep the time stamps of :func:`period_bounds` (dates: ``start 00:00 < t <= end+1 00:00``)."""
     lower, upper, inclusive = period_bounds(start, end)

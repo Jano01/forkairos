@@ -244,6 +244,7 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
                           "are extrapolated by the model; hur converted from mixed phase to over water (assumed IFS convention)")
 
     out = base.select_period(out, start, end)
+    out = base.require_period(out, start, end, "1h", what=m.label)
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
     out = base.order_dims(out)

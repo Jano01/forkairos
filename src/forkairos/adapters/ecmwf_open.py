@@ -407,6 +407,9 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
         out = out.sortby("plev", ascending=False)
         out["plev"].attrs = {"standard_name": "air_pressure", "units": "Pa"}
     out = base.normalise_lon(out)
+    if start or end:
+        out = base.select_period(out, start, end)
+    out = base.require_period(out, start, end, "3h", what=PRODUCT)
     for v in out.data_vars:
         out[v].attrs = {}
     first = pd.Timestamp(days[0]["time"].values[0]) if days else None

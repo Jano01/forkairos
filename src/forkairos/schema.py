@@ -24,6 +24,8 @@ import xarray as xr
 from forkairos import vocabulary
 
 FORMAT_VERSION = "1"
+# physical period of the data (interval bounds) and its step, set by the adapters
+COVERAGE_ATTRS = ("time_coverage_start", "time_coverage_end", "time_coverage_resolution")
 SPATIAL_LAYOUTS = (("lat", "lon"), ("y", "x"), ("point",))
 
 
@@ -90,10 +92,12 @@ def finalize(ds: xr.Dataset, product: str, **global_attrs: str) -> xr.Dataset:
         ds["lon"].attrs = {"standard_name": "longitude", "units": "degrees_east"}
     if "time" in ds.coords:
         ds["time"].attrs = {"standard_name": "time", "axis": "T"}
+    kept = {k: ds.attrs[k] for k in COVERAGE_ATTRS if k in ds.attrs}
     ds.attrs = {
         "Conventions": "CF-1.8",
         "forkairos_format": FORMAT_VERSION,
         "product": product,
+        **kept,
         **{k: str(v) for k, v in global_attrs.items()},
     }
     return ds
@@ -134,6 +138,18 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = ()) -> Report:
         rep.time_step = steps.index[0]
         if len(steps) > 1:
             rep.add("error", None, f"Irregular time step: {dict(steps.head(3))}")
+    if "time" in ds.coords and "time_coverage_start" in ds.attrs:
+        from forkairos.adapters.base import coverage_problems
+        try:
+            step = pd.Timedelta(ds.attrs["time_coverage_resolution"])
+            lo = pd.Timestamp(ds.attrs["time_coverage_start"])
+            hi = pd.Timestamp(ds.attrs["time_coverage_end"])
+            expected = pd.date_range(lo + step, hi, freq=step)
+        except (KeyError, ValueError) as exc:
+            rep.add("error", None, f"Unreadable time coverage attributes: {exc}")
+        else:
+            for p in coverage_problems(ds["time"].values, expected):
+                rep.add("error", None, f"Period {lo}..{hi} not complete: {p}")
 
     # Required and static variables
     if "orog" not in ds:

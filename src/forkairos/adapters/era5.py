@@ -315,6 +315,7 @@ def from_files(requests: list[Request], domain: Domain | None = None,
 
     if start or end:
         out = base.select_period(out, start, end)
+    out = base.require_period(out, start, end, "1h", what=prov.product)
     if domain is not None:
         out = base.select_domain(out, domain, pad_cells=pad_cells)
 
