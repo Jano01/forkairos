@@ -1,6 +1,7 @@
 # forkairos
 
-**Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
+**Meteorological forcings from the supported products, in one CF format, scaled to the terrain only when
+needed and asked for. Other products are added through adapters.**
 
 > **Status: v0.2.0rc1, release candidate (branch `v2`).** forkairos acquires, prepares and delivers
 > forcings; it is not a new downscaling method. Its parts come in three levels:
@@ -10,11 +11,21 @@
 >   MuSA/FSM2 and CHM 1.5;
 > - **experimental options**, off by default.
 >
-> Everything was checked end to end offline on real data:
-> - a short MuSA/FSM2 run read a forkairos forcing;
-> - for CHM 1.5.4, forkairos reproduces value by value a forcing CHM already ran with.
+> Three stages, kept apart:
+> 1. **acquisition**: an adapter downloads or reads a product;
+> 2. **preparation**: conversion to the intermediate format, with checks and provenance;
+> 3. **optional physical transformation**: scaling to the terrain, per variable, recorded with its reason.
 >
-> Still pending for 0.2.0: a CHM run with a forkairos file, on the cluster, when authorised.
+> What the verifications ([`verification/`](verification/)) show, on real data:
+>
+> | State | What |
+> |---|---|
+> | Demonstrated | Offline integration end to end. Format 2 and its CF metadata pass `cfchecker`. Writes are atomic, and a data file with a record that is not its own is refused. ARCO, Open-Meteo (`era5`), ECMWF Open Data and DEM downloads were checked on short real periods. The CHM writer keeps the values and stamps of the HRES-MBCn original. |
+> | Preliminary | MuSA/FSM2: a short open-loop run read a forkairos forcing, without assimilation. CDS: one day (see `verification/README.md`). Open-Meteo models other than `era5`: their conventions are hypotheses [H]. |
+> | Pending | The comparison with the CF file CHM 1.5.4 actually ran with: it is on the cluster. A CHM run with a forkairos file, on the cluster, when authorised. |
+>
+> The longwave altitude correction is optional and off by default (`rlds_method="interpolation"`
+> since the review of 29-dic-2026; this can change results, see the CHANGELOG).
 >
 > Where to read more:
 > - what changed: [`CHANGELOG.md`](CHANGELOG.md), and chapter 13 of the manual
@@ -27,9 +38,10 @@
 
 ```
 product ──adapter──▶ intermediate format ──scaling (if needed and possible)──▶ writer ──▶ model forcing
-(ERA5, ERA5-Land,    CF, SI, hourly,       decided per variable,               CF, CHM,    + provenance .json
- Open-Meteo, any     native grid, with     recorded with its reason            FSM2/MuSA
- local NetCDF)       source cell altitude
+(ERA5 ARCO/CDS,      CF, SI, hourly,       optional, per variable,             CF, CHM,    + provenance .json
+ ECMWF Open Data,    native grid, with     recorded with its reason            FSM2/MuSA
+ Open-Meteo, local   source cell altitude
+ NetCDF + YAML spec)
 ```
 
 ## Why
@@ -39,7 +51,9 @@ precipitation, shortwave and longwave radiation, wind, pressure), but every prod
 accumulates and labels them differently, and terrain corrections are easy to apply twice or
 not at all. forkairos:
 
-1. brings any product to **one intermediate format** with explicit units and CF metadata;
+1. brings each supported product to **one intermediate format** with explicit units and CF metadata
+   (a local NetCDF needs a YAML specification of its variables and true units; a new product needs
+   an adapter);
 2. **checks** it (structure, units, physical ranges, NaN) and reports every problem at once;
 3. scales to the target grid or points **only where it is needed and possible**
    (e.g. not when the target model, such as CHM, already applies its own lapse rates), and
@@ -148,7 +162,8 @@ and ALOS AW3D30 (surface model, EGM96), the last two from Microsoft Planetary Co
 anonymous token. The output is a GeoTIFF in the domain's UTM zone, with a margin for the horizon
 computation and a provenance record citing the product's DOI.
 
-Model writers, checked against the models' own readers:
+Model writers. MuSA/FSM2 read the MuSA files in a short run. The CHM file follows what CHM 1.5.4
+reads according to its source; no CHM run has read one yet:
 
 ```python
 from forkairos.writers import chm, musa
@@ -167,7 +182,8 @@ has no direction (NaN), and the CHM writer asks how to handle it (`undefined_dir
 Per variable, scaling runs only if it is **needed** (the target model does not scale by itself;
 the product is coarser than the target; the target differs in altitude; the variable depends on
 terrain) and **possible** (the inputs exist). Precipitation has no altitude gradient and wind is
-only interpolated unless explicitly configured.
+only interpolated unless explicitly configured. The product longwave is only interpolated unless
+`rlds_method="auto"` or `"sky_view"` is asked for.
 
 With pressure levels (`era5.fetch(..., pressure_levels=[700, 600, 500])`, or an Open-Meteo
 forecast model), temperature and humidity are interpolated in height between the levels around

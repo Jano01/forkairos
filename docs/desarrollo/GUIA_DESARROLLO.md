@@ -14,7 +14,7 @@ El método de cada corrección está en el manual (`docs/manual/forkairos_manual
 forkairos **adquiere, prepara y entrega** forzantes meteorológicos. No es una metodología nueva
 de reducción de escala. Su valor está en que:
 
-- convierte cualquier producto a un **formato intermedio único** con convenciones explícitas;
+- convierte cada producto soportado (y los que se agreguen con un adaptador) a un **formato intermedio único** con convenciones explícitas;
 - **deja escrito** qué se hizo con cada variable y por qué;
 - **rechaza** lo que no puede hacer bien, en vez de entregar algo silenciosamente malo.
 

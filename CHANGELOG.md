@@ -18,6 +18,39 @@
   - `verification/integration_offline.py` now asks for `"auto"` explicitly, so its recorded results
     still apply.
 
+### Fixed
+
+- **Provenance integrity.** A data file and its JSON record are two renames, not one transaction.
+  - Each write now has an id (`forkairos_write_id`). It goes in the NetCDF before its rename, and in
+    the record with the MD5 and SHA-256. The record itself is written atomically.
+  - `provenance.check` / `require` compare the two. `io.open_intermediate`, the app's exports and
+    `musa.check` refuse a mismatch with `ProvenanceMismatch`. The app's statistics tab only warns.
+  - A MuSA folder's record lists every file and the DEM.
+  - Tests: `tests/test_provenance_integrity.py`. They cover an interruption between the two renames,
+    an overwrite of one side, and a stray, missing or foreign file.
+
+### Added
+
+- `verification/chm_compare.py`: automatic equivalence, for CHM 1.5.4, of two CF forcings. It checks
+  what CHM reads according to its source, with justified tolerances.
+  `chm_forcing_equivalence.py --reference` uses it. **The comparison with the file CHM 1.5.4 ran with
+  is not done**: that file is on the cluster.
+- Live checks: ARCO, one day, identical to the cache. Open-Meteo `era5` precipitation over a rain
+  event: the preceding hour [C]. CDS: one day, its altitude request still queued.
+  `verification/acquisition_audit.py` checks offline what each provider returned:
+  - requested against received;
+  - coverage, units and accumulations;
+  - missing values;
+  - cache reuse;
+  - provenance and the intermediate round trip.
+
+### Documentation
+
+- README: the supported products plus adapters, instead of "any product". The three stages are
+  acquisition, preparation and optional transformation. The table separates what is demonstrated,
+  preliminary and pending.
+- VALIDACION, the manual (chapter 13) and `verification/README.md` are updated to this state.
+
 ## Consolidation after the v0.2.0rc1 tag — 2026-12-29 (still 0.2.0rc1)
 
 The scope is now defined: forkairos acquires, prepares and delivers forcings. Its parts come in
