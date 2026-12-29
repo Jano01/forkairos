@@ -160,3 +160,14 @@ def test_underground_humidity_follows_the_ecmwf_convention():
     assert out["hur"].dims == ("plev", "lat", "lon")
     # dewpoint = temperature above 0 C -> saturated
     assert float(era5_arco.relative_humidity_ifs_dewpoint(280.0, 280.0)) == pytest.approx(100.0)
+
+
+@pytest.mark.network
+def test_real_day(tmp_path):
+    """One real day of precipitation from the public store (about 26 global hourly chunks of
+    ~2.5 MB: ~65 MB with the altitude); verification/providers_arco.py also compares with a cache."""
+    f = era5_arco.fetch(DOMAIN, "2020-07-03", "2020-07-03", variables=["pr"], cache_dir=tmp_path)
+    ds = f.ds
+    assert ds.sizes["time"] == 24 and str(ds.time.values[0])[:16] == "2020-07-03T01:00"
+    assert ds.attrs["time_coverage_end"].startswith("2020-07-04T00:00")
+    assert float(ds.pr.min()) >= 0 and 1500 < float(ds.orog.mean()) < 4500

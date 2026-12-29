@@ -1,0 +1,166 @@
+{
+ "period": [
+  "2026-07-16",
+  "2026-07-21"
+ ],
+ "om_sizes": {
+  "time": 144,
+  "lat": 4,
+  "lon": 3
+ },
+ "arco_sizes": {
+  "time": 144,
+  "lat": 4,
+  "lon": 3
+ },
+ "om_coverage": [
+  "2026-07-16T00:00:00",
+  "2026-07-22T00:00:00"
+ ],
+ "om_orog": [
+  [
+   3514.0,
+   4299.0,
+   4333.0
+  ],
+  [
+   3288.0,
+   4028.0,
+   4226.0
+  ],
+  [
+   3582.0,
+   4132.0,
+   4251.0
+  ],
+  [
+   3801.0,
+   4251.0,
+   4184.0
+  ]
+ ],
+ "arco_orog": [
+  [
+   3514.0,
+   4299.0,
+   4333.0
+  ],
+  [
+   3288.0,
+   4028.0,
+   4226.0
+  ],
+  [
+   3582.0,
+   4132.0,
+   4251.0
+  ],
+  [
+   3801.0,
+   4251.0,
+   4184.0
+  ]
+ ],
+ "common_times": 144,
+ "tas": {
+  "max_abs_diff": 0.075,
+  "mean_diff": -0.026,
+  "scale": 263.988
+ },
+ "tdps": {
+  "max_abs_diff": 0.075,
+  "mean_diff": -0.025,
+  "scale": 262.317
+ },
+ "hurs": {
+  "max_abs_diff": 0.765,
+  "mean_diff": 0.003,
+  "scale": 88.155
+ },
+ "pr": {
+  "max_abs_diff": 0.0,
+  "mean_diff": 0.0,
+  "scale": 0.0,
+  "rmse_shift-1h": 0.3325,
+  "max_abs_diff_shift-1h": 0.001,
+  "rmse_shift+0h": 0.0291,
+  "rmse_shift+1h": 0.3313,
+  "max_abs_diff_shift+1h": 0.001,
+  "arco_total_mm_mean_cell": 231.25,
+  "om_total_mm_mean_cell": 231.43,
+  "max_hourly_mm": 6.52,
+  "wet_hours_fraction": 0.979
+ },
+ "rsds": {
+  "max_abs_diff": 0.498,
+  "mean_diff": 0.007,
+  "scale": 88.652,
+  "rmse_shift-1h": 54.7098,
+  "max_abs_diff_shift-1h": 213.52,
+  "rmse_shift+0h": 0.195,
+  "rmse_shift+1h": 54.7114,
+  "max_abs_diff_shift+1h": 214.169
+ },
+ "sfcWind": {
+  "max_abs_diff": 0.037,
+  "mean_diff": 0.0,
+  "scale": 1.746
+ },
+ "ps": {
+  "max_abs_diff": 444.164,
+  "mean_diff": 21.047,
+  "scale": 61851.708
+ },
+ "om_hurs_vs_magnus_water": {
+  "max_abs_diff_pct": 0.88,
+  "mean_diff_pct": -0.004,
+  "hours_below_-10C_fraction": 0.402
+ },
+ "om_hurs_vs_ice_basis_max_abs_diff_pct": 16.73,
+ "ps_diff_per_cell_mean_Pa": [
+  [
+   -97.9,
+   74.9,
+   -9.9
+  ],
+  [
+   -101.8,
+   72.4,
+   20.5
+  ],
+  [
+   -49.1,
+   73.9,
+   69.1
+  ],
+  [
+   56.1,
+   76.1,
+   68.2
+  ]
+ ],
+ "ps_diff_per_cell_std_Pa": [
+  [
+   92.5,
+   101.2,
+   112.4
+  ],
+  [
+   96.6,
+   97.7,
+   126.9
+  ],
+  [
+   98.3,
+   100.2,
+   112.9
+  ],
+  [
+   100.8,
+   115.3,
+   114.0
+  ]
+ ],
+ "ps_diff_max_abs_Pa": 444.2,
+ "ps_diff_corr_with_tas": -0.02
+}

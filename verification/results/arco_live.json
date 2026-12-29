@@ -1,0 +1,36 @@
+{
+ "day": "2020-07-03",
+ "download": {
+  "requests": 52,
+  "MB": 101.9
+ },
+ "sizes": {
+  "time": 24,
+  "lat": 2,
+  "lon": 2
+ },
+ "times": [
+  "2020-07-03T01:00",
+  "2020-07-04T00:00"
+ ],
+ "coverage": [
+  "2020-07-03T00:00:00",
+  "2020-07-04T00:00:00",
+  "PT1H"
+ ],
+ "validation": [],
+ "against_cache": {
+  "tas": {
+   "same_coords": true,
+   "max_abs_diff": 0.0
+  },
+  "pr": {
+   "same_coords": true,
+   "max_abs_diff": 0.0
+  },
+  "orog": {
+   "same_coords": true,
+   "max_abs_diff": 0.0
+  }
+ }
+}
