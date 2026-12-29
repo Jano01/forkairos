@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,9 +5,6 @@ import xarray as xr
 
 from forkairos import Domain, validate
 from forkairos.adapters import local
-
-HRES = Path("C:/Users/Acer/Documents/Tesis/Forcings/forz_ECMWF_ElYeso.nc")
-
 
 def chm14_file(path, varying_hgt=False):
     """Small file in the CHM 1.4 layout of HRES-MBCn (Courard)."""
@@ -106,9 +101,9 @@ def test_accumulation_needs_interval(tmp_path):
         local.fetch(chm14_file(tmp_path / "f.nc"), spec)
 
 
-@pytest.mark.skipif(not HRES.exists(), reason="HRES-MBCn file not on this machine")
-def test_real_hres_mbcn_headwaters():
-    """D-011 of SPTC: the headwaters box, one week of July 2020."""
+def test_real_hres_mbcn_headwaters(local_data):
+    """D-011 of SPTC: the headwaters box, one week of July 2020 (data: local_data.json "hres")."""
+    HRES = local_data("hres")
     d = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
     ds = local.fetch(HRES, "hres_mbcn_courard", d, "2020-07-01", "2020-07-07").ds
     assert ds.sizes["time"] == 168

@@ -12,7 +12,7 @@ from forkairos import Provenance
 from forkairos.adapters import local
 from forkairos.scaling import ScalingOptions, Target, downscale
 from forkairos.writers import chm, musa
-from test_adapter_local import HRES, chm14_file
+from test_adapter_local import chm14_file
 from test_scaling import source, write_dem
 
 CHM_VARS = ["t", "rh", "p", "u", "vw_dir", "press", "Qsi", "t_lapse_rate"]
@@ -65,8 +65,8 @@ def test_chm_constant_lapse_rate_when_product_has_none(tmp_path):
     assert float(xr.open_dataset(out)["t_lapse_rate"].max()) == pytest.approx(0.0065)
 
 
-@pytest.mark.skipif(not HRES.exists(), reason="HRES-MBCn file not on this machine")
-def test_chm_round_trip_real_hres(tmp_path):
+def test_chm_round_trip_real_hres(tmp_path, local_data):
+    HRES = local_data("hres")
     f = local.fetch(HRES, "hres_mbcn_courard", start="2020-07-01", end="2020-07-03")
     out = chm.write(f.ds, tmp_path / "chm.nc", f.provenance)
     b = xr.open_dataset(out)

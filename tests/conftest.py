@@ -1,3 +1,7 @@
+import json
+import os
+from pathlib import Path
+
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -47,3 +51,34 @@ def intermediate():
         coords={"time": time, "lat": lat, "lon": lon},
     )
     return finalize(ds, product="synthetic")
+
+
+# ----------------------------------------------------------------------------- local data
+# Tests on data that is not in the repository read their location from the same file as the
+# verification scripts: verification/local_data.json (ignored by git; copy it from
+# verification/local_data.example.json), or the file named by FORKAIROS_LOCAL_DATA.
+# A test whose data is not configured, or not on this machine, is skipped.
+LOCAL_DATA = Path(os.environ.get("FORKAIROS_LOCAL_DATA",
+                                 Path(__file__).resolve().parents[1] / "verification" / "local_data.json"))
+
+
+def local_data_path(key: str) -> Path | None:
+    """The path configured for ``key``, or None when it is not configured or not on disk."""
+    if not LOCAL_DATA.exists():
+        return None
+    value = json.loads(LOCAL_DATA.read_text(encoding="utf-8")).get(key)
+    if not value or "path/to" in value:
+        return None
+    p = Path(value)
+    return p if p.exists() else None
+
+
+@pytest.fixture
+def local_data():
+    """``local_data("hres")`` gives the configured path, or skips the test."""
+    def get(key: str) -> Path:
+        p = local_data_path(key)
+        if p is None:
+            pytest.skip(f"local data {key!r} not configured in {LOCAL_DATA.name} or not on this machine")
+        return p
+    return get

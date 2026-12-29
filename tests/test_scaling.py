@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,8 +6,6 @@ import xarray as xr
 from forkairos import Domain, schema, validate
 from forkairos.scaling import ScalingOptions, Target, downscale, methods, plan, solar
 
-DEM = Path("C:/Users/Acer/Desktop/Fase0_Revision-Espacial/fase0_escala/datos/dem/Raster_AP_ElYeso_32719.tif")
-HRES = Path("C:/Users/Acer/Documents/Tesis/Forcings/forz_ECMWF_ElYeso.nc")
 
 
 # ----------------------------------------------------------------------------- fixtures
@@ -222,8 +218,9 @@ def test_crawford_duchon_longwave_in_range(north_plane_dem):
     assert 100 < float(out["rlds"].min()) < float(out["rlds"].max()) < 400
 
 
-@pytest.mark.skipif(not (DEM.exists() and HRES.exists()), reason="El Yeso data not on this machine")
-def test_real_headwaters_200m():
+def test_real_headwaters_200m(local_data):
+    """Data: local_data.json "yeso_dem" and "hres"."""
+    DEM, HRES = local_data("yeso_dem"), local_data("hres")
     from forkairos.adapters import local
     d = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
     src = local.fetch(HRES, "hres_mbcn_courard", d, "2020-07-01", "2020-07-03").ds
