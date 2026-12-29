@@ -22,7 +22,9 @@ from forkairos.provenance import Provenance
 VARS = {
     "tas": ("t", "air_temperature", "C", 1.0, -273.15),
     "hurs": ("rh", "relative_humidity", "%", 1.0, 0.0),
-    "pr": ("p", "precipitation_amount", "mm/hr", 3600.0, 0.0),
+    # precipitation: CHM takes it as mm per model step (FSM divides p_rain/p_snow by dt, and
+    # dt is the spacing of the forcing; CHM develop, checked 28-dic-2026): the factor is the step
+    "pr": ("p", "precipitation_amount", "mm/hr", None, 0.0),
     "sfcWind": ("u", "wind_speed", "m/s", 1.0, 0.0),
     "sfcWindDir": ("vw_dir", "wind_from_direction", "degree", 1.0, 0.0),
     "ps": ("press", "surface_air_pressure", "Pa", 1.0, 0.0),
@@ -50,9 +52,18 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
         provenance.notes.append("WARNING: CHM forcing written from a forkairos-scaled dataset; "
                                 "CHM will scale it again")
 
+    times = ds.indexes["time"]          # constant step: checked by schema.validate above
+    step_s = float((times[1] - times[0]).total_seconds()) if len(times) > 1 else 3600.0
+    if step_s != 3600.0:
+        provenance.notes.append(f"Time step {step_s:g} s: CHM takes it from the file (dt = {step_s:g} s); "
+                                f"p is mm per {step_s / 3600:g} h step")
+
     out = xr.Dataset()
     for canon, (name, std, units, factor, offset) in VARS.items():
         if canon in ds:
+            if factor is None:                       # amount per step
+                factor = step_s
+                units = units if step_s == 3600.0 else "mm"
             da = ds[canon] * factor + offset
             da.attrs = {"standard_name": std, "units": units, "long_name": ds[canon].attrs.get("long_name", "")}
             out[name] = da

@@ -36,6 +36,20 @@ def test_chm_round_trip_synthetic(tmp_path):
     assert Path(str(out) + ".json").exists()
 
 
+def test_chm_precipitation_is_per_step(tmp_path):
+    """CHM divides p by its dt (the forcing step): a 3-hourly product needs mm per 3 h."""
+    f = local.fetch(chm14_file(tmp_path / "f.nc"), "hres_mbcn_courard")
+    ds = f.ds.isel(time=slice(0, None, 3))
+    ds = ds.assign_coords(time=ds.indexes["time"])            # 3-hourly time axis
+    out = xr.open_dataset(chm.write(ds, tmp_path / "chm3.nc", f.provenance))
+    np.testing.assert_allclose(out["p"].values, ds["pr"].values * 10800.0)
+    assert out["p"].attrs["units"] == "mm"
+    assert any("dt = 10800" in n for n in f.provenance.notes)
+    bad = xr.concat([ds.isel(time=slice(0, 2)), f.ds.isel(time=[7])], dim="time")
+    with pytest.raises(ValueError, match="Irregular time step"):
+        chm.write(bad, tmp_path / "bad.nc", f.provenance)
+
+
 def test_chm_needs_latlon_grid(tmp_path, north_plane_dem):
     ds, prov = _scaled(north_plane_dem)
     with pytest.raises(ValueError, match="lat-lon"):
