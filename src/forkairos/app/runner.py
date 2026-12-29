@@ -70,6 +70,17 @@ def run(job_dir: Path, dem_opener=None) -> Path | None:
         from forkairos.adapters import open_meteo
         f = open_meteo.fetch(domain, job["start"], job["end"], job["model"], job["variables"] or None,
                              cache_dir=job["cache"]["open_meteo"], pressure_levels=levels)
+    elif job["kind"] == "wrf_saag":
+        from forkairos.adapters import wrf_saag
+        f = wrf_saag.fetch(domain, job["start"], job["end"], job["variables"] or None,
+                           cache_dir=job["cache"]["wrf_saag"], max_mb=job.get("max_mb", 2000.0))
+    elif job["kind"] == "cr2met":
+        from forkairos.adapters import cr2met       # a daily reference, written as it is (not the forcing format)
+        ds, prov = cr2met.fetch(domain, job["start"], job["end"], job["model"], job["variables"] or None,
+                                cache_dir=job["cache"]["cr2met"])
+        out = cr2met.write(ds, job_dir / RESULT, prov)
+        print(f"[forkairos] written {out.name}: {dict(ds.sizes)} ({prov.config['composition_by_month']})", flush=True)
+        return out
     elif job["kind"] == "local":
         from forkairos.adapters import local
         f = local.fetch(job["local_path"], job["model"], domain, job["start"], job["end"],

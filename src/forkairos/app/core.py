@@ -35,7 +35,7 @@ import xarray as xr
 from shapely.geometry import box
 
 from forkairos import dem, vocabulary
-from forkairos.adapters import ecmwf_open, era5, era5_arco, open_meteo
+from forkairos.adapters import cr2met, ecmwf_open, era5, era5_arco, open_meteo, wrf_saag
 from forkairos.domain import Domain
 
 VECTOR_SUFFIXES = (".gpkg", ".geojson", ".json", ".shp", ".kml", ".zip")
@@ -94,7 +94,8 @@ def domain_box(domain: Domain) -> gpd.GeoDataFrame:
 class Provider:
     key: str
     label: str
-    kind: str                          # "open_meteo", "era5_cds", "era5_arco", "ecmwf_open" or "local"
+    kind: str                          # "open_meteo", "era5_cds", "era5_arco", "ecmwf_open", "wrf_saag",
+                                       # "cr2met" or "local"
     spacing: float | None              # degrees; None when the grid is not known in advance
     variables: tuple[str, ...]
     default: tuple[str, ...]
@@ -133,6 +134,25 @@ def providers() -> dict[str, Provider]:
                    "Niveles 925, 850, 700, 600, 500 y 400 hPa. Un día con 3 niveles: ~0,45 GB y ~25 s a "
                    "0,1°; ~0,08 GB y ~17 s a 0,25° (medido, dic-2026).",
                    "Necesita eccodes y requests."))
+    out["wrf_saag"] = Provider(
+        "wrf_saag", "WRF-SAAG 4 km (NCAR, retrospectivo 2000-2021)", "wrf_saag", None,
+        tuple(wrf_saag.RAW), tuple(wrf_saag.DEFAULT),
+        notes=("Simulación WRF de 4 km sobre Sudamérica (NCAR GDEX, CC BY 4.0), horaria, 2000-2021.",
+               "Queda en su grilla Lambert de 4 km; para CHM se remuestrea a una grilla lat-lon al exportar "
+               "(precipitación conservativa). No se escala a un DEM (MuSA) en esta versión.",
+               "Baja bloques enteros del archivo: ~0,6 GB por día con las variables por defecto, sin importar "
+               "el tamaño de la cuenca (~18 GB por mes).",
+               "Necesita h5py, fsspec, aiohttp y requests."))
+    for ver in cr2met.VERSIONS:
+        out[f"cr2met:{ver}"] = Provider(
+            f"cr2met:{ver}", f"CR2MET {ver} (diario, 0,05°, referencia)", "cr2met", cr2met.GRID_STEP,
+            tuple(cr2met.AVAILABLE[ver]), ("pr", "txn"), model=ver,
+            notes=(("v2.5_best toma cada mes de v2.5, si no de R1, si no de NRT; la versión de cada mes queda "
+                    "en la procedencia.",) if ver == "v2.5_best" else ())
+            + ("Producto diario de referencia (CR2): se guarda tal cual, en mm/día y °C, sin corrección. "
+               "No es un forzante completo para CHM ni MuSA.",
+               "La ventana horaria del día no está documentada por CR2MET (pendiente).",
+               "Un archivo nacional por mes y variable (10-22 MB)."))
     for name, m in open_meteo.MODELS.items():
         forecast = m.endpoint == open_meteo.FORECAST
         notes = ["Rápido (segundos a minutos); sin onda larga (rlds).",
@@ -232,6 +252,11 @@ def availability(provider: Provider, local_path: str | None = None, fetch_json=N
             return {"start": day(ecmwf_open.FIRST_DAY[provider.model]), "end": last.date(), "live": True,
                     "note": "Archivo de pronósticos HRES; el día de hoy se completa con la corrida de 12 UTC "
                             "(publicada ~19 UTC)."}
+        if provider.kind == "cr2met":
+            months = cr2met.availability(provider.model, "pr")
+            last = pd.Period(months[-1]).end_time.date()
+            return {"start": day(months[0] + "-01"), "end": last, "live": True,
+                    "note": f"Según el servidor del CR2 ({len(months)} meses de precipitación)."}
         if provider.kind == "local" and local_path:
             with xr.open_dataset(local_path, decode_times=True) as ds:
                 tname = next(n for n in ("time", "valid_time", "Time", "t") if n in ds.variables)
@@ -242,6 +267,13 @@ def availability(provider: Provider, local_path: str | None = None, fetch_json=N
         err = f" (no pude consultarlo: {type(exc).__name__})"
     else:
         err = ""
+    if provider.kind == "wrf_saag":
+        return {"start": (wrf_saag.FIRST_STAMP + pd.Timedelta(days=1)).date(),
+                "end": (wrf_saag.LAST_STAMP - pd.Timedelta(days=1)).date(), "live": False,
+                "note": "Archivo cerrado de NCAR GDEX: días completos 2000-01-01 a 2021-12-31 (comprobado dic-2026)."}
+    if provider.kind == "cr2met":
+        return {"start": day(cr2met.FIRST_MONTH[provider.model] + "-01"), "end": None, "live": False,
+                "note": "Primer mes según el servidor (dic-2026); el último, según la versión." + err}
     if provider.kind in ("era5_arco", "era5_cds"):
         return {"start": day("1940-01-01"), "end": (today - pd.Timedelta(days=6)).date(), "live": False,
                 "note": "ERA5T llega unos 5-6 días atrás." + err}
@@ -267,9 +299,23 @@ def local_products() -> list[str]:
 def planned_cells(provider: Provider, domain: Domain) -> gpd.GeoDataFrame:
     """Cells of the provider grid that a download over ``domain`` will include
     (empty when the grid is not known before reading the file)."""
+    if provider.kind == "wrf_saag":
+        try:
+            cells = wrf_saag.cell_outlines(wrf_saag.window_from_projection(domain))
+        except ValueError:
+            return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+        from shapely.geometry import Polygon
+        return gpd.GeoDataFrame([{"lat": a, "lon": b, "geometry": Polygon(c)} for a, b, c in cells], crs="EPSG:4326")
     if provider.spacing is None:
         return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
     d = provider.spacing
+    if provider.kind == "cr2met":
+        w, s_, e, n = cr2met._box(domain)
+        lat = np.round(np.arange(s_ + d / 2, n, d), 6)
+        lon = np.round(np.arange(w + d / 2, e, d), 6)
+        rows = [{"lat": float(a), "lon": float(b), "geometry": box(b - d / 2, a - d / 2, b + d / 2, a + d / 2)}
+                for a in lat for b in lon]
+        return gpd.GeoDataFrame(rows, crs="EPSG:4326")
     if provider.kind in ("era5_cds", "era5_arco"):
         n, w, s, e = era5.snapped_area(domain)
         lat = np.arange(round(s / d), round(n / d) + 1) * d
@@ -309,6 +355,20 @@ def estimate(provider: Provider, domain: Domain, start: str, end: str,
             out["error"] = str(exc)
         out["hours"] = 8 * len(days)
         out["note"] = "Baja solo los campos pedidos de cada archivo global (~25 s por día a 0,1°)."
+    elif provider.kind == "wrf_saag":
+        try:
+            reqs = wrf_saag.plan(domain, start, end, None, Path(".cache_wrf_saag"),
+                                 window=wrf_saag.window_from_projection(domain))
+            out["traffic_gb"] = round(wrf_saag.traffic_mb(reqs) / 1024, 1)
+        except (ValueError, KeyError) as exc:
+            out["error"] = str(exc)
+        out["note"] = ("Baja bloques enteros de cada archivo horario de NCAR: el volumen no baja con una cuenca "
+                       "más chica (~6 min por día, medido dic-2026).")
+    elif provider.kind == "cr2met":
+        out["hours"] = 0
+        out["requests"] = months * 2
+        out["traffic_gb"] = round(months * 2 * 16 / 1024, 2)
+        out["note"] = "Un archivo nacional por mes y variable; se recorta y se guarda en caché."
     elif provider.kind == "open_meteo":
         out["requests"] = max(1, math.ceil(cells / 25))
         out["note"] = "Open-Meteo responde en segundos a minutos."
@@ -325,12 +385,13 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
             pressure_levels: list[int] | None = None, local_path: str | None = None,
             cache_root: str | Path | None = None, dem_product: str | None = None,
             dem_resolution: float | None = None, dem_only: bool = False,
-            dem_missing_sea: bool = False) -> Path:
+            dem_missing_sea: bool = False, max_mb: float | None = 2000.0) -> Path:
     """Write a job folder (configuration + basin); :func:`launch` runs it.
 
     ``dem_product`` (a key of :data:`forkairos.dem.PRODUCTS`) also downloads a DEM of the
     domain into ``<job>/dem/``; with ``dem_only`` the job downloads nothing else. A tile
     absent at the provider stops the DEM unless ``dem_missing_sea`` confirms it is ocean.
+    ``max_mb`` limits a WRF-SAAG download (None: the user confirmed the estimate).
     """
     if dem_only and not dem_product:
         raise ValueError("dem_only needs a dem_product")
@@ -349,7 +410,10 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
            "cache": {"era5": str(cache_root / ".cache_era5"),
                      "era5_arco": str(cache_root / ".cache_era5_arco"),
                      "ecmwf_open": str(cache_root / ".cache_ecmwf_open"),
-                     "open_meteo": str(cache_root / ".cache_openmeteo")},
+                     "open_meteo": str(cache_root / ".cache_openmeteo"),
+                     "wrf_saag": str(cache_root / ".cache_wrf_saag"),
+                     "cr2met": str(cache_root / ".cache_cr2met")},
+           "max_mb": max_mb,
            "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only),
                     "missing_tiles": "sea" if dem_missing_sea else "error"}
                    if dem_product else None),
@@ -629,6 +693,22 @@ def open_result(path: str | Path, strict: bool = False) -> tuple[xr.Dataset, dic
     return ds, prov
 
 
+def is_reference(ds: xr.Dataset) -> bool:
+    """A daily reference product written as it is (CR2MET), not the forcing format."""
+    return str(ds.attrs.get("product", "")).startswith("CR2MET")
+
+
+def is_projected(ds: xr.Dataset) -> bool:
+    """A result on a projected grid (dims y/x with a CRS, e.g. WRF-SAAG)."""
+    return {"y", "x"} <= set(ds.dims) and bool(ds.attrs.get("crs"))
+
+
+# CR2MET daily variables: label and how a month aggregates them
+REFERENCE_DISPLAY = {"pr": ("Precipitación diaria", "sum"), "tmin": ("Temperatura mínima diaria", "mean"),
+                     "tmax": ("Temperatura máxima diaria", "mean"), "tmean": ("Temperatura media diaria", "mean"),
+                     "et0": ("Evapotranspiración de referencia", "sum"), "sf": ("Nieve (equivalente en agua)", "sum")}
+
+
 def time_variables(ds: xr.Dataset) -> list[str]:
     """Variables with a time dimension, known ones first."""
     names = [v for v in ds.data_vars if "time" in ds[v].dims]
@@ -703,6 +783,13 @@ def series(ds: xr.Dataset, variable: str, freq: str = "h", how: str = "basin",
     the depth (mm) over each period.
     """
     da = ds[variable]
+    if is_reference(ds):        # daily values labelled with their day, native units: no shift, no conversion
+        s = _spatial(da, how, weights, cell).to_series().astype(float)
+        agg = REFERENCE_DISPLAY.get(variable, ("", "mean"))[1]
+        if freq not in ("h", "D"):
+            s = s.resample(freq).sum(min_count=1) if agg == "sum" else s.resample(freq).mean()
+        s.name = variable
+        return s
     if "plev" in da.dims:
         da = da.sel(plev=plev if plev is not None else float(da["plev"].max()), method="nearest")
     da = _spatial(da, how, weights, cell)
@@ -730,6 +817,8 @@ def series(ds: xr.Dataset, variable: str, freq: str = "h", how: str = "basin",
 
 def display_info(variable: str, ds: xr.Dataset | None = None) -> tuple[str, str]:
     """(label, units) to show."""
+    if ds is not None and is_reference(ds) and variable in ds:
+        return REFERENCE_DISPLAY.get(variable, (variable, ""))[0], ds[variable].attrs.get("units", "")
     if variable in DISPLAY:
         return DISPLAY[variable][0], DISPLAY[variable][1]
     units = ds[variable].attrs.get("units", "") if ds is not None and variable in ds else ""
@@ -749,6 +838,12 @@ def summary(ds: xr.Dataset, weights: xr.DataArray | None = None) -> pd.DataFrame
         row = {"variable": v, "nombre": label, "unidad": units,
                "media": s.mean(), "mínimo": s.min(), "máximo": s.max(), "total": np.nan}
         agg = DISPLAY.get(v, ("", "", None, ""))[3]
+        if is_reference(ds):
+            agg = "reference_sum" if REFERENCE_DISPLAY.get(v, ("", ""))[1] == "sum" else ""
+            if agg:
+                row["total"] = s.sum()
+            rows.append(row)
+            continue
         if agg == "sum_flux":                     # daily depths; the total of the period
             daily = s.resample("D").sum(min_count=1)
             row.update({"unidad": "mm/día (total: mm)", "media": daily.mean(), "mínimo": daily.min(),
@@ -766,6 +861,8 @@ def monthly_table(ds: xr.Dataset, weights: xr.DataArray | None = None,
     """Monthly means (sums for precipitation) of the main variables, basin-weighted."""
     how = "basin" if weights is not None else "mean"
     cols = {}
+    if is_reference(ds):
+        variables = tuple(v for v in REFERENCE_DISPLAY if v in ds)
     for v in variables:
         if v in ds and "time" in ds[v].dims:
             label, units = display_info(v, ds)
@@ -778,11 +875,14 @@ def monthly_table(ds: xr.Dataset, weights: xr.DataArray | None = None,
 def variable_catalogue() -> dict[str, str]:
     """canonical -> long name, from the forkairos vocabulary."""
     out = {}
-    for v in list(era5.VARIABLES) + list(open_meteo.VARIABLES):
+    for v in list(era5.VARIABLES) + list(open_meteo.VARIABLES) + list(wrf_saag.RAW):
         try:
             out[v] = vocabulary.get(v).long_name
         except KeyError:
             out[v] = v
+    out.update({"txn": "daily minimum and maximum temperature (CR2MET)", "tmean": "daily mean temperature (CR2MET)",
+                "et0": "reference evapotranspiration (CR2MET)", "sf": "snowfall (CR2MET v2.5)",
+                "pr": out.get("pr", "precipitation")})
     return out
 
 
@@ -869,14 +969,20 @@ def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float =
             kw["lapse_rate"] = float(lapse_value)
     ds = ds.drop_vars([v for v in vocabulary.PRESSURE_LEVEL if v in ds], errors="ignore")
     ds = ds.drop_dims("plev", errors="ignore")
+    projected = is_projected(ds)
+    if projected and grid in (None, "native"):
+        raise ValueError("CHM necesita una grilla lat-lon: este resultado está en una grilla proyectada "
+                         "(p. ej. WRF-SAAG). Elige la grilla de CR2MET u otra en grados.")
     if grid not in (None, "native"):
         from forkairos import regrid
         g = regrid.GRIDS[grid] if isinstance(grid, str) else regrid.LatLonGrid(float(grid), 0.5, f"{grid}°")
-        n0 = ds.sizes["lat"] * ds.sizes["lon"]
+        n0 = int(np.prod([ds.sizes[d] for d in (("y", "x") if projected else ("lat", "lon"))]))
         ds = regrid.regrid(ds, g)
+        how = ("precipitation conservative by the exact overlap of the cells in the source projection, the rest "
+               "bilinear in the source x/y" if projected else "precipitation conservative, the rest bilinear")
         prov.notes.append(
             f"Resampled from {n0} product cells to {ds.sizes['lat']} x {ds.sizes['lon']} cells of the "
-            f"{g.label or g.spacing} grid (precipitation conservative, the rest bilinear): no detail added")
+            f"{g.label or g.spacing} grid ({how}): no detail added")
     out = Path(out_dir) if out_dir else result.parent / "chm"
     path = chm.write(ds, out / "forcing_chm.nc", prov, **kw)
     return path, prov.notes
@@ -963,6 +1069,9 @@ def export_musa(result: str | Path, dem_path: str | Path | None = None, resoluti
     if dem_path is None or not Path(dem_path).exists():
         raise ValueError("Este trabajo no tiene DEM: descárgalo con el trabajo (opción DEM) o indica uno")
     ds, record = open_result(result, strict=True)
+    if is_projected(ds):
+        raise ValueError("Escalar al DEM una fuente en grilla proyectada (WRF-SAAG) no está implementado en esta "
+                         "versión; exporta a CHM, que remuestrea a una grilla lat-lon")
     missing = [v for v in musa.REQUIRED if v not in ds and v != "rlds"]
     if missing:
         raise ValueError(f"Al resultado le faltan variables que MuSA necesita: {missing}")

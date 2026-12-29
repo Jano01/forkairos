@@ -263,7 +263,8 @@ with tab_map:
         rcells = core.result_cells(ds) if ds is not None else None
         if domain is not None and start <= end:
             est = core.estimate(prov, domain, str(start), str(end), levels)
-            c2.metric("Celdas a descargar", est["cells"] if prov.spacing else "según archivo")
+            c2.metric("Celdas a descargar", est["cells"] if (prov.spacing or prov.kind == "wrf_saag")
+                      else "según archivo")
             c3.metric("Días", est["days"])
             if "requests" in est:
                 c4.metric("Peticiones", est["requests"])
@@ -301,6 +302,14 @@ with tab_jobs:
         problems.append("falta la ruta del NetCDF")
     if not dem_only and prov.variables and not variables:
         problems.append("no hay variables elegidas")
+    max_mb = 2000.0
+    if not dem_only and prov.kind == "wrf_saag" and domain is not None and start <= end:
+        big = core.estimate(prov, domain, str(start), str(end)).get("traffic_gb", 0.0)
+        if big > 2:
+            if st.checkbox(f"Confirmo descargar ~{big:,.1f} GB desde NCAR GDEX"):
+                max_mb = None
+            else:
+                problems.append(f"WRF-SAAG bajaría ~{big:,.1f} GB: confírmalo o acorta el período")
     dem_text = f" · DEM {core.dem.PRODUCTS[dem_key].label} a {dem_res:g} m" if dem_key != "none" else ""
     if dem_only:
         st.write(f"**Solo DEM** · {basin_name} (+{buffer_km} km){dem_text}")
@@ -313,7 +322,7 @@ with tab_jobs:
         job = core.new_job(work, prov, basin, basin_name, buffer_km, str(start), str(end), variables,
                            levels, local_path, cache_root=Path.cwd(),
                            dem_product=None if dem_key == "none" else dem_key,
-                           dem_resolution=dem_res, dem_only=dem_only, dem_missing_sea=dem_sea)
+                           dem_resolution=dem_res, dem_only=dem_only, dem_missing_sea=dem_sea, max_mb=max_mb)
         core.launch(job)
         st.success(f"Descarga lanzada en segundo plano: {job.name}. Puedes cerrar la app; "
                    "sigue corriendo y el resultado queda en la carpeta de trabajo.")
@@ -420,9 +429,14 @@ with tab_series:
             plev = st.select_slider("Nivel de presión [hPa]",
                                     options=[int(p / 100) for p in ds["plev"].values]) * 100.0
         t0, t1 = pd.Timestamp(ds["time"].values[0]), pd.Timestamp(ds["time"].values[-1])
-        st.caption(f"Período del resultado: {t0:%Y-%m-%d %H:%M} → {t1:%Y-%m-%d %H:%M} UTC, "
-                   f"{ds.sizes['time']} pasos. Flujos y precipitación: valor del intervalo que termina "
-                   "en cada hora, asignado al inicio del intervalo al agregar.")
+        if core.is_reference(ds):
+            st.caption(f"Período del resultado: {t0:%Y-%m-%d} → {t1:%Y-%m-%d}, {ds.sizes['time']} días. Valores "
+                       "diarios de CR2MET en sus unidades (precipitación en mm/día); la ventana horaria del día "
+                       "no está documentada por CR2MET.")
+        else:
+            st.caption(f"Período del resultado: {t0:%Y-%m-%d %H:%M} → {t1:%Y-%m-%d %H:%M} UTC, "
+                       f"{ds.sizes['time']} pasos. Flujos y precipitación: valor del intervalo que termina "
+                       "en cada hora, asignado al inicio del intervalo al agregar.")
         if chosen:
             st.plotly_chart(series_figure(ds, chosen, freq, how, weights, cell, plev), use_container_width=True)
             table = pd.concat([core.series(ds, v, freq, how, weights, cell, plev) for v in chosen], axis=1)
@@ -450,9 +464,19 @@ with tab_stats:
                 w["orog [m]"] = [float(ds["orog"].sel(lat=a, lon=b)) for a, b in zip(w.lat, w.lon)]
             st.dataframe(w.style.format({"peso": "{:.1%}", "lat": "{:.3f}", "lon": "{:.3f}", "orog [m]": "{:.0f}"}),
                          use_container_width=True, hide_index=True)
-        st.subheader("Validación del formato")
-        rep = schema.validate(ds)
-        (st.success if rep.ok else st.error)(str(rep) or "Sin problemas.")
+        reference = core.is_reference(ds)
+        if reference:
+            comp = (provenance.get("config") or {}).get("composition_by_month")
+            st.info("Producto diario de referencia (CR2MET) en su grilla y unidades originales, sin corrección: "
+                    "se descarga y exporta tal cual (NetCDF CF, abajo). No es un forzante completo para CHM ni "
+                    "MuSA. La ventana horaria del día no está documentada por CR2MET (pendiente).")
+            if comp:
+                st.caption("Versión de cada mes: " + "; ".join(f"{m}: {', '.join(sorted(set(v.values())))}"
+                                                               for m, v in comp.items()))
+        else:
+            st.subheader("Validación del formato")
+            rep = schema.validate(ds)
+            (st.success if rep.ok else st.error)(str(rep) or "Sin problemas.")
         with st.expander("Procedencia (provenance)"):
             st.json(provenance or {"nota": "Sin archivo .json junto al NetCDF."})
         c1, c2 = st.columns(2)
@@ -461,6 +485,9 @@ with tab_stats:
         if meta.exists():
             c2.download_button("Descargar procedencia (.json)", meta.read_bytes(), file_name=meta.name)
 
+        if reference:
+            st.stop()
+        projected = core.is_projected(ds)
         st.subheader("Exportar a CHM 1.5")
         st.caption("Forzante en la grilla nativa del producto: CHM hace su propio escalamiento (gradientes, "
                    "radiación en terreno, viento). Formato CF como el de SnowDA7.")
@@ -479,7 +506,12 @@ with tab_stats:
                                 format="%.4f", disabled=lapse != "constant",
                                 help="El forzante HRES-MBCn de Courard trae 0,0063–0,0065 K/m.")
         g1, g2 = st.columns([2, 1])
-        grid_choice = g1.radio("Grilla del forzante", list(core.GRID_OPTIONS), format_func=core.GRID_OPTIONS.get,
+        grid_keys = [k for k in core.GRID_OPTIONS if not (projected and k == "native")]
+        if projected:
+            st.caption("Este resultado está en la grilla Lambert de 4 km de WRF-SAAG: CHM necesita una grilla "
+                       "lat-lon, así que se remuestrea (precipitación conservativa por solapamiento exacto, el "
+                       "resto bilineal). El resultado nativo no cambia.")
+        grid_choice = g1.radio("Grilla del forzante", grid_keys, format_func=core.GRID_OPTIONS.get,
                                horizontal=True,
                                help="Remuestrear no agrega detalle: sirve para poner productos en la misma "
                                     "grilla (p. ej. la de CR2MET, antes de corregir sesgo fuera de forkairos) "
@@ -509,6 +541,10 @@ with tab_stats:
                    "conservando la masa) en el recuadro de la cuenca, y escribe la carpeta de forzantes, "
                    "el DEM y la máscara de la cuenca para MuSA. Cada decisión queda en la procedencia.")
         job_dir = Path(path).parent
+        if projected:
+            st.info("No disponible para WRF-SAAG en esta versión: escalar una grilla proyectada al DEM no está "
+                    "implementado. Usa la exportación a CHM.")
+            st.stop()
         dem_file = core.job_dem(job_dir)
         if dem_file is None:
             st.info("Este trabajo no bajó un DEM. Descárgalo con el trabajo (opción DEM) o indica un GeoTIFF "
