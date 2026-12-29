@@ -1,0 +1,138 @@
+{
+ "day": "2020-07-04",
+ "download": {
+  "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+  "files": 25,
+  "seconds": 392.3,
+  "MB": 391.8
+ },
+ "native": {
+  "sizes": {
+   "time": 24,
+   "y": 7,
+   "x": 7
+  },
+  "crs": "+proj=lcc +lat_1=-5.0 +lat_2=-40.0 +lat_0=-22.000015258789062 +lon_0=-58.0 +x_0=0 +y_0=0 +a=6370000.0 +b=6370000.0 +units=m +no_defs",
+  "variables": [
+   "hurs",
+   "orog",
+   "pr",
+   "ps",
+   "rlds",
+   "rsds",
+   "sfcWind",
+   "sfcWindDir",
+   "tas",
+   "tdps",
+   "uas",
+   "vas"
+  ]
+ },
+ "regrid": {
+  "target": "CR2MET v2.5 (0,05\u00b0)",
+  "sizes": {
+   "time": 24,
+   "lat": 4,
+   "lon": 5
+  },
+  "lat": [
+   -33.625,
+   -33.575,
+   -33.525,
+   -33.475
+  ],
+  "lon": [
+   -70.025,
+   -69.975,
+   -69.925,
+   -69.875,
+   -69.825
+  ],
+  "stamps_identical": true,
+  "coverage": [
+   "2020-07-04T00:00:00",
+   "2020-07-05T00:00:00",
+   "PT1H"
+  ],
+  "coverage_native": [
+   "2020-07-04T00:00:00",
+   "2020-07-05T00:00:00",
+   "PT1H"
+  ],
+  "validation": [],
+  "nan": {
+   "tas": 0,
+   "ps": 0,
+   "hurs": 0,
+   "uas": 0,
+   "vas": 0,
+   "pr": 0,
+   "rsds": 0,
+   "rlds": 0,
+   "orog": 0,
+   "sfcWind": 0,
+   "sfcWindDir": 0,
+   "tdps": 0
+  },
+  "crs_attr_removed": true,
+  "regridded_from_crs": "+proj=lcc +lat_1=-5.0 +lat_2=-40.0 +lat_0=-22.000015258789062 +lon_0=-58.0 +x_0=0 +y_0=0 +a=6370000.0 +b=6370000.0 +units=m +no_defs",
+  "history": {
+   "tas": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "ps": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "hurs": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "uas": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "vas": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "pr": "regrid: conservative (exact polygon overlap in the source projection) to CR2MET v2.5 (0,05\u00b0)",
+   "rsds": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "rlds": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "orog": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "sfcWind": "regrid: bilinear in the source x/y to CR2MET v2.5 (0,05\u00b0)",
+   "sfcWindDir": "regrid: recomputed from the regridded uas/vas",
+   "tdps": "regrid: recomputed from the regridded tas/hurs"
+  }
+ },
+ "precipitation_mass": {
+  "max_rel_diff_planar": 4.132344927404986e-16,
+  "day_mass_target_kg": 53914450855.0,
+  "day_mass_source_kg": 53914450855.0,
+  "geodesic_to_planar_area_ratio": [
+   1.060302,
+   1.06136
+  ],
+  "ratio_spread_bounds_true_area_error": 0.000997,
+  "weights_vs_64_point_edges_max_abs": 7.094898019088802e-08
+ },
+ "wind": {
+  "uas_mean_native_centre": 16.17,
+  "uas_mean_regridded": 13.58,
+  "vas_mean_native_centre": -6.74,
+  "vas_mean_regridded": -2.71,
+  "direction_recomputed": true,
+  "note": "native centre cell against the mean of the regridded cells: a sanity bound, not a test of the interpolation (that is in tests/test_regrid_projected.py)"
+ },
+ "files": {
+  "intermediate_provenance": [],
+  "chm_provenance": [],
+  "chm_variables": [
+   "Qli",
+   "Qsi",
+   "p",
+   "press",
+   "rh",
+   "t",
+   "t_lapse_rate",
+   "u",
+   "vw_dir",
+   "z"
+  ],
+  "chm_sizes": {
+   "time": 24,
+   "latitude": 4,
+   "longitude": 5
+  },
+  "chm_first": "2020-07-04T01:00",
+  "chm_last": "2020-07-05T00:00",
+  "native_still_valid": true
+ },
+ "date": "2026-12-29"
+}

@@ -1,0 +1,22 @@
+{
+ "gdal": "3.9.3",
+ "rasterio": "1.4.3",
+ "target_cells": 460,
+ "reference_mean": 1.3579,
+ "forkairos.regrid (exact overlap)": {
+  "max_abs_err_rel_to_mean": 1e-06,
+  "mean_err_rel_to_mean": 0.0
+ },
+ "gdal average": {
+  "max_abs_err_rel_to_mean": 0.394527,
+  "mean_err_rel_to_mean": -0.001095
+ },
+ "gdal sum / area": {
+  "max_abs_err_rel_to_mean": 0.145076,
+  "mean_err_rel_to_mean": 0.000425
+ },
+ "gdal bilinear": {
+  "max_abs_err_rel_to_mean": 0.626065,
+  "mean_err_rel_to_mean": -0.001492
+ }
+}

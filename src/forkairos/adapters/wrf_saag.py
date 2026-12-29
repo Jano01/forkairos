@@ -351,6 +351,47 @@ def window_for(domain: Domain, lat: np.ndarray, lon: np.ndarray, pad_cells: int 
     return j0, j1, i0, i1
 
 
+
+def window_from_projection(domain: Domain, pad_cells: int = 1) -> tuple[int, int, int, int]:
+    """The window of :func:`window_for` computed from the projection alone (no download), for
+    planning and estimates; :func:`plan` uses the XLAT/XLONG of the files. The two agree within
+    one cell (the grid matches XLAT/XLONG within 2.3 m; the widening differs slightly)."""
+    from pyproj import Transformer
+    g = GRID
+    w, s, e, n = domain.bbox
+    t = np.linspace(0.0, 1.0, 33)
+    lon = np.concatenate([w + (e - w) * t, np.full(33, e), e - (e - w) * t, np.full(33, w)])
+    lat = np.concatenate([np.full(33, s), s + (n - s) * t, np.full(33, n), n - (n - s) * t])
+    x, y = Transformer.from_crs("EPSG:4326", crs_proj4(), always_xy=True).transform(lon, lat)
+    y0, x0 = grid_xy(np.array(0), np.array(0))
+    i0 = int(np.ceil((x.min() - g["dx"] - x0) / g["dx"] - 1e-9)) - pad_cells
+    i1 = int(np.floor((x.max() + g["dx"] - x0) / g["dx"] + 1e-9)) + 1 + pad_cells
+    j0 = int(np.ceil((y.min() - g["dy"] - y0) / g["dy"] - 1e-9)) - pad_cells
+    j1 = int(np.floor((y.max() + g["dy"] - y0) / g["dy"] + 1e-9)) + 1 + pad_cells
+    if i1 <= 0 or j1 <= 0 or i0 >= g["nx"] or j0 >= g["ny"]:
+        raise ValueError(f"The domain {domain.bbox} is outside the WRF-SAAG grid")
+    if j0 < 0 or i0 < 0 or j1 > g["ny"] or i1 > g["nx"]:
+        raise ValueError(f"The domain {domain.bbox} reaches the edge of the WRF-SAAG grid")
+    return j0, j1, i0, i1
+
+
+def cell_outlines(window: tuple[int, int, int, int]) -> list[tuple[float, float, list]]:
+    """(lat, lon, [(lon, lat) corners]) of each cell of ``window``, for maps."""
+    from pyproj import Transformer
+    j0, j1, i0, i1 = window
+    tr = Transformer.from_crs(crs_proj4(), "EPSG:4326", always_xy=True)
+    out = []
+    for j in range(j0, j1):
+        for i in range(i0, i1):
+            y, x = grid_xy(np.array(j), np.array(i))
+            cx = [x - GRID["dx"] / 2, x + GRID["dx"] / 2, x + GRID["dx"] / 2, x - GRID["dx"] / 2]
+            cy = [y - GRID["dy"] / 2, y - GRID["dy"] / 2, y + GRID["dy"] / 2, y + GRID["dy"] / 2]
+            lo, la = tr.transform(cx, cy)
+            clo, cla = tr.transform(float(x), float(y))
+            out.append((float(cla), float(clo), list(zip(lo, la))))
+    return out
+
+
 def _tag(items) -> str:
     return hashlib.sha1(",".join(map(str, items)).encode()).hexdigest()[:8]
 

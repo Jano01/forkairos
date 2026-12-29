@@ -192,13 +192,14 @@ def test_refuses_another_grid_or_a_cumulus_scheme(archive, tmp_path):
         W.fetch(dom, DAY, DAY, ["pr"], tmp_path / "c2", root=root)
 
 
-def test_projected_source_is_refused_by_scaling_and_regrid(archive, tmp_path):
+def test_projected_source_regrid_yes_scaling_no(archive, tmp_path):
+    """Option A (regrid of a projected source) is in; option B (scaling) is not."""
     from forkairos import regrid
     from forkairos.scaling import coverage
     root, lat, lon = archive
-    ds = W.fetch(domain(lat, lon), DAY, DAY, ["tas"], tmp_path / "c", root=root).ds
-    with pytest.raises(ValueError, match="projected"):
-        regrid.regrid(ds, regrid.LatLonGrid(0.05))
+    ds = W.fetch(domain(lat, lon), DAY, DAY, ["tas", "pr"], tmp_path / "c", root=root).ds
+    out = regrid.regrid(ds, regrid.LatLonGrid(0.02))
+    assert {"lat", "lon"} <= set(out.dims) and np.allclose(out.pr, 3.6 / 3600)
 
     class T:
         pass
