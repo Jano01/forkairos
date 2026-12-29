@@ -180,7 +180,7 @@ porque es un cambio de arquitectura.
 | Comportamiento | Dónde | Estado |
 |---|---|---|
 | `ScalingOptions(model="chm")` no escala nada | `scaling.plan` | Documentado en el código y en el manual |
-| `rlds_method="auto"` elige entre altura y cielo visible, solo cielo visible o ninguna corrección según reglas | `scaling.plan` | Documentado; la decisión y su razón quedan en la procedencia |
+| `rlds_method="auto"` (opcional desde el 29-dic-2026; el predeterminado es `"interpolation"`) elige entre altura y cielo visible, solo cielo visible o ninguna corrección según reglas | `scaling.plan` | Documentado; la decisión y su razón quedan en la procedencia |
 | `extrapolation_policy="fallback"`: fuera de los niveles, usa el gradiente del producto o uno fijo | `scaling` | Documentado; queda en la procedencia |
 | `relief_min_m=50`, `slope_min_deg=5`: por debajo, no se corrige | `ScalingOptions` | Son umbrales operacionales sin referencia, **[H]**, y figuran como tales |
 | `fixed_lapse_rate=0.0065` K/m cuando no hay otra fuente | `ScalingOptions` | Es el valor de la atmósfera estándar, declarado en la procedencia |
@@ -219,7 +219,8 @@ No se encontró ningún comportamiento silencioso que produzca resultados invál
    - Detalle en `verification/results/lw_origin.json`.
 4. **Exportación válida sin el método.** Con `rlds_method="sky_view"` o `"interpolation"`
    septiembre se escribe válido (rlds de 104,9 a 293,1).
-5. **Opcionalidad.** El método es desactivable y está documentado. Si da un valor inválido, el
+5. **Opcionalidad.** El método es opcional y, desde la revisión del 29-dic-2026, no se aplica por
+   defecto (`rlds_method="interpolation"`); está documentado. Si da un valor inválido, el
    proceso se detiene: no escribe ni deja archivos parciales, y la nota de procedencia lo
    explica.
 6. **Alternativas reconocidas** (no se implementaron; requieren la aprobación del usuario porque

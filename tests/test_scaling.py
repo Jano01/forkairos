@@ -249,7 +249,7 @@ def test_emissivity_choice_is_recorded_and_used():
     t = Target.from_points(lat=[-33.6], lon=[-70.1], elevation=[3500.0])
     outs = {}
     for c in ("konzelmann", "gubler"):
-        out, prov = downscale(ds, t, ScalingOptions(clear_sky_emissivity=c))
+        out, prov = downscale(ds, t, ScalingOptions(clear_sky_emissivity=c, rlds_method="auto"))
         d = {d.variable: d for d in prov.scaling}["rlds"]
         assert d.parameters["clear_sky_emissivity"] == c
         outs[c] = out["rlds"]
@@ -377,7 +377,7 @@ def test_longwave_terrain_correction_does_not_need_relief(north_plane_dem):
     correction of the longwave; the altitude correction stays off."""
     src = source(orog=3500.0).assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
     tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
-    opts = ScalingOptions(relief_min_m=5000.0)                               # altitude difference "small"
+    opts = ScalingOptions(relief_min_m=5000.0, rlds_method="auto")          # altitude difference "small"
     decisions, diag = plan(src, tg, opts)
     how = {d.variable: d for d in decisions}
     assert how["tas"].method == "interpolation"

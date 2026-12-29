@@ -95,7 +95,8 @@ Variable & Método (\code{method}) & Cuándo \\
 \code{tdps} & \code{derived} & siempre que haya humedad: se recalcula de \code{tas} y \code{hurs} \\
 \code{rsds} & \code{terrain} & $r\ge$ \code{ratio_min}, destino con terreno y terreno no plano \\
  & \code{interpolation} & en otro caso, con el motivo \\
-\code{rlds} & \code{elevation_emissivity} & relieve y onda larga en el producto \\
+\code{rlds} & \code{interpolation} & onda larga en el producto y \code{rlds_method="interpolation"} (predeterminado) \\
+ & \code{elevation_emissivity} & relieve, onda larga en el producto y \code{rlds_method="auto"} \\
  & \code{crawford_duchon} & sin onda larga en el producto y elegida por el usuario \\
  & \code{missing} & sin onda larga y sin parametrización: error \\
 \code{pr}, \code{prsn} & \code{interpolation} & por defecto, con el remapeo elegido \\
@@ -542,7 +543,7 @@ Campo & Por defecto & Significado \\
 \code{precipitation_remap} & \code{"bilinear"} & \code{bilinear}, \code{conservative}, \code{bilinear_conserving} \\
 \code{rlds_parameterization} & \code{None} & \code{None} (error si falta) o \code{"crawford_duchon"} \\
 \code{clear_sky_emissivity} & \code{"konzelmann"} & \code{konzelmann} o \code{gubler} \\
-\code{rlds_method} & \code{"auto"} & onda larga del producto: \code{auto} (reglas: altura y cielo visible, solo cielo visible o ninguna), \code{sky_view} (sin corrección por altura) o \code{interpolation} (sin corrección); ver \S\ref{sec:v02limites} \\
+\code{rlds_method} & \code{"interpolation"} & onda larga del producto: \code{interpolation} (solo interpolada, sin transformación física; predeterminado desde la revisión del 29-dic-2026), \code{auto} (corrección física opcional; reglas: altura y cielo visible, solo cielo visible o ninguna) o \code{sky_view} (sin corrección por altura); ver \S\ref{sec:v02limites} \\
 \code{chunk_days} & 31 & días por bloque al aplicar (y al escribir, con \code{downscale_to_file}) \\
 \code{max_extrapolation_m} & 500 & distancia a los niveles sobre la que actúa la política \\
 \code{extrapolation_policy} & \code{"fallback"} & \code{error}, \code{warn} o \code{fallback} \\

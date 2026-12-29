@@ -42,7 +42,7 @@ def _dry_source():
 
 def test_negative_cloud_term_is_recorded_and_noted():
     tg = Target.from_points([-33.6], [-70.1], [4500.0])
-    out, prov = downscale(_dry_source(), tg, ScalingOptions())
+    out, prov = downscale(_dry_source(), tg, ScalingOptions(rlds_method="auto"))
     d = {x.variable: x for x in prov.scaling}["rlds"]
     assert d.method == "elevation_emissivity"
     assert d.parameters["negative_cloud_term_fraction"] == 1.0
@@ -56,7 +56,7 @@ def test_altitude_correction_of_longwave_can_be_switched_off(method, expected):
     src = _dry_source()
     out, prov = downscale(src, tg, ScalingOptions(rlds_method=method))
     d = {x.variable: x for x in prov.scaling}["rlds"]
-    assert d.method == expected and "chosen by the user" in d.reason
+    assert d.method == expected and f"rlds_method='{method}'" in d.reason
     np.testing.assert_allclose(out["rlds"].values, 150.0)                     # the product's, unchanged
     assert not any("cloud part" in n for n in prov.notes)
 
@@ -74,9 +74,22 @@ def test_invalid_scaled_result_is_not_silent():
     tg = Target.from_points([-33.6], [-70.1], [4500.0])
     src = _dry_source()
     src["rlds"] = src["rlds"] * 0 + 60.0                   # pushes the scaled value under the accepted range
-    out, prov = downscale(src, tg, ScalingOptions())
+    out, prov = downscale(src, tg, ScalingOptions(rlds_method="auto"))
     assert float(out["rlds"].min()) < 50
     assert any("does not pass validation" in n and "rlds" in n for n in prov.notes)
+
+
+def test_default_is_interpolation_and_the_correction_is_optional():
+    """Since the review of 29-dic-2026 (after the v0.2.0rc1 tag) the product longwave is only interpolated unless asked."""
+    tg = Target.from_points([-33.6], [-70.1], [4500.0])
+    assert ScalingOptions().rlds_method == "interpolation"
+    out, prov = downscale(_dry_source(), tg, ScalingOptions())
+    d = {x.variable: x for x in prov.scaling}["rlds"]
+    assert d.method == "interpolation" and "the default" in d.reason
+    assert prov.config["scaling_options"]["rlds_method"] == "interpolation"      # recorded
+    np.testing.assert_allclose(out["rlds"].values, 150.0)
+    assert {x.variable: x for x in plan(_dry_source(), tg, ScalingOptions(rlds_method="auto"))[0]}[
+        "rlds"].method == "elevation_emissivity"                                  # still available
 
 
 def test_unknown_rlds_method():

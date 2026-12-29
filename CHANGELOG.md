@@ -1,5 +1,23 @@
 # Changelog
 
+## After the independent review — 2026-12-29 (still 0.2.0rc1, not tagged)
+
+### Changed (may change results)
+
+- **`ScalingOptions.rlds_method` defaults to `"interpolation"`** (was `"auto"`). The product
+  longwave is now interpolated, with no physical transformation, unless a correction is asked for.
+  - With relief, the v0.2.0rc1 defaults applied the altitude correction (`elevation_emissivity`).
+    Results made with the defaults now differ for `rlds`; `rlds_method="auto"` gives the earlier
+    behaviour.
+  - `"auto"` and `"sky_view"` are unchanged and still available. The equations of
+    `elevation_emissivity` did not change.
+  - The provenance records the option (`scaling_options`) and the method of each variable, so files
+    already written can be told apart.
+  - The app's MuSA export and `app.core.export_musa` follow the new default; the app lists
+    "Sin corrección (interpolación)" first.
+  - `verification/integration_offline.py` now asks for `"auto"` explicitly, so its recorded results
+    still apply.
+
 ## Consolidation after the v0.2.0rc1 tag — 2026-12-29 (still 0.2.0rc1)
 
 The scope is now defined: forkairos acquires, prepares and delivers forcings. Its parts come in

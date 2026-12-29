@@ -890,8 +890,8 @@ MUSA_LAPSE = {
 }
 
 
-MUSA_RLDS = {"auto": "Altura y cielo visible (TopoSCALE)", "sky_view": "Solo cielo visible",
-             "interpolation": "Sin corrección"}
+MUSA_RLDS = {"interpolation": "Sin corrección (interpolación)", "auto": "Altura y cielo visible (TopoSCALE)",
+             "sky_view": "Solo cielo visible"}       # the first is the default
 
 
 def musa_lapse_options(ds: xr.Dataset) -> list[str]:
@@ -934,7 +934,7 @@ def musa_grid(result: str | Path, dem_path: str | Path, resolution_m: float,
 
 def export_musa(result: str | Path, dem_path: str | Path | None = None, resolution_m: float = 500.0,
                 lapse: str = "auto", lapse_value: float = 0.0065, rlds_parameterization: str | None = None,
-                freq: str = "MS", out_dir: str | Path | None = None, rlds_method: str = "auto",
+                freq: str = "MS", out_dir: str | Path | None = None, rlds_method: str = "interpolation",
                 chunk_days: int = 31) -> dict:
     """Scale a result of the app to a DEM grid and write it as MuSA forcing (FSM2).
 

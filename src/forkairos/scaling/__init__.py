@@ -55,9 +55,10 @@ class ScalingOptions:
     precipitation_remap: str = "bilinear"   # or "conservative", "bilinear_conserving" (see scaling.remap)
     rlds_parameterization: str | None = None      # None = error if the product has no rlds; "crawford_duchon"
     clear_sky_emissivity: str = "konzelmann"      # or "gubler" (TopoSCALE/TopoPyScale); see methods.EMISSIVITY
-    rlds_method: str = "auto"               # product longwave: "auto" (rules: altitude + sky view, or sky
-                                            # view, or none), "sky_view" (no altitude correction) or
-                                            # "interpolation" (no correction at all)
+    rlds_method: str = "interpolation"      # product longwave: "interpolation" (default after the 29-dic-2026 review:
+                                            # interpolated, no physical correction), "auto" (rules: altitude
+                                            # + sky view, or sky view, or none; the optional physical
+                                            # correction) or "sky_view" (no altitude correction)
     chunk_days: int = 31
     # extrapolation beyond the pressure levels (operational limits, not physically validated):
     max_extrapolation_m: float = 500.0      # farther than this beyond the nearest level ...
@@ -276,8 +277,8 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
     if opts.rlds_method not in RLDS_METHODS:
         raise ValueError(f"rlds_method must be one of {RLDS_METHODS}")
     if "rlds" in present and opts.rlds_method == "interpolation":
-        add("rlds", "interpolation", "chosen by the user (rlds_method='interpolation'): no altitude or terrain "
-                                     "correction of the product longwave")
+        add("rlds", "interpolation", "rlds_method='interpolation' (the default): no altitude or terrain "
+                                     "correction of the product longwave; rlds_method='auto' applies it")
     elif "rlds" in present and opts.rlds_method == "sky_view":
         if target.has_terrain:
             add("rlds", "terrain", "chosen by the user (rlds_method='sky_view'): sky view factor of the tilted "

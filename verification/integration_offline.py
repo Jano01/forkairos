@@ -128,7 +128,7 @@ def yeso():
                                  exact=False)
     tg = Target.from_dem(str(P["yeso_dem"]), BOX, 200.0)
     r["coverage_edge_fraction"] = coverage(f.ds, tg)["edge_fraction"]
-    opts = ScalingOptions(model="fsm2", chunk_days=2)
+    opts = ScalingOptions(model="fsm2", chunk_days=2, rlds_method="auto")   # the correction path, as recorded
     scaled, prov = downscale(f.ds, tg, opts)
     rep = schema.validate(scaled, require=musa.REQUIRED)
     dec = {d.variable: d for d in prov.scaling}
@@ -228,7 +228,7 @@ def toro():
     res = io.write_intermediate(f.ds, out / "result.nc", f.provenance)
     shutil.copy(P["toro_basin"], out / "basin.gpkg")
     grid, tg = toro_grid(res)
-    opts = ScalingOptions(model="fsm2")
+    opts = ScalingOptions(model="fsm2", rlds_method="auto")   # the correction path, as recorded
     src = io.open_intermediate(res)
     # April-August with the default longwave (September: case toro_sep)
     apr_aug = src.sel(time=slice(None, "2026-09-01T00:00")).assign_attrs(time_coverage_end="2026-09-01T00:00:00")
