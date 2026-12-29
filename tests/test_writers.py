@@ -88,7 +88,7 @@ def north_plane_dem(tmp_path):
 
 def _scaled(dem, times=72):
     src = source(times=times, orog=3500.0)
-    src = src.assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    src = src.assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
     tg = Target.from_dem(str(dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
     return downscale(src, tg, ScalingOptions(ratio_min=1.0), provenance=Provenance("synthetic"))
 

@@ -66,12 +66,29 @@ class Target:
                                                        resolution, resolution)
             reproject(rasterio.band(src, 1), dst, dst_transform=transform, dst_crs=src.crs,
                       dst_nodata=np.nan, resampling=Resampling.average)
+            # GDAL's average smears the DEM edge one cell outwards: cells centred outside the
+            # DEM are missing, not copies of its edge
+            b = src.bounds
+            cx = xmin - nb * resolution + (np.arange(dst.shape[1]) + 0.5) * resolution
+            cy = ymax + nb * resolution - (np.arange(dst.shape[0]) + 0.5) * resolution
+            dst[(cy < b.bottom) | (cy > b.top), :] = np.nan
+            dst[:, (cx < b.left) | (cx > b.right)] = np.nan
 
         inner = dst[nb:nb + ny, nb:nb + nx]
         if np.isnan(inner).any():
             raise ValueError(f"The DEM does not cover the target bounds ({int(np.isnan(inner).sum())} empty cells)")
+        margin = np.ones(dst.shape, dtype=bool)
+        margin[nb:nb + ny, nb:nb + nx] = False
+        margin_covered = float((~np.isnan(dst[margin])).mean()) if margin.any() else 1.0
 
+        # centred differences; where a neighbour is missing (the DEM does not cover the whole
+        # margin), one-sided differences inside the target instead
         dz_dy_rows, dz_dx = np.gradient(dst, resolution)
+        if np.isnan(dst).any():
+            gy_in, gx_in = np.gradient(inner, resolution) if min(ny, nx) > 1 else (np.zeros_like(inner),) * 2
+            for g, g_in in ((dz_dy_rows, gy_in), (dz_dx, gx_in)):
+                core = g[nb:nb + ny, nb:nb + nx]
+                core[np.isnan(core)] = g_in[np.isnan(core)]
         dz_dy = -dz_dy_rows                     # rows go south; northward derivative
         slope = np.arctan(np.hypot(dz_dx, dz_dy))
         aspect = np.mod(np.arctan2(-dz_dx, -dz_dy), 2 * np.pi)
@@ -96,7 +113,8 @@ class Target:
         )
         ds = _add_latlon(ds, crs)
         ds.attrs = {"dem": str(dem_path), "resolution_m": resolution, "crs": crs,
-                    "horizon_buffer_m": horizon_buffer_m, "n_azimuth": n_azimuth}
+                    "horizon_buffer_m": horizon_buffer_m, "n_azimuth": n_azimuth,
+                    "horizon_margin_covered_fraction": round(margin_covered, 4)}
         return cls(ds, crs, "grid")
 
     @classmethod

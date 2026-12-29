@@ -59,16 +59,57 @@ class ScalingOptions:
 
 
 # ----------------------------------------------------------------------------- diagnostics
+def coverage(src: xr.Dataset | xr.DataArray, target: Target) -> dict:
+    """Where the target sits against the product cells.
+
+    Bilinear interpolation needs the target inside the rectangle of the cell centres; between
+    the outer centres and the outer cell edges (half a cell) the nearest cell is used, which is
+    still inside the product's own cells. A target point beyond the outer cell edges is outside
+    the product: that is an error, never filled. Returns the boolean ``edge`` mask (nearest
+    cell used) and its fraction."""
+    lat, lon = np.asarray(src["lat"].values), np.asarray(src["lon"].values)
+    if lat.ndim != 1 or lon.ndim != 1:
+        raise ValueError("Horizontal interpolation needs a regular lat/lon product grid")
+    if lat.size < 2 or lon.size < 2:
+        raise ValueError(f"The product subset has {lat.size} x {lon.size} cells: bilinear interpolation needs "
+                         "at least 2 x 2; enlarge the domain or its margin (pad_cells)")
+    hlat = float(np.median(np.abs(np.diff(lat)))) / 2
+    hlon = float(np.median(np.abs(np.diff(lon)))) / 2
+    tlat, tlon = target.ds["lat"].values, target.ds["lon"].values
+    eps = 1e-9
+    in_centres = ((tlat >= lat.min() - eps) & (tlat <= lat.max() + eps)
+                  & (tlon >= lon.min() - eps) & (tlon <= lon.max() + eps))
+    in_cells = ((tlat >= lat.min() - hlat - eps) & (tlat <= lat.max() + hlat + eps)
+                & (tlon >= lon.min() - hlon - eps) & (tlon <= lon.max() + hlon + eps))
+    if not in_cells.all():
+        n = int((~in_cells).sum())
+        far = max(float(np.max(np.maximum(lat.min() - hlat - tlat, tlat - lat.max() - hlat), initial=0) * 111.2),
+                  float(np.max(np.maximum(lon.min() - hlon - tlon, tlon - lon.max() - hlon), initial=0) * 111.2))
+        raise ValueError(f"{n} of {in_cells.size} target cells/points lie outside the product cells (up to "
+                         f"~{far:.1f} km beyond the outer cell edge): enlarge the domain or the download margin")
+    edge = in_cells & ~in_centres
+    return {"edge": edge, "edge_fraction": float(edge.mean())}
+
+
 def _to_target(da: xr.DataArray, target: Target) -> xr.DataArray:
-    """Bilinear interpolation of a (time,) lat, lon field to the target points; nearest at edges."""
+    """Bilinear interpolation of a (time,) lat, lon field to the target points.
+
+    Between the outer cell centres and the outer cell edges the nearest cell is used
+    (:func:`coverage`); beyond them it is an error. Missing values of the product are never
+    filled: a NaN reaching a target inside the cell centres is an error naming the variable."""
+    edge = coverage(da, target)["edge"]
     tlat, tlon = target.ds["lat"], target.ds["lon"]
     lat = xr.DataArray(tlat.values, dims=tlat.dims)
     lon = xr.DataArray(tlon.values, dims=tlon.dims)
-    out = da.interp(lat=lat, lon=lon, method="linear")
-    if bool(out.isnull().any()):
+    out = da.interp(lat=lat, lon=lon, method="linear").drop_vars(["lat", "lon"], errors="ignore")
+    if edge.any():
         nearest = da.sel(lat=lat, lon=lon, method="nearest").drop_vars(["lat", "lon"], errors="ignore")
-        out = out.drop_vars(["lat", "lon"], errors="ignore").fillna(nearest)
-    out = out.drop_vars(["lat", "lon"], errors="ignore")
+        out = out.where(~xr.DataArray(edge, dims=tlat.dims), nearest)
+    if bool(out.isnull().any()):
+        n = int(out.isnull().sum())
+        raise ValueError(f"Missing values in the product for {da.name or 'a variable'}: {n} interpolated "
+                         "values are NaN inside the product grid (data absent, not a domain edge); "
+                         "they are not filled")
     order = (("time",) if "time" in out.dims else ()) + tuple(d for d in out.dims if d != "time")
     return out.transpose(*order)
 
@@ -83,7 +124,9 @@ def diagnostics(src: xr.Dataset, target: Target) -> dict:
     tgt_m = target.spacing_m
     z_s = _to_target(src["orog"], target)
     dz = np.abs(target.ds["elevation"].values - z_s.values)
+    cov = coverage(src, target)
     out = {
+        "target_edge_nearest_fraction": round(cov["edge_fraction"], 4),
         "source_spacing_m": round(src_m, 1),
         "target_spacing_m": tgt_m,
         "spacing_ratio": round(src_m / tgt_m, 2) if tgt_m else float("inf"),
@@ -285,6 +328,15 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
     prov.scaling = decisions
     prov.config = {**prov.config, "scaling_options": asdict(opts), "scaling_diagnostics": diag,
                    "target": {"kind": target.kind, "crs": target.crs, **target.ds.attrs}}
+    if diag.get("target_edge_nearest_fraction", 0) > 0:
+        prov.notes.append(f"{100 * diag['target_edge_nearest_fraction']:.1f} % of the target lies between the "
+                          "outer product cell centres and the outer cell edges: nearest cell used there "
+                          "(no bilinear neighbour); never beyond the product cells")
+    covered = target.ds.attrs.get("horizon_margin_covered_fraction", 1.0)
+    if covered < 1.0:
+        prov.notes.append(f"WARNING: the DEM covers only {100 * covered:.1f} % of the horizon margin "
+                          f"({target.ds.attrs.get('horizon_buffer_m')} m): horizons near the edge are "
+                          "underestimated (no obstruction assumed where the DEM is missing)")
 
     if opts.model.lower() in MODELS_THAT_SCALE:
         return src, prov

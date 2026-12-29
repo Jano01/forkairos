@@ -204,7 +204,7 @@ def test_points_above_source_are_colder_with_product_lapse_rate():
 
 def test_grid_downscale_is_valid(north_plane_dem):
     src = source(orog=3500.0)
-    src = src.assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    src = src.assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
     tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
     out, prov = downscale(src, tg, ScalingOptions(ratio_min=1.0))
     rep = validate(out, require=("tas", "hurs", "pr", "rsds", "rlds", "sfcWind", "ps"))
@@ -216,7 +216,7 @@ def test_grid_downscale_is_valid(north_plane_dem):
 
 def test_crawford_duchon_longwave_in_range(north_plane_dem):
     src = source(orog=3500.0, with_rlds=False)
-    src = src.assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    src = src.assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
     tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
     out, _ = downscale(src, tg, ScalingOptions(ratio_min=1.0, rlds_parameterization="crawford_duchon"))
     assert 100 < float(out["rlds"].min()) < float(out["rlds"].max()) < 400
@@ -311,7 +311,7 @@ def test_wind_components_match_the_scalar_speed():
 
 
 def test_downscaled_wind_is_coherent(north_plane_dem):
-    src = source(orog=3500.0).assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    src = source(orog=3500.0).assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
     src["sfcWind"] = src["sfcWind"] * 1.3                                    # speed != |(u, v)| in the product
     tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
     out, _ = downscale(src, tg)
@@ -347,7 +347,7 @@ def test_levels_anchored_keeps_the_surface_signal():
 
 def test_vertical_corrections_do_not_need_a_resolution_ratio(north_plane_dem):
     """A product about as fine as the target can still differ by hundreds of metres."""
-    src = source(orog=3500.0).assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    src = source(orog=3500.0).assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
     tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
     how = {d.variable: d for d in plan(src, tg, ScalingOptions(ratio_min=0.0))[0]}
     assert how["tas"].method == "lapse_rate"
