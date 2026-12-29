@@ -27,6 +27,9 @@ installed. Each case below is marked:
 | `cf` | `cf_files.py` + cfchecker | format (CF-1.7) | none | [R] |
 | `musa_open_loop` | `musa_wsl/*.sh` | model compatibility (preliminary) | none | [R] |
 | `chm_equivalence` | `chm_forcing_equivalence.py`, `chm_compare.py` | model format compatibility | none | against the original [C]; against the CF file CHM read: **not run** (file not available locally) `results/chm_equivalence*.json` |
+| `wrf_saag_live` | `providers_wrf_saag.py` | provider access and conventions (v0.3) | NCAR GDEX, public, ~210 MB | [C] `results/wrf_saag_live.json` |
+| `cr2met_live` | `providers_cr2met.py` | provider access, versions, cache (v0.3) | CR2 server, public, ~130 MB | [C] `results/cr2met_live.json` |
+| `hres_archive_live` | `hres_archive_live.py` | archive: resume, no duplicates, integrity (v0.3) | ECMWF Open Data, ~18 MB | [C] `results/hres_archive_live.json` |
 | `chm_run` | `chm/PROCEDURE.md` (Spanish) | model compatibility | — | [T] awaits the user's authorisation (NLHPC) |
 
 ## Data (`local_data.json`)
@@ -197,7 +200,9 @@ Recorded on 29-dic-2026 for 2025-07-01 and 700 hPa: 99 byte-range requests, 65.8
 - Its phase basis (mixed water/ice below 0 °C, as in the IFS) is the documented IFS convention.
   It was not checked numerically [H].
 
-Open Data keeps only recent runs, so the default day will stop working; pass a newer `DAY`.
+data.ecmwf.int keeps about three days, but the Google and AWS mirrors keep older runs (from
+2023-07-12 on 29-dic-2026); their retention is not guaranteed. If the default day disappears,
+pass a newer `DAY`.
 
 ## cf: cfchecker on the written files
 
@@ -280,6 +285,59 @@ Two comparisons, kept apart:
    is different. It is equivalent, with no failed check: `results/chm_equivalence_reconstruction.json`.
    That shows the comparison works; it does not show the direct equivalence. `tests/test_chm_compare.py`
    checks that each difference that matters to CHM fails.
+
+## wrf_saag_live: WRF-SAAG from NCAR GDEX, El Yeso, one rainy day (v0.3)
+
+```
+python verification/providers_wrf_saag.py OUT [DAY=2020-07-04]
+```
+
+Recorded on 29-dic-2026: the day (tas, pr, rsds) came as 26 cut files, 147.8 MB of byte ranges
+in 223 s; the grid latitude/longitude ~6.5 MB once; the control fields ~60 MB.
+
+- Access: HTTPS byte ranges answer; the THREDDS catalog (502), OPeNDAP (503) and the AWS bucket
+  of the registry (404) do not.
+- Grid: forkairos Lambert coordinates against XLAT/XLONG, up to 2.3 m.
+- The intermediate passes validation, without missing values. A refetch with the network
+  blocked is identical, the round trip differs by 0, and `crs` is written.
+- Precipitation window: `PREC_ACC_NC(t)` against the growth of `SNOW` (night, below freezing)
+  gives RMSE 0.013 mm for t−1→t and 1.40 mm for t→t+1, so it is the hour ending at the stamp
+  [C]. `ACRAINLSM + ACSNOWLSM` equals it at the same stamp (0.03 mm).
+- Shortwave: the bucket difference against SWDOWN at the ends of the same hour gives RMSE
+  32 W m-2, against 108 (hour before) and 97 (hour after) [C].
+- Wind: the COSALPHA/SINALPHA angle equals the direction of the grid x axis measured from
+  XLAT/XLONG within 0.04 degree (9.4 degree with the opposite sign) [C].
+
+## cr2met_live: CR2MET versions, El Yeso (v0.3)
+
+```
+python verification/providers_cr2met.py OUT
+```
+
+Recorded on 29-dic-2026, ~130 MB (seven monthly national files).
+
+- Months on the server per version and variable (the readme differs in places; see
+  `docs/desarrollo/FUENTES_v03.md`).
+- `v2.5_best` records its source month by month: Dec 2021 → v2.5, Jan 2022 → R1,
+  Nov 2026 → NRT. Its Dec 2021 equals v2.5 itself (difference 0).
+- No missing values in the box. The units come from the files (mm/day, Celsius). The cache
+  works with the network blocked, and the provenance record of the written file passes.
+- `tmax == tmin` in 9–18 % of the cell-days of Dec 2021 / Jan 2022 in the box: a property of
+  the product, kept as it is.
+
+## hres_archive_live: one controlled run of the HRES archive (v0.3)
+
+```
+python verification/hres_archive_live.py OUT [RUN=2026-12-28T00]
+```
+
+Recorded on 29-dic-2026: El Yeso, 0.25 degree, steps 0–12 h, 8 fields.
+
+- The first update made 40 requests (17.9 MB) and wrote `run.nc` (43 kB) and its manifest.
+- The second update made 0 requests. `verify` found no problems, and the status lists the
+  next day as missing.
+- Storage and traffic estimates for a year are in `FUENTES_v03.md` §7.
+- Nothing was scheduled.
 
 ## chm_run
 

@@ -1,0 +1,71 @@
+% ======================================================================
+\chapter{Fuentes nuevas (etapa v0.3, en desarrollo)}
+\label{cap:v03}
+
+Esta etapa amplía la adquisición con tres fuentes: WRF-SAAG (retrospectiva, 2000--2021),
+CR2MET v2.5 (referencia regional diaria) y un archivo de corridas HRES (pronóstico). Está en la rama
+\code{v0.3}; la línea operativa \code{v2} no cambia. \fk{} entrega cada fuente con su procedencia,
+pero no las combina ni las corrige: MBCn, mapeo de cuantiles, el factor R1$\to$v2.5 y la serie
+WRF--ERA5--HRES quedan fuera. El diagnóstico completo, la matriz de proveedores y las estimaciones
+de volumen están en \code{docs/desarrollo/FUENTES\_v03.md}.
+
+\section{Flujo de uso}
+
+El orden es el mismo para las tres fuentes: dominio, producto, periodo, variables, descarga (o
+archivos ya bajados), validación y escritura.
+
+\begin{verbatim}
+from forkairos import Domain, io
+from forkairos.adapters import wrf_saag, cr2met
+dom = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
+
+f = wrf_saag.fetch(dom, "2020-07-01", "2020-07-03", ["tas", "pr", "rsds"])
+#   o con archivos ya bajados: wrf_saag.fetch(..., root="D:/saag")
+io.write_intermediate(f.ds, "wrf_yeso.nc", f.provenance)
+
+ds, prov = cr2met.fetch(dom, "2020-07-01", "2020-07-31", "v2.5_best", ["pr", "txn"])
+cr2met.write(ds, "cr2met_yeso.nc", prov)
+\end{verbatim}
+
+\begin{verbatim}
+python -m forkairos.hres_archive estimate archivo.yaml --days 365
+python -m forkairos.hres_archive update   archivo.yaml --start 2026-12-20
+python -m forkairos.hres_archive status   archivo.yaml --start 2026-12-01
+python -m forkairos.hres_archive verify   archivo.yaml
+\end{verbatim}
+
+\section{Lo que se comprobó y lo que no}
+
+\begin{itemize}
+\item \textbf{WRF-SAAG}. Grilla Lambert conforme de 4~km, leída por rangos de bytes desde NCAR GDEX
+  o desde archivos locales. Comprobado con datos reales en El Yeso (2020-07-04):
+  \begin{itemize}
+  \item la precipitación \code{PREC\_ACC\_NC} es la de la hora que termina en el instante;
+  \item la radiación es la media de esa misma hora;
+  \item el viento se rota a este/norte con \code{COSALPHA}/\code{SINALPHA};
+  \item la grilla calculada coincide con \code{XLAT}/\code{XLONG} con 2~m de diferencia.
+  \end{itemize}
+  Para \code{hurs} solo se comprobó que \code{Q2} es una razón de mezcla; la humedad relativa la
+  calcula \fk{} sobre agua líquida.
+\item \textbf{CR2MET}. Se conservan el formato diario, las unidades nativas y la grilla de
+  0{,}05\textdegree. En \code{v2.5\_best} queda registrada la versión de cada mes (v2.5, R1 o NRT).
+  El readme no indica la ventana del día [T].
+\item \textbf{HRES}. Cada corrida se guarda tal como se publica, con \code{init\_time}, \code{step} y
+  \code{valid\_time} y un manifiesto con sumas de verificación. Una actualización interrumpida se
+  reanuda y una corrida ya guardada no se descarga de nuevo. El archivador no programa nada: la
+  ejecución periódica requiere registrarlo en cron o en el Programador de tareas.
+\end{itemize}
+
+\section{Limitaciones}
+
+\begin{itemize}
+\item WRF-SAAG queda en su grilla proyectada (dimensiones \code{y}, \code{x}). Escalarlo, regrillarlo
+  o exportarlo a CHM requiere un cambio de arquitectura que está propuesto
+  (\code{FUENTES\_v03.md} §6) y no implementado; hoy \fk{} lo rechaza con un mensaje claro.
+\item El tráfico de WRF-SAAG depende de los bloques del archivo, no del tamaño de la cuenca: unos
+  18~GB por mes con las variables por defecto.
+\item El tráfico del archivo HRES depende de los campos globales: unos 420~GB al año para
+  El Yeso a 0{,}1\textdegree{} hasta 144~h, aunque el almacenamiento sea de unos 65~MB.
+\item CR2MET es una referencia aparte: no entra al formato intermedio horario.
+\item ERA5-Land por el CDS no está implementado; la recomendación es posponerlo.
+\end{itemize}
