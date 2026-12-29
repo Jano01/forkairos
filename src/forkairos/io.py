@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,20 @@ import xarray as xr
 
 from forkairos import schema
 from forkairos.provenance import Provenance
+
+
+@contextmanager
+def atomic_target(path: str | Path):
+    """Yield ``<path>.part`` to write into; on success it replaces ``path``, on any error it
+    is removed. An interrupted write never leaves a truncated file under the final name."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    try:
+        yield tmp
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 # adapters whose pressure-level hur was ECMWF's mixed phase before format 2 (IFS convention:
 # CDS "r", ECMWF Open Data "r", ARCO derived with the IFS saturation)
@@ -126,8 +141,8 @@ def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
     if not allow_errors:
         report.raise_if_errors()
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _write_encoded(schema.cf_encode(ds), path)
+    with atomic_target(path) as tmp:
+        _write_encoded(schema.cf_encode(ds), tmp)
     provenance.write(path)
     return path
 

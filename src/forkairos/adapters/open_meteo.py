@@ -107,7 +107,10 @@ class _Client:
         if path and path.exists():
             fresh = url == ARCHIVE or (time.time() - path.stat().st_mtime) < self.forecast_ttl_s
             if fresh:
-                return json.loads(path.read_text(encoding="utf-8"))
+                try:
+                    return json.loads(path.read_text(encoding="utf-8"))
+                except ValueError:          # truncated by an interrupted write (before atomic writes)
+                    path.unlink()
         if self.session is None:
             import requests  # optional dependency: pip install "forkairos[openmeteo]"
             self.session = requests.Session()
@@ -126,7 +129,9 @@ class _Client:
         data = data if isinstance(data, list) else [data]
         if path:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data), encoding="utf-8")
+            tmp = path.with_name(path.name + ".part")       # atomic: never a truncated cache entry
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
         time.sleep(self.pause_s)
         return data
 

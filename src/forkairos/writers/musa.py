@@ -29,6 +29,7 @@ import pandas as pd
 import xarray as xr
 
 from forkairos import schema
+from forkairos.io import atomic_target
 from forkairos.provenance import Provenance, md5
 
 NAMES = {"rsds": "SW", "rlds": "LW", "pr": "PRECC", "tas": "TEMP", "hurs": "RH", "sfcWind": "UA", "ps": "PRESS"}
@@ -99,7 +100,8 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
         part = out.isel(time=np.where(periods == per)[0])
         stamp = (pd.Timestamp(part["time"].values[0]) - step).strftime("%Y-%m-%d")
         path = out_dir / f"{prefix}_{stamp}.nc"
-        part.to_netcdf(path, encoding=encoding, unlimited_dims=["time"])
+        with atomic_target(path) as tmp:
+            part.to_netcdf(tmp, encoding=encoding, unlimited_dims=["time"])
         files.append(path)
 
     if dem_path is not None:
@@ -108,8 +110,8 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
         dem.attrs = {"units": "m", "long_name": "Altitude", "grid_mapping": "crs"}
         dem_ds = dem.to_dataset()
         dem_ds["crs"] = _crs_var(crs)
-        Path(dem_path).parent.mkdir(parents=True, exist_ok=True)
-        dem_ds.to_netcdf(dem_path)
+        with atomic_target(dem_path) as tmp:
+            dem_ds.to_netcdf(tmp)
 
     provenance.config = {**provenance.config, "writer": {
         "format": "musa", "freq": freq, "prefix": prefix, "dtype": dtype,
@@ -134,8 +136,8 @@ def write_mask(inside: xr.DataArray, path: str | Path, crs: str) -> Path:
     m.attrs = {"long_name": "Cells simulated by MuSA (1) or not (NaN)", "grid_mapping": "crs"}
     out = m.to_dataset()
     out["crs"] = _crs_var(crs)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    out.to_netcdf(path)
+    with atomic_target(path) as tmp:
+        out.to_netcdf(tmp)
     return Path(path)
 
 

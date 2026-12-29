@@ -292,10 +292,10 @@ def fetch(domain: Domain, product: str = "cop30", out: str | Path | None = None,
     empty = int(np.isnan(dst).sum())
 
     out = Path(out or f"dem_{product}_{domain.name}_{int(res)}m.tif")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with rasterio.open(out, "w", driver="GTiff", width=nx, height=ny, count=1, dtype="float32",
-                       crs=crs, transform=transform, nodata=np.nan, compress="deflate",
-                       predictor=3, tiled=True) as f:
+    from forkairos.io import atomic_target
+    with atomic_target(out) as tmp, rasterio.open(
+            tmp, "w", driver="GTiff", width=nx, height=ny, count=1, dtype="float32", crs=crs,
+            transform=transform, nodata=np.nan, compress="deflate", predictor=3, tiled=True) as f:
         f.write(dst.astype("float32"), 1)
         f.update_tags(product=p.label, doi=p.doi, surface=p.surface, vertical_datum=p.vertical_datum,
                       units="m")

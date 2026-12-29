@@ -16,6 +16,7 @@ from pathlib import Path
 import xarray as xr
 
 from forkairos import schema
+from forkairos.io import atomic_target
 from forkairos.provenance import Provenance
 
 # canonical -> (CHM name, standard_name as in SnowDA7, units written, factor, offset)
@@ -132,10 +133,10 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
         if not str(out[v].attrs.get("units", "")).isascii():
             raise ValueError(f"{v}: non-ASCII units make CHM 1.5 fail")
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     encoding = {v: {"dtype": dtype, "zlib": True, "complevel": 4} for v in out.data_vars}
     encoding["time"] = {"calendar": "proleptic_gregorian", "units": "hours since 1970-01-01 00:00:00"}
-    out.to_netcdf(path, encoding=encoding, unlimited_dims=["time"])
+    with atomic_target(path) as tmp:
+        out.to_netcdf(tmp, encoding=encoding, unlimited_dims=["time"])
     provenance.config = {**provenance.config, "writer": {"format": "chm-1.5-cf", "dtype": dtype,
                                                          "variables": {k: v[0] for k, v in VARS.items() if k in ds}}}
     provenance.write(path)
