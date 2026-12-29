@@ -58,9 +58,11 @@ CONVENTIONS = {
         "hurs": "relative_humidity_2m as given by Open-Meteo: over liquid water for the era5 model [C: "
                 "consistent with Magnus over water from its own T and Td, 29-dic-2026]; other models [H]",
         "hur": "as given by Open-Meteo; convention not verified, not used for scaling [H]",
-        "accumulations": "hourly values for the preceding hour [C for era5: equal to ARCO ERA5 at the same "
-                         "stamps, 190 W m-2 off when shifted one hour, 29-dic-2026; other models H]",
-        "radiation": "shortwave_radiation, mean over the preceding hour [C for era5, as the accumulations]",
+        "accumulations": "hourly values for the preceding hour [H, Open-Meteo documentation: the era5 check "
+                         "of 29-dic-2026 had no precipitation, so it says nothing on pr; radiation shares the "
+                         "convention and was checked]",
+        "radiation": "shortwave_radiation, mean over the preceding hour [C for era5: equal to ARCO ERA5 at the "
+                     "same stamps, up to 190 W m-2 off when shifted one hour, 29-dic-2026; other models H]",
         "ps": "surface_pressure computed by Open-Meteo, not the model's: for era5 2.5-3.5 hPa below ERA5 sp "
               "on average, up to 12 hPa [C, 29-dic-2026]",
         "heights": "2 m, 10 m [C]",
