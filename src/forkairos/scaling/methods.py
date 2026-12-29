@@ -319,6 +319,13 @@ def longwave_elevation(rlds_s, tas_s, hurs_s, tas_t, hurs_t, svf=1.0, constants=
     return svf * sky + (1.0 - svf) * SIGMA * tas_t ** 4
 
 
+def longwave_sky_view(rlds_s, tas, svf):
+    """The sky view term of :func:`longwave_elevation` alone (no altitude change): the visible
+    sky gives the product's longwave, the visible terrain emits as a black body at air
+    temperature (same assumption)."""
+    return svf * rlds_s + (1.0 - svf) * SIGMA * tas ** 4
+
+
 def cloud_fraction_crawford_duchon(rsds: xr.DataArray, toa: xr.DataArray, z: xr.DataArray,
                                    min_toa_daily: float = 20.0) -> xr.DataArray:
     """Daily cloud fraction 1 - S/S_clear, S_clear = (0.75 + 2e-5 z) * TOA (FAO-56),

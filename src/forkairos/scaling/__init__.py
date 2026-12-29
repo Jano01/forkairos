@@ -231,6 +231,9 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
             add("hurs", "interpolation", why_flat)
     if "tdps" in present or "hurs" in present:
         add("tdps", "derived", "recomputed at the target from tas and hurs")
+    # terrain (slope, horizons): the same rule for the shortwave and for the sky view of the longwave
+    terrain_needed = fine and target.has_terrain and not (
+        diag.get("slope_median_deg", 0) < opts.slope_min_deg and diag.get("horizon_max_deg", 0) < opts.slope_min_deg)
     # shortwave
     if "rsds" in present:
         if not fine:
@@ -257,6 +260,11 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
             add("rlds", "elevation_emissivity",
                 f"needed: altitude changes T and humidity; clear-sky emissivity recomputed{svf_note}, cloud part kept",
                 **eps_params)
+        elif terrain_needed:
+            add("rlds", "terrain",
+                f"needed: median slope {diag['slope_median_deg']} deg, horizons up to {diag['horizon_max_deg']} deg; "
+                f"sky view factor of the tilted surface, terrain emitting at air temperature; no altitude "
+                f"correction ({why_flat.removeprefix('not needed: ')})")
         else:
             add("rlds", "interpolation", why_flat)
     elif opts.rlds_parameterization == "crawford_duchon":
@@ -359,7 +367,8 @@ def _history_steps(d: ScalingDecision, target: Target) -> list[str]:
     if d.method in _ELEVATION_METHODS:
         out.append(f"elevation: {d.method}")
     if d.method == "terrain" or (d.method in ("elevation_emissivity", "crawford_duchon") and target.has_terrain):
-        out.append(f"terrain_radiation: {'incidence, shading, sky view' if d.method == 'terrain' else 'sky view factor'}")
+        out.append("terrain_radiation: " + ("incidence, shading, sky view" if d.variable == "rsds"
+                                            else "sky view factor"))
     if d.method == "crawford_duchon":
         out.insert(1, "parameterized: longwave from daily cloud fraction (Crawford-Duchon inspired)")
     return out
@@ -617,6 +626,8 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
             out["rlds"] = methods.longwave_elevation(interp["rlds"], interp["tas"], interp["hurs"],
                                                      out["tas"], out["hurs"], svf, opts.clear_sky_emissivity, info)
             _acc(d.parameters, "emissivity_clipped_fraction", info["emissivity_clipped_fraction"], w)
+        elif d.method == "terrain":                       # sky view only: no altitude correction
+            out["rlds"] = methods.longwave_sky_view(interp["rlds"], interp["tas"], svf)
         elif d.method == "crawford_duchon":
             # the shortwave is the product's, interpolated: its clear-sky reference is at the cell altitude
             cloud = methods.cloud_fraction_crawford_duchon(interp["rsds"], toa, z_s)

@@ -370,3 +370,20 @@ def test_vertical_corrections_do_not_need_a_resolution_ratio(north_plane_dem):
     assert how["tas"].method == "lapse_rate"
     how = {d.variable: d for d in plan(src, tg, ScalingOptions(ratio_min=1e6))[0]}
     assert how["tas"].method == "interpolation"                              # the optional ratio still works
+
+
+def test_longwave_terrain_correction_does_not_need_relief(north_plane_dem):
+    """F08: a slope with almost no altitude difference to the product still gets the sky view
+    correction of the longwave; the altitude correction stays off."""
+    src = source(orog=3500.0).assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
+    tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
+    opts = ScalingOptions(relief_min_m=5000.0)                               # altitude difference "small"
+    decisions, diag = plan(src, tg, opts)
+    how = {d.variable: d for d in decisions}
+    assert how["tas"].method == "interpolation"
+    assert how["rlds"].method == "terrain" and how["rsds"].method == "terrain"
+    out, _ = downscale(src, tg, opts)
+    expected = tg.ds["svf"] * src["rlds"].isel(lat=1, lon=1, time=0) + \
+        (1 - tg.ds["svf"]) * methods.SIGMA * src["tas"].isel(lat=1, lon=1, time=0) ** 4
+    np.testing.assert_allclose(out["rlds"].isel(time=0), expected, rtol=1e-6)
+    assert "terrain_radiation: sky view factor" in schema.history(out["rlds"])[-1]
