@@ -1,0 +1,411 @@
+{
+ "against_original": {
+  "original_md5": "d51bd91ebafd690f9e0b8a49ac91991f",
+  "period": [
+   "2020-07-01T01:00",
+   "2020-08-01T00:00"
+  ],
+  "sizes": {
+   "time": 744,
+   "latitude": 16,
+   "longitude": 14
+  },
+  "time_stamps_equal": true,
+  "variables": {
+   "Qsi": {
+    "max_abs_diff": 0.0,
+    "within_tolerance": true,
+    "units": [
+     "W m-2",
+     "Wm-2"
+    ]
+   },
+   "p": {
+    "max_abs_diff": 8.881784197001252e-16,
+    "within_tolerance": true,
+    "units": [
+     "mm/hr",
+     "mm/hr"
+    ]
+   },
+   "press": {
+    "max_abs_diff": 0.0,
+    "within_tolerance": true,
+    "units": [
+     "Pa",
+     "hPa"
+    ]
+   },
+   "rh": {
+    "max_abs_diff": 0.0,
+    "within_tolerance": true,
+    "units": [
+     "%",
+     "%"
+    ]
+   },
+   "t": {
+    "max_abs_diff": 2.842170943040401e-14,
+    "within_tolerance": true,
+    "units": [
+     "C",
+     "C"
+    ]
+   },
+   "t_lapse_rate": {
+    "max_abs_diff": 0.0,
+    "within_tolerance": true,
+    "units": [
+     "C/m",
+     "C/m"
+    ]
+   },
+   "u": {
+    "max_abs_diff": 0.0,
+    "within_tolerance": true,
+    "units": [
+     "m/s",
+     "m/s"
+    ]
+   },
+   "vw_dir": {
+    "max_abs_diff": 0.0,
+    "within_tolerance": true,
+    "units": [
+     "degree",
+     "\u00b0"
+    ]
+   },
+   "z": {
+    "max_abs_diff": 0.0,
+    "within_tolerance": true,
+    "units": [
+     "m",
+     "m"
+    ]
+   }
+  },
+  "only_in_forkairos": [],
+  "only_in_original": [],
+  "equivalent_values": true
+ },
+ "provenance_notes": [
+  "sfcWindDir (vw_dir): the file says units '\u00b0'; the specification says 'degree', which is used",
+  "sfcWindDir (vw_dir): unit label in the file is a non-ASCII degree sign",
+  "tas_lapse_rate (t_lapse_rate): constant 0.0063 K/m (6.3 K/km) over the whole file"
+ ],
+ "against_chm_reference": {
+  "reference": "recon_cf_2020-07.nc",
+  "reference_md5": "ca49c6aab57fe966fcfad29ed79c12ec",
+  "expected_md5": "fa3ad8bca07ad1df7590556a3c0526b8 (SnowDA7 docs/FORZANTE.md)",
+  "equivalent_for_chm_1_5_4": true,
+  "checks": {
+   "time coordinate found by standard_name": {
+    "ok": true,
+    "detail": "time, time"
+   },
+   "time units readable by CHM": {
+    "ok": true,
+    "detail": "'hours since 1970-01-01'; 'hours since 1900-01-01'"
+   },
+   "calendar compatible": {
+    "ok": true,
+    "detail": "proleptic_gregorian; proleptic_gregorian"
+   },
+   "reference covers the candidate period": {
+    "ok": true,
+    "detail": "2020-07-01T01:00..2020-08-01T00:00 in 2020-06-30T00:00..2020-08-02T00:00"
+   },
+   "same time stamps": {
+    "ok": true,
+    "detail": "744 and 744 stamps"
+   },
+   "same time step": {
+    "ok": true,
+    "detail": "[3600000000000] and [3600000000000]"
+   },
+   "same latitude (tolerance 1e-05 degree)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "same longitude (tolerance 1e-05 degree)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "no duplicated standard_name": {
+    "ok": true,
+    "detail": "[]; []"
+   },
+   "same variables seen by CHM": {
+    "ok": true,
+    "detail": "only candidate: []; only reference: []"
+   },
+   "t: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "t: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['C', 'C'] -> as is; as is"
+   },
+   "t: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "t: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 2.84e-14"
+   },
+   "t_lapse_rate: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "t_lapse_rate: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['C/m', 'C/m'] -> as is; as is"
+   },
+   "t_lapse_rate: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "t_lapse_rate: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "z: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "z: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['m', 'm'] -> as is; as is"
+   },
+   "z: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "z: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "p: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "p: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['mm/hr', 'mm/hr'] -> as is; as is"
+   },
+   "p: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "p: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 8.88e-16"
+   },
+   "rh: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "rh: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['%', '%'] -> as is; as is"
+   },
+   "rh: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "rh: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "press: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "press: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['Pa', 'Pa'] -> as is; as is"
+   },
+   "press: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "press: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "Qsi: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "Qsi: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['W m-2', 'Wm-2'] -> as is; as is"
+   },
+   "Qsi: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "Qsi: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "vw_dir: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "vw_dir: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['degree', 'degree'] -> as is; as is"
+   },
+   "vw_dir: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "vw_dir: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 0"
+   },
+   "U_R: same dimensions": {
+    "ok": true,
+    "detail": "('time', 'latitude', 'longitude')"
+   },
+   "U_R: same unit effect in CHM": {
+    "ok": true,
+    "detail": "['m/s', 'm/s'] -> as is; as is"
+   },
+   "U_R: same missing values": {
+    "ok": true,
+    "detail": "0 and 0"
+   },
+   "U_R: same values (tolerance 1e-09 + 1e-09|ref|)": {
+    "ok": true,
+    "detail": "max diff 0"
+   }
+  },
+  "info": {
+   "ignored_by_chm": {
+    "candidate": [],
+    "reference": []
+   },
+   "variables": {
+    "t": {
+     "names": [
+      "t",
+      "t"
+     ],
+     "units": [
+      "C",
+      "C"
+     ],
+     "max_abs_diff": 2.842170943040401e-14,
+     "unit_strings_differ": false
+    },
+    "t_lapse_rate": {
+     "names": [
+      "t_lapse_rate",
+      "t_lapse_rate"
+     ],
+     "units": [
+      "C/m",
+      "C/m"
+     ],
+     "max_abs_diff": 0.0,
+     "unit_strings_differ": false
+    },
+    "z": {
+     "names": [
+      "z",
+      "z"
+     ],
+     "units": [
+      "m",
+      "m"
+     ],
+     "max_abs_diff": 0.0,
+     "unit_strings_differ": false
+    },
+    "p": {
+     "names": [
+      "p",
+      "p"
+     ],
+     "units": [
+      "mm/hr",
+      "mm/hr"
+     ],
+     "max_abs_diff": 8.881784197001252e-16,
+     "unit_strings_differ": false
+    },
+    "rh": {
+     "names": [
+      "rh",
+      "rh"
+     ],
+     "units": [
+      "%",
+      "%"
+     ],
+     "max_abs_diff": 0.0,
+     "unit_strings_differ": false
+    },
+    "press": {
+     "names": [
+      "press",
+      "press"
+     ],
+     "units": [
+      "Pa",
+      "Pa"
+     ],
+     "max_abs_diff": 0.0,
+     "unit_strings_differ": false
+    },
+    "Qsi": {
+     "names": [
+      "Qsi",
+      "Qsi"
+     ],
+     "units": [
+      "W m-2",
+      "Wm-2"
+     ],
+     "max_abs_diff": 0.0,
+     "unit_strings_differ": true
+    },
+    "vw_dir": {
+     "names": [
+      "vw_dir",
+      "vw_dir"
+     ],
+     "units": [
+      "degree",
+      "degree"
+     ],
+     "max_abs_diff": 0.0,
+     "unit_strings_differ": false
+    },
+    "U_R": {
+     "names": [
+      "u",
+      "u"
+     ],
+     "units": [
+      "m/s",
+      "m/s"
+     ],
+     "max_abs_diff": 0.0,
+     "unit_strings_differ": false
+    }
+   }
+  },
+  "tolerances": {
+   "values_atol": 1e-09,
+   "values_rtol": 1e-09,
+   "coordinates_degree": 1e-05
+  },
+  "reference_is": "a LOCAL RECONSTRUCTION, made with convertir() of SnowDA7 tools/forzante/preparar_forzante_cf.py on the July 2020 part of the original; NOT the file CHM 1.5.4 read (md5 differs from fa3ad8bc...). It exercises the comparison; it does not establish the direct equivalence."
+ }
+}

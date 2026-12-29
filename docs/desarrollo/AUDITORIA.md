@@ -89,7 +89,7 @@ Los datos tienen sus propias licencias:
 | `methods.py`: onda corta con terreno | — | Fracción difusa, haz sobre la ladera, sombras y cielo visible | adaptación (geometría media del intervalo) | Erbs et al. 1982; Fiddes y Gruber 2014 | F, R |
 | `methods.py`: onda larga por altura (`elevation_emissivity`) | — | Término de nubes aditivo de TopoSCALE, con cielo visible | reproducción, con una **limitación conocida** (sección 3) | Konzelmann et al. 1994; Gubler et al. 2012; Fiddes y Gruber 2014 | F, R |
 | `scaling/__init__.py` | 796 | Planificador (decide, por variable, si se escala y con qué método, y deja escrita la razón), ejecución por bloques, salida a archivo | desarrollo propio de infraestructura | — | F, R |
-| `writers/chm.py` | 143 | Forzante CF para CHM 1.5 | integración | Marsh et al. 2020 | F, **M: equivalencia demostrada con el forzante con que CHM 1.5.4 ya corrió; corrida pendiente** |
+| `writers/chm.py` | 143 | Forzante CF para CHM 1.5 | integración | Marsh et al. 2020 | F, **M: igual al original; equivalencia con el CF que CHM 1.5.4 leyó y corrida pendientes** |
 | `writers/musa.py` | 145 | Forzante, DEM y máscara para MuSA/FSM2 | integración | Alonso-González et al. 2022; Essery 2015 | F, **M preliminar** (open loop corto) |
 
 ### Nivel 3: experimental (se activa solo si el usuario lo pide)

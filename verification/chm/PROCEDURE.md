@@ -25,8 +25,9 @@ Se propone la 1.5.4, la misma de `chm-da`, para que la comparación del caso A s
 
 | Afirmación | Estado | Evidencia |
 |---|---|---|
-| El escritor CHM de forkairos, aplicado al forzante HRES-MBCn original, reproduce **valor por valor** el forzante CF con el que CHM 1.5.4 ya corrió | **Demostrado** | `chm_forcing_equivalence.py`, julio de 2020, 16 × 14 celdas, 744 pasos: `t`, `t_lapse_rate`, `rh`, `p`, `u`, `vw_dir`, `press`, `Qsi` y `z` con diferencia máxima ≤ 3·10⁻¹⁴ y las mismas marcas de tiempo (`results/chm_equivalence.json`) |
-| Los nombres, `standard_name` y unidades son los que CHM 1.5 reconoce | Demostrado para los del forzante de SnowDA7 | Coinciden con `STANDARD_NAMES` de `preparar_forzante_cf.py`. Única diferencia: la etiqueta de `Qsi` es `W m-2` en forkairos y `Wm-2` en el original. Hay que confirmarla en la corrida, porque CHM no convierte unidades. |
+| El escritor CHM de forkairos, aplicado al forzante HRES-MBCn original, conserva sus valores y marcas | **Demostrado** | `chm_forcing_equivalence.py` (1), julio de 2020, 16 × 14 celdas, 744 pasos: `t`, `t_lapse_rate`, `rh`, `p`, `u`, `vw_dir`, `press`, `Qsi` y `z` con diferencia máxima ≤ 3·10⁻¹⁴ y las mismas marcas (`results/chm_equivalence.json`) |
+| El resultado es equivalente, para CHM 1.5.4, al archivo CF con que CHM 1.5.4 **efectivamente** corrió (SnowDA7 `data/forcings/forz_ECMWF_ElYeso_cf.nc`, md5 `fa3ad8bca07ad1df7590556a3c0526b8`) | **No demostrado**: el archivo está en el clúster y no hay copia local | `chm_forcing_equivalence.py --reference` (2) lo decide de forma automática con `chm_compare.py`. Se ensayó con una **reconstrucción local** hecha con el `convertir()` de SnowDA7 (md5 distinto): equivalente, sin ninguna comprobación fallida (`results/chm_equivalence_reconstruction.json`). Eso prueba la comparación, no la equivalencia directa. |
+| La etiqueta `W m-2` (forkairos) frente a `Wm-2` (SnowDA7) en `Qsi` no cambia lo que CHM lee | Comprobado en el código fuente de CHM 1.5.4 [C] | `src/metdata.cpp` (etiqueta 1.5.4) usa la unidad solo para convertir `p` en `m` (×1000), `t` en `K` (−273,15) y `rh` en `1` (×100); cualquier otra cadena se ignora. `chm_compare.py` compara ese efecto y deja la diferencia de cadena como información. |
 | CHM 1.5 lee un archivo escrito por forkairos | **Pendiente** | Requiere la corrida (caso A) |
 | CHM corre con un forzante de otro producto preparado por forkairos (ERA5, con el gradiente térmico tomado de los niveles de presión) | **Pendiente**; parece compatible | Caso B |
 | `Qli` (onda larga) es útil para CHM | Solo parece compatible | La leen `Longwave_from_obs` y `lw_no_lapse`, no `Sicart_ilwr`, que es el módulo que usan la tesis y SnowDA7 |
@@ -113,8 +114,10 @@ el formato es compatible.
 ## 6. Pasos (para el usuario, en el clúster)
 
 ```bash
-# 1. local: escribir el forzante del caso A (6 MB) y su procedencia
-python verification/chm_forcing_equivalence.py <forz_ECMWF_ElYeso.nc> out_chm
+# 1. escribir el forzante del caso A (6 MB) y compararlo con el CF que CHM 1.5.4 leyó; no corre CHM.
+#    Sale con 1 si alguna comprobación falla.
+python verification/chm_forcing_equivalence.py <forz_ECMWF_ElYeso.nc> out_chm \
+    --reference <SnowDA7>/data/forcings/forz_ECMWF_ElYeso_cf.nc
 # 2. copiar out_chm/forcing_chm.nc (+ .json) a SnowDA7/data/forcings/ en el clúster, o a otra carpeta
 # 3. generar el JSON con la plantilla de SnowDA7 cambiando solo forcing.file, prj_name y fechas
 # 4. sbatch con los módulos de la sección 1 (scripts/lib/chm.sh: cargar_chm, enlazar_malla)
