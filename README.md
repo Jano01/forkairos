@@ -2,14 +2,26 @@
 
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
-> **Status: v0.2.0rc1, release candidate (branch `v2`).** Core (format 2, checks, provenance),
-> adapters (local NetCDF, ERA5 from Google's ARCO copy or the CDS, ECMWF HRES from ECMWF Open Data,
-> Open-Meteo), scaling (including TopoSCALE from pressure levels) and model writers (MuSA/FSM2,
-> CHM 1.5) work, and were checked end to end offline on real data; a short MuSA/FSM2 run read a
-> forkairos forcing. Still pending for 0.2.0: a CHM run, and a decision on the longwave at very dry,
-> high cells. What changed, what was checked and what is pending: [`CHANGELOG.md`](CHANGELOG.md) and
-> chapter 13 of the manual ([`docs/manual/forkairos_manual.pdf`](docs/manual/forkairos_manual.pdf),
-> Spanish). A desktop app (`forkairos-app`) shows the basin, launches downloads and plots the series.
+> **Status: v0.2.0rc1, release candidate (branch `v2`).** forkairos acquires, prepares and delivers
+> forcings; it is not a new downscaling method. Its parts come in three levels:
+> - a **core**: adapters for local NetCDF, ERA5 (Google's ARCO copy or the CDS), ECMWF HRES
+>   (Open Data) and Open-Meteo; format 2, checks, provenance and atomic writes;
+> - **model integration** with optional published methods: TopoSCALE-style scaling and writers for
+>   MuSA/FSM2 and CHM 1.5;
+> - **experimental options**, off by default.
+>
+> Everything was checked end to end offline on real data:
+> - a short MuSA/FSM2 run read a forkairos forcing;
+> - for CHM 1.5.4, forkairos reproduces value by value a forcing CHM already ran with.
+>
+> Still pending for 0.2.0: a CHM run with a forkairos file, on the cluster, when authorised.
+>
+> Where to read more:
+> - what changed: [`CHANGELOG.md`](CHANGELOG.md), and chapter 13 of the manual
+>   ([`docs/manual/forkairos_manual.pdf`](docs/manual/forkairos_manual.pdf), Spanish);
+> - the module audit, a guide for human development and the validation state:
+>   [`docs/desarrollo/`](docs/desarrollo/) (Spanish);
+> - the checks on real data, reproducible: [`verification/`](verification/). A desktop app (`forkairos-app`) shows the basin, launches downloads and plots the series.
 > v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
 
@@ -203,8 +215,13 @@ downloaded from the app. The interface is in Spanish.
 
 ```bash
 pip install -e ".[dev]"
-pytest
+pytest -m "not network"     # offline; -m network adds 4 small checks against free services
 ```
+
+Checks that need real data, the network or a model (MuSA in WSL, cfchecker, CHM) are in
+[`verification/`](verification/), with their environments and summarised results. A guide for
+studying or reimplementing forkairos, module by module with the tests as specification, is in
+[`docs/desarrollo/GUIA_DESARROLLO.md`](docs/desarrollo/GUIA_DESARROLLO.md).
 
 ## License
 

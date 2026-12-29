@@ -542,6 +542,7 @@ Campo & Por defecto & Significado \\
 \code{precipitation_remap} & \code{"bilinear"} & \code{bilinear}, \code{conservative}, \code{bilinear_conserving} \\
 \code{rlds_parameterization} & \code{None} & \code{None} (error si falta) o \code{"crawford_duchon"} \\
 \code{clear_sky_emissivity} & \code{"konzelmann"} & \code{konzelmann} o \code{gubler} \\
+\code{rlds_method} & \code{"auto"} & onda larga del producto: \code{auto} (reglas: altura y cielo visible, solo cielo visible o ninguna), \code{sky_view} (sin corrección por altura) o \code{interpolation} (sin corrección); ver \S\ref{sec:v02limites} \\
 \code{chunk_days} & 31 & días por bloque al aplicar (y al escribir, con \code{downscale_to_file}) \\
 \code{max_extrapolation_m} & 500 & distancia a los niveles sobre la que actúa la política \\
 \code{extrapolation_policy} & \code{"fallback"} & \code{error}, \code{warn} o \code{fallback} \\

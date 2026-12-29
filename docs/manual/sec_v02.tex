@@ -9,6 +9,16 @@ cambian resultados), B (contratos, metadatos y escritura) y C (verificación loc
 Este capítulo distingue lo corregido, lo comprobado, lo que sigue limitado y lo que falta para declarar
 estable la versión. La versión del paquete es \code{0.2.0rc1}.
 
+El mismo día, una directiva del autor delimitó el alcance: \fk{} adquiere, prepara y entrega
+forzantes; no es una metodología nueva de reducción de escala. Sus componentes se ordenan en tres
+niveles: núcleo (adquisición, datos locales, selección, caché, normalización, validación,
+procedencia, formato intermedio); integración con modelos y métodos publicados opcionales; y
+componentes experimentales, que se conservan pero solo se activan por opción y no bloquean a los
+otros dos. El inventario por módulo, la guía para el desarrollo humano y el estado de validación
+están en \code{docs/desarrollo/} (\code{AUDITORIA.md}, \code{GUIA_DESARROLLO.md},
+\code{VALIDACION.md}); los guiones y resultados de las verificaciones con datos reales, en
+\code{verification/}.
+
 \section{Correcciones}
 
 \begin{small}
@@ -141,23 +151,33 @@ ERA5 (CDS) & punto de rocío sobre agua \mC{} / fase mixta del IFS pasada a agua
   suma de la hora que termina en la marca \mC & 2~m, 10~m \mC \\
 ERA5 ARCO & ídem \mC{} / derivada de la específica con la fase mixta, pasada a agua \mC &
   como ERA5, comprobado igual al CDS \mC & 2~m, 10~m \mC \\
-ECMWF Open Data & ídem \mC{} / fase mixta pasada a agua \mH{} (mismo paramId 157) &
+ECMWF Open Data & ídem \mC{} / GRIB paramId 157 \mC, fase mixta pasada a agua \mH &
   acumulados desde el inicio de la corrida, diferenciados cada 3~h \mC & 2~m, 10~m \mC \\
-Open-Meteo & como la entrega, saturación no documentada \mH{} / no verificada, no se usa \mH &
-  hora anterior a la marca \mH{} (leído en la documentación de la API, no recomprobado) & 2~m, 10~m \mC \\
+Open-Meteo & sobre agua para el modelo \code{era5} \mC, otros modelos \mH{} / no verificada, no se usa \mH &
+  radiación de la hora anterior a la marca \mC{} (\code{era5}); precipitación \mH{} (sin lluvia en la
+  comprobación) & 2~m, 10~m \mC \\
 Local & según la especificación & \code{accumulation_label} de la especificación & no declaradas \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
+La comprobación de Open-Meteo (\code{verification/providers_open_meteo.py}) comparó su modelo
+\code{era5} con ERA5 de ARCO en los mismos nodos (El Yeso, 1--6 jul 2020): la onda corta coincide en
+la misma marca (hasta 0,5~\ensuremath{\mathrm{W\,m^{-2}}}) y difiere hasta 190 desplazada una hora; la
+humedad a 2~m coincide con Magnus sobre agua desde su propio punto de rocío (0,87\,\%), no con una
+base de hielo (19,6\,\%, con 73\,\% de las horas bajo $-10$~°C). Su presión superficial no es la del
+modelo: entre 2,5 y 3,5~hPa más baja que la de ERA5 en promedio, hasta 12~hPa; la procedencia lo
+advierte. ECMWF Open Data se comprobó con un día real (2025-07-01, 700~hPa, 99 peticiones,
+65,8~MB): ocho pasos de 3~h y la humedad de niveles con paramId 157.
+
 \section{Verificaciones ejecutadas}
 
-\paragraph{Pruebas automáticas.} 246 pasan sin red (\code{pytest -m "not network"}), 2 se omiten y 4
+\paragraph{Pruebas automáticas.} 259 pasan sin red (\code{pytest -m "not network"}), 2 se omiten y 4
 de red no se corrieron. Cada corrección agregó pruebas que fallaban antes. Las pruebas usan el
 entorno base de Conda sin modificarlo.
 
-\paragraph{CF.} \code{cfchecker} 4.1.0 en un entorno aislado (\code{C:/Users/Acer/.forkairos-envs/cfcheck},
-25~MB, sin tocar otros entornos): 0 errores y 0 advertencias en cuatro archivos (\S\ref{cap:formato}).
+\paragraph{CF.} \code{cfchecker} 4.1.0 en un entorno aislado (prefijo conda propio,
+342~MB, sin tocar otros entornos; \code{verification/README.md}): 0 errores y 0 advertencias en cuatro archivos (\S\ref{cap:formato}).
 La prueba \code{test_written_files_pass_the_cf_checker} lo repite si \code{FORKAIROS_CFCHECKS} indica
 el ejecutable.
 
@@ -190,17 +210,30 @@ siguiente ya en caché, del que la selección del período toma solo esa marca, 
 terminan un día antes de lo descargado. En uso normal ese archivo se descarga (una hora).
 
 \paragraph{MuSA/FSM2} \mC. En un entorno aislado de WSL (Ubuntu 20.04; prefijo conda
-\code{~/forkairos-check/env}, 226~MB descargados; gfortran 9.4 del sistema; copia de MuSA en el commit
+\code{~/forkairos-check/env}, 226~MB descargados, 974~MB instalados; gfortran 9.4 del sistema; copia de MuSA en el commit
 \code{caa6685}, sin modificar el original de SPTC), una corrida sin asimilación
 (\code{deterministic_OL}, distribuida, secuencial, un miembro) con el forzante de El Yeso escrito por
 \fk{} compiló FSM2 y simuló nueve celdas: 144 pasos horarios por celda, del 1-jul 01:00 al 7-jul
 00:00, sin NaN, con acumulación de nieve. Es una prueba de lectura del formato, no una validación.
 
-\paragraph{CHM.} No se corrió: queda aplazado por decisión del autor (clúster NLHPC). La compatibilidad
-del escritor de CHM sigue comprobada solo contra el lector de CHM y el formato de SnowDA7
-(\S\ref{cap:escritores}), no con una corrida.
+\paragraph{CHM.} No se corrió: correr en el NLHPC requiere la autorización del autor. La versión
+1.4.5 usada antes ya no está en el clúster; SnowDA7 corre CHM 1.5.4, que exige forzantes CF. Lo
+demostrado sin correr CHM \mC: el forzante HRES-MBCn original (md5 \code{d51bd91e\ldots}), pasado por
+\fk{} (adaptador local y escritor de CHM), da valor por valor el forzante CF con el que CHM 1.5.4 ya
+corrió en \code{chm-da} (julio de 2020; \code{t}, \code{t_lapse_rate}, \code{rh}, \code{p}, \code{u},
+\code{vw_dir}, \code{press}, \code{Qsi}, \code{z}: diferencia máxima $3\times10^{-14}$, mismas marcas
+de tiempo; \code{verification/chm_forcing_equivalence.py}). La única diferencia de metadatos es la
+etiqueta de unidades de \code{Qsi} (\code{W m-2} frente a \code{Wm-2}). El procedimiento de la corrida,
+con casos y criterios de aceptación, está en \code{verification/chm/PROCEDURE.md}.
+
+\paragraph{Reproducibilidad de las verificaciones.} Los guiones de esta sección están en
+\code{verification/}, con las rutas de los datos como argumentos y resúmenes de resultados sin rutas
+locales; se volvieron a correr el 29-dic-2026 con los mismos resultados. Las escrituras son atómicas
+(archivo \code{.part} renombrado al terminar): una interrupción no deja archivos truncados, tampoco
+en la caché de Open-Meteo (\code{tests/test_atomic.py}).
 
 \section{Limitaciones conocidas}
+\label{sec:v02limites}
 
 \begin{itemize}
   \item \textbf{Onda larga en aire muy seco a gran altura} \mH. En Río Toro, el 12-sep-2026 a las
@@ -210,13 +243,19 @@ del escritor de CHM sigue comprobada solo contra el lector de CHM y el formato d
     larga de ERA5 queda bajo la de cielo despejado de Konzelmann), y la emisividad resultó 0,18, con
     48,6~\ensuremath{\mathrm{W\,m^{-2}}}, bajo el rango aceptado (50). Afecta a 11 de 12,5 millones
     de valores (bajo 60~\ensuremath{\mathrm{W\,m^{-2}}}: 0,02\,\%). La validación lo detuvo, como debe.
-    Corregirlo (por ejemplo, no dejar negativa la parte nubosa, o tratar la humedad casi nula de los
-    niveles) es un cambio de método que decide el autor \mP; no se hizo.
+    El origen es el método, no los datos ni las convenciones: el reanálisis tiene ahí un estado
+    extremo legítimo (0,11\,\% de humedad a 550~hPa), y la parte nubosa del origen es negativa en el
+    55\,\% de los valores con Konzelmann y en el 30\,\% con Gubler; TopoSCALE y TopoPyScale la trasladan
+    sin recortar. El caso es una prueba (\code{tests/test_longwave_limitation.py}). El método es
+    opcional: \code{rlds_method="sky_view"} o \code{"interpolation"} lo desactivan, y con el primero
+    septiembre se escribe válido (104,9 a 293,1~\ensuremath{\mathrm{W\,m^{-2}}}); con el valor por
+    defecto el proceso se detiene sin escribir y la procedencia anota la fracción negativa. Corregir el
+    método (no dejar negativa la parte nubosa, usar la emisividad del origen sin descomponer, o una
+    parametrización con nubosidad) es un cambio físico que decide el autor \mP; no se hizo.
   \item Las humedades relativas bajo 1\,\% desde los niveles se detectan y advierten, no se corrigen.
-  \item La exportación a MuSA de la app usa \code{downscale} en memoria; con dominios grandes y
-    períodos largos, \code{downscale_to_file} es el camino, pero la app aún no lo usa.
-  \item La humedad de niveles de ECMWF Open Data se supone igual a la de ERA5 \mH; la de 2~m y los
-    tiempos de Open-Meteo no se recomprobaron \mH.
+  \item La humedad de niveles de ECMWF Open Data se supone en fase mixta, como la de ERA5 \mH; la
+    humedad a 2~m de Open-Meteo está comprobada solo para \code{era5}, y la convención de su
+    precipitación no se pudo comprobar \mH.
   \item Los umbrales de extrapolación (500~m, 10\,\%) son operativos, no validados.
   \item Sigue lo de la \S\ref{cap:limites}: sin corrección de sesgo, atmósfera libre, sin viento
     ni precipitación por terreno por defecto.
@@ -233,23 +272,29 @@ del escritor de CHM sigue comprobada solo contra el lector de CHM y el formato d
 Criterio & Estado \\
 \midrule
 F01--F12 corregidos, cada uno con pruebas de regresión & cumplido \\
-Pruebas automáticas sin red, todas pasan & cumplido (246) \\
+Pruebas automáticas sin red, todas pasan & cumplido (259) \\
 Archivos del formato anterior rechazados o migrados solo con procedencia & cumplido \\
 Metadatos CF verificados con un verificador independiente & cumplido (\code{cfchecker} 4.1.0) \\
 Integración de punta a punta sin red con datos reales & cumplido (El Yeso, HRES-MBCn, Río Toro) \\
 Reproducibilidad: datos, dimensiones, coordenadas y metadatos iguales & cumplido (El Yeso) \\
+Escritura atómica: sin archivos truncados ante interrupciones & cumplido \\
+Convenciones de cada proveedor marcadas \mC, \mH{} o \mT, sin hipótesis presentadas como comprobadas & cumplido \\
 Forzante leído y simulado por MuSA/FSM2 & cumplido (corrida corta sin asimilación) \\
-Forzante leído y simulado por CHM & \textbf{pendiente} (clúster, aplazado) \\
-Decisión sobre la onda larga en aire muy seco (Río Toro, septiembre) & \textbf{pendiente} (autor) \\
-Documentación, README y CHANGELOG al día & cumplido en esta versión \\
+Forzante leído y simulado por CHM & \textbf{pendiente} (equivalencia demostrada; corrida con autorización) \\
+Ningún método opcional produce resultados inválidos en silencio y todos se pueden desactivar & cumplido (\code{rlds_method}) \\
+Verificaciones reproducibles en el repositorio, sin datos ni credenciales & cumplido (\code{verification/}) \\
+Documentación, README, CHANGELOG y \code{docs/desarrollo/} al día & cumplido en esta versión \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 Para liberar la v0.2.0 estable faltan:
 \begin{enumerate}
-  \item una corrida de CHM con un forzante de \fk{} (NLHPC, con confirmación previa del autor);
-  \item la decisión del autor sobre la onda larga en aire muy seco, y repetir Río Toro en septiembre;
-  \item optativo: usar \code{downscale_to_file} en la exportación a MuSA de la app;
+  \item una corrida de CHM 1.5.4 con un forzante de \fk{} (NLHPC, con autorización previa del autor;
+    \code{verification/chm/PROCEDURE.md});
   \item revisar y publicar la rama (\code{git push}) cuando el autor lo apruebe.
 \end{enumerate}
+La decisión sobre la onda larga en aire muy seco dejó de ser un requisito: el método es opcional, se
+desactiva con \code{rlds_method} y nunca escribe resultados inválidos en silencio. Elegir una
+alternativa sigue siendo una decisión del autor. La exportación a MuSA de la app ya escribe por bloques
+(\code{chunk_days}), con los mismos archivos.

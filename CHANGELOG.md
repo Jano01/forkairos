@@ -1,5 +1,65 @@
 # Changelog
 
+## Consolidation after the v0.2.0rc1 tag — 2026-12-29 (still 0.2.0rc1)
+
+The scope is now defined: forkairos acquires, prepares and delivers forcings. Its parts come in
+three levels:
+- the core;
+- model integration and optional published methods;
+- experimental options, off by default.
+
+The inventory is in `docs/desarrollo/AUDITORIA.md`.
+
+### Changed
+
+- **Longwave altitude correction can be switched off.** `ScalingOptions.rlds_method`:
+  - `"auto"` (default), as before;
+  - `"sky_view"`: no altitude correction;
+  - `"interpolation"`: no correction.
+
+  The provenance records the fraction of negative cloud terms carried to the target. `downscale`
+  notes when its output would not pass validation. The Río Toro case is a test
+  (`tests/test_longwave_limitation.py`).
+- **App MuSA export** scales chunk by chunk (`downscale_to_file`, `chunk_days`), with the same
+  files. It offers the longwave choice.
+- **Provider conventions checked against real data.**
+  - Open-Meteo `era5`: `hurs` is over liquid water [C], and its radiation is the mean of the
+    preceding hour [C].
+  - The precipitation timing stays [H]: the check had no rain.
+  - `surface_pressure` is not the model's (2.5–3.5 hPa below ERA5), and this is noted in the
+    provenance.
+  - ECMWF Open Data level humidity is GRIB paramId 157 [C]; the mixed phase is [H].
+- **Atomic writes** for the intermediate files, the CHM and MuSA forcings, the DEM and the
+  Open-Meteo cache. An interruption leaves no truncated file, and a truncated cache entry is
+  downloaded again.
+
+### Added
+
+- `verification/`: the scripts, environments and summarised results of the checks on real data:
+  - offline integration;
+  - longwave origin;
+  - Open-Meteo and ECMWF Open Data conventions;
+  - cfchecker;
+  - MuSA open loop in WSL;
+  - CHM forcing equivalence.
+
+  It also has the CHM 1.5.4 integration procedure (`verification/chm/PROCEDURE.md`; CHM 1.4.5 is
+  no longer on the cluster).
+- `docs/desarrollo/`: an audit, a guide for human development, and the validation state with the
+  acceptance criteria.
+
+### Checked
+
+- 259 tests pass offline.
+- The CHM writer, applied to the original HRES-MBCn forcing, gives value by value the CF forcing
+  CHM 1.5.4 ran with in `chm-da`. Only the `Qsi` unit label differs.
+
+### Pending for 0.2.0
+
+- A CHM run with a forkairos file (NLHPC, when authorised).
+- The longwave decision is no longer a requirement: the method is optional, can be switched off,
+  and never writes invalid results.
+
 ## 0.2.0rc1 — 2026-12-29 (branch `v2`)
 
 Release candidate after the v0.2 stabilization. The stable 0.2.0 still needs a CHM run with a
