@@ -118,6 +118,11 @@ def regrid(ds: xr.Dataset, grid: LatLonGrid | str) -> xr.Dataset:
         out["sfcWindDir"] = dirn.assign_attrs(src["sfcWindDir"].attrs)
     if "tdps" in src and {"tas", "hurs"} <= set(out):
         out["tdps"] = dewpoint_from_relative_humidity(out["tas"], out["hurs"]).assign_attrs(src["tdps"].attrs)
+    for v in out.data_vars:
+        if v in src and {"lat", "lon"} <= set(src[v].dims):
+            how_ = "conservative" if v in CONSERVATIVE else ("recomputed" if v in derived else "bilinear")
+            out[v] = schema.with_history(out[v], f"regrid: {how_} to {grid.label or grid.spacing}",
+                                         base=src[v])
     out["lat"].attrs, out["lon"].attrs = src["lat"].attrs, src["lon"].attrs
     out = out.transpose(*[d for d in ("time", "plev", "lat", "lon") if d in out.dims])
     keep = dict(out.attrs)

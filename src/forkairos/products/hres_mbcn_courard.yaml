@@ -13,10 +13,13 @@ notes:
   - "No longwave radiation in this product"
   - "Time stamps assumed UTC (shortwave peaks near 18 UTC)"
 variables:
-  tas: {source: t, units: degC}
+  tas: {source: t, units: degC,
+        history: ["bias_corrected_external: MBCn against CR2MET v2.5, calibrated 2013-2020 (H-25)"]}
   hurs: {source: rh, units: "%"}
-  pr: {source: p, units: mm/hr, note: "hourly mean rate; interval labelling assumed end"}
-  sfcWind: {source: u, units: m/s, note: "station-scaled factor applied (H-18)"}
+  pr: {source: p, units: mm/hr, note: "hourly mean rate; interval labelling assumed end",
+       history: ["bias_corrected_external: MBCn against CR2MET v2.5, calibrated 2013-2020 (H-25)"]}
+  sfcWind: {source: u, units: m/s, note: "station-scaled factor applied (H-18)",
+            history: ["bias_corrected_external: month x hour-of-day factor from two stations (H-18)"]}
   sfcWindDir: {source: vw_dir, units: degree, note: "unit label in the file is a non-ASCII degree sign"}
   ps: {source: press, units: Pa, note: "labelled hPa in the file; values are Pa (H-17)"}
   rsds: {source: Qsi, units: W m-2}

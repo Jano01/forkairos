@@ -202,18 +202,23 @@ def complete_derived(ds: xr.Dataset) -> xr.Dataset:
     - ``hurs`` from ``tas`` and ``tdps`` (and ``tdps`` from ``tas`` and ``hurs``);
     - ``sfcWind``/``sfcWindDir`` from ``uas``/``vas``, and the reverse.
     """
+    from forkairos.schema import with_history
     ds = ds.copy()
+    der = lambda da, how: with_history(da, f"derived: {how}", base=xr.DataArray())
     if "hurs" not in ds and {"tas", "tdps"} <= set(ds.data_vars):
-        ds["hurs"] = units.relative_humidity_from_dewpoint(ds["tas"], ds["tdps"])
+        ds["hurs"] = der(units.relative_humidity_from_dewpoint(ds["tas"], ds["tdps"]),
+                         "from tas and tdps, Magnus over water")
         ds.attrs["forkairos_hurs_basis"] = "liquid water (derived from the 2 m dew point with Magnus over water)"
     elif "hurs" in ds and "forkairos_hurs_basis" not in ds.attrs:
         ds.attrs["forkairos_hurs_basis"] = "as given by the product (convention not verified)"
     if "tdps" not in ds and {"tas", "hurs"} <= set(ds.data_vars):
-        ds["tdps"] = units.dewpoint_from_relative_humidity(ds["tas"], ds["hurs"])
+        ds["tdps"] = der(units.dewpoint_from_relative_humidity(ds["tas"], ds["hurs"]), "from tas and hurs")
     if "sfcWind" not in ds and {"uas", "vas"} <= set(ds.data_vars):
-        ds["sfcWind"], ds["sfcWindDir"] = units.wind_speed_direction(ds["uas"], ds["vas"])
+        spd, dirn = units.wind_speed_direction(ds["uas"], ds["vas"])
+        ds["sfcWind"], ds["sfcWindDir"] = der(spd, "from uas and vas"), der(dirn, "from uas and vas")
     if "uas" not in ds and {"sfcWind", "sfcWindDir"} <= set(ds.data_vars):
-        ds["uas"], ds["vas"] = units.wind_components(ds["sfcWind"], ds["sfcWindDir"])
+        u, v = units.wind_components(ds["sfcWind"], ds["sfcWindDir"])
+        ds["uas"], ds["vas"] = der(u, "from sfcWind and sfcWindDir"), der(v, "from sfcWind and sfcWindDir")
     return ds
 
 

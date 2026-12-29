@@ -44,6 +44,7 @@ class VarSpec:
     units: str
     interval_s: float | None = None
     note: str | None = None
+    history: list[str] = field(default_factory=list)   # processing before forkairos, "category: detail"
 
 
 @dataclass
@@ -71,6 +72,12 @@ class LocalSpec:
         raw["variables"] = {k: VarSpec(**v) for k, v in raw["variables"].items()}
         if raw.get("accumulation_label", "end") not in ("end", "start"):
             raise ValueError("accumulation_label must be 'end' or 'start'")
+        for name, vs in raw["variables"].items():
+            for step in vs.history:
+                cat = step.split(":", 1)[0].strip()
+                if cat not in schema.HISTORY_CATEGORIES:
+                    raise ValueError(f"{name}: history step {step!r}: category must be one of "
+                                     f"{schema.HISTORY_CATEGORIES}")
         return cls(**raw)
 
 
@@ -161,6 +168,9 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
     out = base.keep_canonical(out, variables)
+    for name, vs in spec.variables.items():
+        if name in out:                   # what was done to the variable before this file
+            out[name] = schema.with_history(out[name], "native", *vs.history, base=xr.DataArray())
     out = base.order_dims(out)
     out = schema.finalize(out, product=spec.product, source_file=path.name,
                           **({"references": spec.reference} if spec.reference else {}))

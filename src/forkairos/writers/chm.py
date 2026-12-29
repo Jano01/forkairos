@@ -40,7 +40,8 @@ UNDEFINED_DIRECTION = ("error", "persist")
 
 
 def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: float | None = None,
-          dtype: str = "float64", undefined_direction: str | float = "error") -> Path:
+          dtype: str = "float64", undefined_direction: str | float = "error",
+          allow_corrected: bool = False) -> Path:
     """Write ``ds`` (dims time/lat/lon) as a CHM 1.5 forcing file.
 
     ``lapse_rate`` (K m-1): constant ``t_lapse_rate`` when the dataset has none.
@@ -58,9 +59,17 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
     rep.raise_if_errors()
     if not {"lat", "lon"} <= set(ds.dims):
         raise ValueError("CHM needs a regular lat-lon grid (dims lat, lon): write the product's native grid")
-    if ds.attrs.get("scaled_to"):
-        provenance.notes.append("WARNING: CHM forcing written from a forkairos-scaled dataset; "
-                                "CHM will scale it again")
+    corrected = {v: sorted(schema.history_categories(ds[v]) & set(schema.REPEAT_GUARDED))
+                 for v in VARS if v in ds}
+    corrected = {v: c for v, c in corrected.items() if c}
+    if corrected or ds.attrs.get("scaled_to"):
+        what = "; ".join(f"{v}: {', '.join(c)}" for v, c in corrected.items()) or "scaled_to set"
+        if not allow_corrected:
+            raise ValueError(f"CHM applies its own altitude and terrain corrections; these variables already "
+                             f"have them ({what}). Write the product's native grid, or pass "
+                             "allow_corrected=True if CHM's corrections are switched off")
+        provenance.notes.append(f"WARNING: CHM forcing written with already corrected variables ({what}); "
+                                "CHM's own corrections must be switched off (allow_corrected=True)")
 
     times = ds.indexes["time"]          # constant step: checked by schema.validate above
     step_s = float((times[1] - times[0]).total_seconds()) if len(times) > 1 else 3600.0

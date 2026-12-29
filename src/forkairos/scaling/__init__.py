@@ -61,6 +61,8 @@ class ScalingOptions:
     extrapolation_policy: str = "fallback"  # ... "fallback" (product/fixed lapse rate and constant q
                                             # there), "warn" (keep, with a warning) or "error"
     max_extrapolated_fraction: float = 0.10  # warning when more of the target is extrapolated at all
+    allow_repeated_corrections: bool = False  # correct again a variable whose history already has
+                                              # that correction (elevation, terrain radiation)
 
 
 EXTRAPOLATION_POLICIES = ("fallback", "warn", "error")
@@ -341,6 +343,28 @@ def _lapse_choice(src: xr.Dataset, opts: ScalingOptions) -> tuple[str | float, s
     return float(choice), f"possible: fixed lapse rate {float(choice):.4f} K/m"
 
 
+_ELEVATION_METHODS = {"lapse_rate", "pressure_levels", "levels_anchored", "hypsometric", "standard_atmosphere",
+                      "constant_specific_humidity", "elevation_emissivity", "gradient"}
+
+
+def _history_steps(d: ScalingDecision, target: Target) -> list[str]:
+    """What ``d`` does to its variable, as history steps (``schema.HISTORY_ATTR``)."""
+    if d.method == "none":
+        return []
+    where = f"{target.kind} {target.crs} {target.ds.attrs.get('resolution_m', '')}".strip()
+    remap_ = d.parameters.get("remap", "bilinear")
+    out = [f"horizontal_interpolation: {remap_} to {where}"]
+    if d.method == "derived":
+        return [f"derived: {d.reason}"]
+    if d.method in _ELEVATION_METHODS:
+        out.append(f"elevation: {d.method}")
+    if d.method == "terrain" or (d.method in ("elevation_emissivity", "crawford_duchon") and target.has_terrain):
+        out.append(f"terrain_radiation: {'incidence, shading, sky view' if d.method == 'terrain' else 'sky view factor'}")
+    if d.method == "crawford_duchon":
+        out.insert(1, "parameterized: longwave from daily cloud fraction (Crawford-Duchon inspired)")
+    return out
+
+
 def _fallback_lapse(src: xr.Dataset, opts: ScalingOptions):
     """The existing alternative to the levels: the product's lapse rate, else the fixed one."""
     if "tas_lapse_rate" in src:
@@ -367,6 +391,18 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
     missing = [d for d in decisions if d.method == "missing"]
     if missing:
         raise ValueError("; ".join(f"{d.variable}: {d.reason}" for d in missing))
+    steps = {d.variable: _history_steps(d, target) for d in decisions}
+    repeated = []
+    for v, st in steps.items():
+        if v in src:
+            done = schema.history_categories(src[v]) & set(schema.REPEAT_GUARDED)
+            again = done & {s.split(":", 1)[0] for s in st}
+            if again:
+                repeated.append(f"{v} ({', '.join(sorted(again))}: {' | '.join(schema.history(src[v]))})")
+    if repeated and not opts.allow_repeated_corrections:
+        raise ValueError("These variables already went through the correction the plan would apply again: "
+                         + "; ".join(repeated) + ". Use the product before that correction, or set "
+                         "ScalingOptions(allow_repeated_corrections=True) if it is intended")
     prov = provenance or Provenance(product=src.attrs.get("product", "unknown"))
     prov.scaling = decisions
     prov.config = {**prov.config, "scaling_options": asdict(opts), "scaling_diagnostics": diag,
@@ -407,6 +443,12 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
     parts = [_apply(src.isel(time=np.where(day_index == k)[0]), target, how, opts)
              for k in np.unique(day_index)]
     out = xr.concat(parts, dim="time")
+    for v in out.data_vars:
+        recomputed = steps.get(v, [""])[0].startswith("derived")      # history starts again
+        base_da = src[v] if v in src and not recomputed else xr.DataArray()
+        out[v] = schema.with_history(out[v], *steps.get(v, []), base=base_da)
+    if repeated:
+        prov.notes.append("WARNING: corrections applied again (allow_repeated_corrections=True): " + "; ".join(repeated))
     for d in decisions:
         m = d.parameters.pop("_mass", None)
         if m is not None and m[1] > 0:
@@ -438,7 +480,8 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
 
     out = out.assign_coords({c: target.ds[c] for c in target.ds.coords if c != "azimuth"})
     out["orog"] = target.ds["elevation"]
-    attrs = {k: v for k, v in src.attrs.items() if k not in ("Conventions", "forkairos_format", "product")}
+    attrs = {k: v for k, v in src.attrs.items()
+             if k not in ("Conventions", "forkairos_format", "product", "scaled_to", "crs")}
     out = schema.finalize(out, product=src.attrs.get("product", "unknown"), **attrs,
                           scaled_to=f"{target.kind} {target.crs} {target.ds.attrs.get('resolution_m', '')}".strip(),
                           crs=str(target.crs))

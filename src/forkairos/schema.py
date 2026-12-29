@@ -29,6 +29,31 @@ from forkairos import vocabulary
 FORMAT_VERSION = "2"
 
 
+# Per-variable processing history: steps "category: detail", oldest first, joined by " | ".
+# Categories: native (as the product delivers it), bias_corrected_external, derived,
+# horizontal_interpolation, regrid, elevation, terrain_radiation, parameterized.
+HISTORY_ATTR = "forkairos_history"
+# a variable that already went through one of these is not corrected again by default
+REPEAT_GUARDED = ("elevation", "terrain_radiation")
+HISTORY_CATEGORIES = ("native", "bias_corrected_external", "derived", "horizontal_interpolation", "regrid",
+                      "elevation", "terrain_radiation", "parameterized")
+
+
+def history(da: xr.DataArray) -> list[str]:
+    h = str(da.attrs.get(HISTORY_ATTR, "")).strip()
+    return [s.strip() for s in h.split(" | ")] if h else []
+
+
+def history_categories(da: xr.DataArray) -> set[str]:
+    return {s.split(":", 1)[0].strip() for s in history(da)}
+
+
+def with_history(da: xr.DataArray, *steps: str, base: xr.DataArray | None = None) -> xr.DataArray:
+    """``da`` with the history of ``base`` (default: its own) followed by ``steps``."""
+    h = history(da if base is None else base) + [s for s in steps if s]
+    return da.assign_attrs({HISTORY_ATTR: " | ".join(h)})
+
+
 class IncompatibleFormat(ValueError):
     """An intermediate file of another format version."""
 
@@ -104,7 +129,10 @@ def finalize(ds: xr.Dataset, product: str, **global_attrs: str) -> xr.Dataset:
     ds = ds.copy()
     for name in ds.data_vars:
         if name in vocabulary.VARIABLES:
-            ds[name].attrs = vocabulary.VARIABLES[name].attrs()
+            own = {k: v for k, v in ds[name].attrs.items() if k.startswith("forkairos_")}
+            ds[name].attrs = {**vocabulary.VARIABLES[name].attrs(), **own}
+            if HISTORY_ATTR not in ds[name].attrs:
+                ds[name].attrs[HISTORY_ATTR] = "native"
     if "lat" in ds.coords:
         ds["lat"].attrs = {"standard_name": "latitude", "units": "degrees_north"}
     if "lon" in ds.coords:
