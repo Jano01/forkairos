@@ -608,7 +608,8 @@ FREQS = {"Horaria": "h", "Diaria": "D", "Mensual": "MS"}
 def open_result(path: str | Path) -> tuple[xr.Dataset, dict]:
     """A forkairos NetCDF and its provenance (``.json`` next to it, if any)."""
     path = Path(path)
-    ds = xr.open_dataset(path).load()
+    from forkairos import schema
+    ds = schema.cf_decode(xr.open_dataset(path).load())
     meta = Path(str(path) + ".json")
     prov = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
     return ds, prov

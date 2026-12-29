@@ -23,7 +23,7 @@ def open_intermediate(path: str | Path) -> xr.Dataset:
     if (fp := schema.format_problem(ds)) is not None:
         ds.close()
         raise schema.IncompatibleFormat(f"{Path(path).name}: {fp}")
-    return ds
+    return schema.cf_decode(ds)
 
 
 def migrate_v1(path: str | Path, out: str | Path) -> Path:
@@ -126,8 +126,20 @@ def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
         report.raise_if_errors()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    encoding = {v: {"dtype": "float32", "zlib": True, "complevel": 4} for v in ds.data_vars}
-    encoding["time"] = {"units": "hours since 1970-01-01 00:00:00", "calendar": "proleptic_gregorian"}
-    ds.to_netcdf(path, encoding=encoding, unlimited_dims=["time"])
+    ds = schema.cf_encode(ds)
+    # double, not int64: a valid type in every CF version and for every checker (exact for
+    # whole hours)
+    time_enc = {"units": "hours since 1970-01-01 00:00:00", "calendar": "proleptic_gregorian",
+                "dtype": "float64"}
+    encoding = {v: {"dtype": "float32", "zlib": True, "complevel": 4} for v in ds.data_vars
+                if v not in schema.CF_AUX}
+    if "time" in ds.coords:
+        encoding["time"] = time_enc
+    if "time_bnds" in ds:
+        encoding["time_bnds"] = {**time_enc, "_FillValue": None}
+    for v in ("lat_bnds", "lon_bnds", "height_2m", "height_10m"):
+        if v in ds:
+            encoding[v] = {"_FillValue": None}
+    ds.to_netcdf(path, encoding=encoding, unlimited_dims=["time"] if "time" in ds.dims else None)
     provenance.write(path)
     return path

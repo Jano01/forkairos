@@ -250,6 +250,6 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
     out = base.order_dims(out)
-    out = schema.finalize(out, product=m.label, source="Open-Meteo (open-meteo.com), CC BY 4.0")
+    out = schema.finalize(out, product=m.label, **{schema.HEIGHTS_ATTR: "2 10"}, source="Open-Meteo (open-meteo.com), CC BY 4.0")
     prov.notes.append(f"{client.calls} HTTP calls (cache hits not counted)")
     return base.Fetched(out, prov)

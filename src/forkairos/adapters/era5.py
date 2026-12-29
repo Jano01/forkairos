@@ -324,7 +324,7 @@ def from_files(requests: list[Request], domain: Domain | None = None,
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
     out = base.order_dims(out)
-    out = schema.finalize(out, product=prov.product,
+    out = schema.finalize(out, product=prov.product, **{schema.HEIGHTS_ATTR: "2 10"}, 
                           references="Hersbach et al. (2020), doi:10.1002/qj.3803")
     return base.Fetched(out, prov)
 

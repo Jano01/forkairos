@@ -431,7 +431,7 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
     out = base.order_dims(out)
-    out = schema.finalize(out, product=PRODUCT, source="ECMWF Open Data (data.ecmwf.int), CC BY 4.0")
+    out = schema.finalize(out, product=PRODUCT, **{schema.HEIGHTS_ATTR: "2 10"}, source="ECMWF Open Data (data.ecmwf.int), CC BY 4.0")
     return base.Fetched(out, prov)
 
 

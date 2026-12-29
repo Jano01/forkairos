@@ -280,3 +280,108 @@ def _cross_checks(ds: xr.Dataset, rep: Report) -> None:
         if f:
             rep.add("warning", "ps", f"Pressure more than 15 % from the standard atmosphere at orog in "
                                      f"{100 * f:.3g} % of the values")
+
+
+# ---------------------------------------------------------------------------
+# CF metadata added on writing (F11) and removed on reading, so that the dataset
+# the adapters, the scaling and the writers handle stays the same.
+
+# global attribute set by an adapter whose product states the reference heights
+HEIGHTS_ATTR = "forkairos_reference_heights_m"
+SCREEN_LEVEL = ("tas", "tdps", "hurs", "huss")       # at the first height (2 m)
+WIND_LEVEL = ("uas", "vas", "sfcWind", "sfcWindDir")  # at the second (10 m)
+CF_AUX = ("time_bnds", "lat_bnds", "lon_bnds", "crs", "height_2m", "height_10m", "point_name")
+
+
+def _time_step(ds: xr.Dataset) -> pd.Timedelta | None:
+    res = ds.attrs.get("time_coverage_resolution")
+    if isinstance(res, str) and res.startswith("PT") and res.endswith("H"):
+        return pd.Timedelta(hours=float(res[2:-1]))
+    t = pd.DatetimeIndex(ds["time"].values) if "time" in ds.dims else None
+    if t is None or len(t) < 2:
+        return None
+    return pd.Series(np.diff(t.values)).mode().iloc[0]
+
+
+def _edges(c: np.ndarray) -> np.ndarray:
+    mid = (c[1:] + c[:-1]) / 2.0
+    return np.stack([np.r_[c[0] - (mid[0] - c[0]), mid], np.r_[mid, c[-1] + (c[-1] - mid[-1])]], axis=-1)
+
+
+def cf_encode(ds: xr.Dataset) -> xr.Dataset:
+    """Add the CF metadata that the in-memory format leaves implicit, for writing.
+
+    - ``time_bnds``: each value is a mean or a state over the interval ending at its time
+      stamp, ``[t - step, t]`` (step from ``time_coverage_resolution``, else the most
+      common spacing);
+    - ``lat_bnds``/``lon_bnds`` of a regular (lat, lon) grid, at the midpoints;
+    - for a projected (y, x) grid, a ``crs`` grid-mapping variable from the global
+      ``crs`` attribute, referenced by every gridded variable;
+    - scalar ``height_2m``/``height_10m`` coordinates of the near-surface variables,
+      only when the product states those heights (``forkairos_reference_heights_m``);
+    - a ``comment`` on rsds/rlds whose history includes a terrain correction: the flux
+      is no longer the one through a horizontal plane.
+    """
+    ds = ds.copy()
+    if "time" in ds.dims and (step := _time_step(ds)) is not None:
+        t = ds["time"].values
+        ds["time_bnds"] = (("time", "nv"), np.stack([t - step.to_timedelta64(), t], axis=-1))
+        ds["time"].attrs["bounds"] = "time_bnds"
+    for c in ("lat", "lon"):
+        if c in ds.dims and ds[c].ndim == 1 and ds.sizes[c] >= 2:
+            ds[f"{c}_bnds"] = ((c, "nv"), _edges(ds[c].values.astype("float64")))
+            ds[c].attrs["bounds"] = f"{c}_bnds"
+    gridded = [v for v in ds.data_vars if v not in CF_AUX]
+    if "x" in ds.dims and "y" in ds.dims and ds.attrs.get("crs"):
+        from pyproj import CRS
+        crs = CRS.from_user_input(ds.attrs["crs"])
+        ds["crs"] = ((), np.int32(0), crs.to_cf())
+        for v in gridded:
+            if "x" in ds[v].dims:
+                ds[v].attrs["grid_mapping"] = "crs"
+    heights = str(ds.attrs.get(HEIGHTS_ATTR, "")).split()
+    at = {}
+    if len(heights) == 2:
+        for name, h, members in (("height_2m", heights[0], SCREEN_LEVEL), ("height_10m", heights[1], WIND_LEVEL)):
+            present = [v for v in members if v in ds.data_vars]
+            if present:
+                # a variable, not an xarray coordinate: xarray would list a scalar
+                # coordinate in every variable's "coordinates"
+                ds[name] = ((), float(h), {"standard_name": "height", "units": "m", "positive": "up",
+                                           "long_name": "height above the surface"})
+                at.update({v: name for v in present})
+    if "point" in ds.dims and "point" in ds.coords and ds["point"].dtype.kind in "OUS":
+        # point names as a character array: variable-length strings are not in every
+        # CF version nor accepted by the checkers
+        names = ds["point"].values.astype(str)
+        ds = ds.drop_vars("point").assign_coords(
+            point_name=("point", names, {"long_name": "name of the target point"}))
+        ds["point_name"].encoding = {"dtype": "S1", "char_dim_name": "name_strlen"}
+    for v in gridded:
+        aux = [c for c in ds.coords if c not in ds.dims and ds[c].dims
+               and set(ds[c].dims) <= set(ds[v].dims)]
+        ds[v].encoding["coordinates"] = " ".join(aux + ([at[v]] if v in at else [])) or None
+        if ds[v].encoding["coordinates"] is None:
+            del ds[v].encoding["coordinates"]
+    for v, what in (("rsds", "on the sloped, shaded surface of the target cell"),
+                    ("rlds", "reduced by the sky view factor of the target cell")):
+        if v in ds.data_vars and "terrain_radiation" in history_categories(ds[v]):
+            ds[v].attrs["comment"] = (f"Terrain-corrected: flux {what}, not through a horizontal plane "
+                                      f"as the standard_name describes; see {HISTORY_ATTR}.")
+    return ds
+
+
+def cf_decode(ds: xr.Dataset) -> xr.Dataset:
+    """Undo :func:`cf_encode`: the dataset as the adapters and the scaling build it."""
+    if "point_name" in ds.variables:
+        ds = ds.assign_coords(point=("point", ds["point_name"].values.astype(str).astype(object)))
+    ds = ds.drop_vars([v for v in CF_AUX if v in ds.variables])
+    for c in ("time", "lat", "lon"):
+        if c in ds.coords:
+            ds[c].attrs.pop("bounds", None)
+    for v in ds.data_vars:
+        ds[v].attrs.pop("grid_mapping", None)
+        if v in ("rsds", "rlds") and str(ds[v].attrs.get("comment", "")).startswith("Terrain-corrected"):
+            ds[v].attrs.pop("comment")
+        ds[v].encoding.pop("coordinates", None)
+    return ds
