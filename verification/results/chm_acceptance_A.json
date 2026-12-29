@@ -1,0 +1,82 @@
+{
+ "case": "A: CHM 1.5.4 with the forkairos forcing, against SnowDA7 results/prueba_version/1.5.4/A (same JSON, only the forcing file changed)",
+ "date": "2026-12-29",
+ "job": "NLHPC 19865695, 44 ranks, chm/1.5.4-mpi-zen4-j, 138 s, COMPLETED, clean_exit, empty chm.err",
+ "forcing": {
+  "file": "forcing_chm.nc (forkairos, local adapter + CHM writer, HRES-MBCn original md5 d51bd91ebafd690f9e0b8a49ac91991f)",
+  "md5": "637e3bfea60db5e196103370441ac480",
+  "period": "2020-06-16 01:00 .. 2020-08-01 00:00"
+ },
+ "run_period": "2020-06-17 00:00 .. 2020-06-24 23:00 (as the reference run)",
+ "json_changes": [
+  "option.prj_name",
+  "output.ugrid.base_name",
+  "output.LagunaNegra.file",
+  "forcing.file"
+ ],
+ "chm_read": {
+  "variables_remapped": [
+   "press",
+   "p",
+   "Qsi",
+   "rh",
+   "t_lapse_rate",
+   "t",
+   "u -> U_R",
+   "vw_dir"
+  ],
+  "grid": "14 (x) by 16 (y)",
+  "timestep": "01:00:00",
+  "stations_per_face": 4,
+  "log_differences_from_reference": "forcing path, file start/end and time epoch (1970 vs 1900) only; same warning types"
+ },
+ "ugrid_comparison": {
+  "times": [
+   "2020-06-17T00:00",
+   "2020-06-24T23:00",
+   192
+  ],
+  "variables": {
+   "swe": {
+    "max_abs_diff": 0.0,
+    "n_different": 0,
+    "n_values": 17063424,
+    "same_nan": true,
+    "max_value": 5146.624999999999
+   },
+   "snowdepthavg_vert": {
+    "max_abs_diff": 0.0,
+    "n_different": 0,
+    "n_values": 17063424,
+    "same_nan": true,
+    "max_value": 20.632812499999996
+   }
+  },
+  "same_times": true,
+  "same_sizes": {
+   "time": [
+    192,
+    192
+   ],
+   "nMesh2_face": [
+    88872,
+    88872
+   ],
+   "Three": [
+    3,
+    3
+   ],
+   "nMesh2_node": [
+    51655,
+    51655
+   ]
+  },
+  "identical": true,
+  "pass": true
+ },
+ "point_output": {
+  "LagunaNegra": "byte-identical (193 lines)",
+  "output_points.*.vtp": "44 of 44 byte-identical"
+ },
+ "verdict": "criteria A.1-A.3 of verification/chm/PROCEDURE.md met: CHM read the file, loaded every variable, and its output is identical to the run with the CF file SnowDA7 used"
+}

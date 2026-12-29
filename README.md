@@ -20,9 +20,8 @@ needed and asked for. Other products are added through adapters.**
 >
 > | State | What |
 > |---|---|
-> | Demonstrated | Offline integration end to end. Format 2 and its CF metadata pass `cfchecker`. Writes are atomic, and a data file with a record that is not its own is refused. ARCO, Open-Meteo (`era5`), ECMWF Open Data and DEM downloads were checked on short real periods. The CHM writer keeps the values and stamps of the HRES-MBCn original. |
-> | Preliminary | MuSA/FSM2: a short open-loop run read a forkairos forcing, without assimilation. CDS: one day (see `verification/README.md`). Open-Meteo models other than `era5`: their conventions are hypotheses [H]. |
-> | Pending | The comparison with the CF file CHM 1.5.4 actually ran with: it is on the cluster. A CHM run with a forkairos file, on the cluster, when authorised. |
+> | Demonstrated | Offline integration end to end. Format 2 and its CF metadata pass `cfchecker`. Writes are atomic, and a data file with a record that is not its own is refused. ARCO, Open-Meteo (`era5`), ECMWF Open Data and DEM downloads were checked on short real periods. CHM 1.5.4 on NLHPC: the forkairos forcing is equivalent to the CF file CHM already ran with, and a run with it gives output identical to the reference run. |
+> | Preliminary | MuSA/FSM2: a short open-loop run read a forkairos forcing, without assimilation. CDS: one day, its values equal to ARCO; the altitude request stayed in the CDS queue (see `verification/README.md`). Open-Meteo models other than `era5`: their conventions are hypotheses [H]. |
 >
 > The longwave altitude correction is optional and off by default (`rlds_method="interpolation"`
 > since the review of 29-dic-2026; this can change results, see the CHANGELOG).
@@ -32,6 +31,8 @@ needed and asked for. Other products are added through adapters.**
 >   ([`docs/manual/forkairos_manual.pdf`](docs/manual/forkairos_manual.pdf), Spanish);
 > - the module audit, a guide for human development and the validation state:
 >   [`docs/desarrollo/`](docs/desarrollo/) (Spanish);
+> - a practical user guide (install, download, prepare forcings), separate from the manual:
+>   [`docs/guia_usuario/guia_usuario.pdf`](docs/guia_usuario/guia_usuario.pdf) (Spanish);
 > - the checks on real data, reproducible: [`verification/`](verification/). A desktop app (`forkairos-app`) shows the basin, launches downloads and plots the series.
 > v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
@@ -163,7 +164,7 @@ anonymous token. The output is a GeoTIFF in the domain's UTM zone, with a margin
 computation and a provenance record citing the product's DOI.
 
 Model writers. MuSA/FSM2 read the MuSA files in a short run. The CHM file follows what CHM 1.5.4
-reads according to its source; no CHM run has read one yet:
+reads according to its source; CHM 1.5.4 ran with one and gave output identical to the reference run:
 
 ```python
 from forkairos.writers import chm, musa

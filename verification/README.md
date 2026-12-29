@@ -21,19 +21,19 @@ installed. Each case below is marked:
 | `om_conventions` | `providers_open_meteo.py` | provider conventions | Open-Meteo archive, free, < 1 MB | [C] `results/om_conventions.json` |
 | `om_precipitation` | `providers_open_meteo.py` (Río Toro) | provider conventions | Open-Meteo archive, free, < 1 MB | [C] `results/om_precipitation.json` |
 | `arco_live` | `providers_arco.py` | provider access and reproducibility | ARCO (Google), public, ~102 MB | [C] `results/arco_live.json` |
-| `cds_live` | `providers_cds.py` | provider access and conventions | CDS, the user's key, a few kB | [T] the day arrived; the altitude request is still queued (29-dic-2026) |
+| `cds_live` | `providers_cds.py`, `providers_cds_values.py` | provider access and conventions | CDS, the user's key, a few kB | values [C] `results/cds_live.json`; the altitude request stayed queued: limitation of the service, closed without it |
 | `acquisition_audit` | `acquisition_audit.py` | provider access, coverage, cache, provenance | none (blocked; reads the caches above) | [C] `results/acquisition_audit.json` |
 | `eod_conventions` | `providers_ecmwf_open.py` | provider conventions | ECMWF Open Data, free, ~66 MB | [R] |
 | `cf` | `cf_files.py` + cfchecker | format (CF-1.7) | none | [R] |
 | `musa_open_loop` | `musa_wsl/*.sh` | model compatibility (preliminary) | none | [R] |
-| `chm_equivalence` | `chm_forcing_equivalence.py`, `chm_compare.py` | model format compatibility | none | against the original [C]; against the CF file CHM read: **not run** (file not available locally) `results/chm_equivalence*.json` |
+| `chm_equivalence` | `chm_forcing_equivalence.py`, `chm_compare.py` | model format compatibility | none (the direct comparison ran on the cluster, reading the file in place) | against the original [C]; against the CF file CHM 1.5.4 ran with [C] `results/chm_equivalence*.json` |
+| `chm_run` | `chm/PROCEDURE.md` (Spanish), `chm/aceptacion.sh` | model compatibility | NLHPC, authorised by the user | case A [C] identical output `results/chm_acceptance_A.json` |
 | `wrf_saag_live` | `providers_wrf_saag.py` | provider access and conventions (v0.3) | NCAR GDEX, public, ~210 MB | [C] `results/wrf_saag_live.json` |
 | `cr2met_live` | `providers_cr2met.py` | provider access, versions, cache (v0.3) | CR2 server, public, ~130 MB | [C] `results/cr2met_live.json` |
 | `wrf_saag_regrid` | `regrid_wrf_saag.py` | projected regrid: conservation, stamps, provenance, CHM file (v0.3) | NCAR GDEX, public, ~390 MB | [C] `results/wrf_saag_regrid.json` |
 | `gdal_conservation` | `gdal_conservation.py` | whether GDAL resampling conserves mass (v0.3) | none | [C] `results/gdal_conservation.json` |
 | `hres_archive_live` | `hres_archive_live.py` | archive: resume, no duplicates, integrity (v0.3) | ECMWF Open Data, ~18 MB | [C] `results/hres_archive_live.json` |
 | `hres_archive_estimates` | `python -m forkairos.hres_archive estimate` + one measured run at 0.1 degree | archive: traffic, storage, mirror history (v0.3) | ECMWF Open Data, ~57 MB | [C] `results/hres_archive_estimates.json` |
-| `chm_run` | `chm/PROCEDURE.md` (Spanish) | model compatibility | — | [T] awaits the user's authorisation (NLHPC) |
 
 ## Data (`local_data.json`)
 
@@ -165,8 +165,22 @@ python verification/providers_cds.py OUT ARCO_CACHE [DAY]
 
 Authorised by the user on 29-dic-2026, with the key already configured; the script never reads
 or prints it. It sends two requests for 2020-07-03, `tas` and `pr`, El Yeso box: the day with its
-closing stamp, and the altitude. The day arrived (35 kB). On 29-dic-2026 the altitude request was
-still in the CDS queue, so there is no result yet.
+closing stamp, and the altitude. The day arrived (35 kB) in 23 s. The altitude request (one
+geopotential field) was accepted at 18:23 UTC and was still queued, not started, at 20:45 UTC; the
+client was stopped then, and the case is closed without it.
+
+Without the altitude the intermediate format cannot be built (`orog` is required), so the values
+were compared raw with `providers_cds_values.py CDS_DAY_FILE ARCO_CACHE` (offline):
+
+- the 24 stamps of 2020-07-03 (01:00 to 00:00) are the same;
+- `t2m` against ARCO `tas`: at most 0.001 K apart (1.65 K shifted one hour);
+- `tp` against ARCO `pr`: at most 0.0003 mm/h apart (0.24 mm/h shifted one hour), so the hour ends at
+  the stamp, as for ARCO.
+
+Not done: the intermediate file from the CDS, its validation and `orog`. They depend on the CDS
+queue, which in this session did not start a one-field request in over two hours. That is a
+limitation of the service, not of the adapter, whose request and conversion are covered by the
+offline tests with a simulated client.
 
 ## acquisition_audit: what each provider returned, checked the same way
 
@@ -203,9 +217,7 @@ Recorded on 29-dic-2026 for 2025-07-01 and 700 hPa: 99 byte-range requests, 65.8
 - Its phase basis (mixed water/ice below 0 °C, as in the IFS) is the documented IFS convention.
   It was not checked numerically [H].
 
-data.ecmwf.int keeps about three days, but the Google and AWS mirrors keep older runs (from
-2023-07-12 on 29-dic-2026); their retention is not guaranteed. If the default day disappears,
-pass a newer `DAY`.
+Open Data keeps only recent runs, so the default day will stop working; pass a newer `DAY`.
 
 ## cf: cfchecker on the written files
 
@@ -281,13 +293,16 @@ Two comparisons, kept apart:
    So are precipitation (mm per hour, `mm/hr` in both, with no ×1000) and wind (`U_R` speed, and
    `vw_dir` as the direction it comes from).
 
-   **The file CHM 1.5.4 ran with has not been compared.** It is SnowDA7's
-   `data/forcings/forz_ECMWF_ElYeso_cf.nc` (md5 `fa3ad8bca07ad1df7590556a3c0526b8`). It is on the
-   cluster, and there is no copy here. The comparison was exercised against a local reconstruction
-   built with SnowDA7's own `convertir()` (`chm/reconstruct_snowda7_cf.py`). The reconstruction's md5
-   is different. It is equivalent, with no failed check: `results/chm_equivalence_reconstruction.json`.
-   That shows the comparison works; it does not show the direct equivalence. `tests/test_chm_compare.py`
-   checks that each difference that matters to CHM fails.
+   **Direct comparison, 29-dic-2026** [C]: against SnowDA7's `data/forcings/forz_ECMWF_ElYeso_cf.nc`,
+   read in place on the cluster (md5 `fa3ad8bca07ad1df7590556a3c0526b8`, checked). The forkairos file
+   covers 2020-06-16 01:00 to 2020-08-01 00:00 (1104 stamps). Every check passes; the largest value
+   difference is 2.8·10⁻¹⁴ (`t`). The only difference reported is the `Qsi` unit string, which CHM
+   ignores. Result: `results/chm_equivalence_direct.json`. The reference file was not copied, so
+   SnowDA7's data are not duplicated.
+
+   Before that, the comparison was exercised against a local reconstruction built with SnowDA7's own
+   `convertir()` (`chm/reconstruct_snowda7_cf.py`; `results/chm_equivalence_reconstruction.json`).
+   `tests/test_chm_compare.py` checks that each difference that matters to CHM fails.
 
 ## wrf_saag_live: WRF-SAAG from NCAR GDEX, El Yeso, one rainy day (v0.3)
 
@@ -380,7 +395,31 @@ Recorded on 29-dic-2026: El Yeso, 0.25 degree, steps 0–12 h, 8 fields.
   764 MB per run and 545 GB a year, and stores ~65 MB a year.
 - Nothing was scheduled.
 
-## chm_run
+## chm_run: CHM 1.5.4 on NLHPC with a forkairos forcing (case A)
 
-See `chm/PROCEDURE.md`. It has not been run. Running CHM on NLHPC needs the user's authorisation.
-CHM 1.4.5 is no longer on the cluster; the procedure uses CHM 1.5.4, as SnowDA7 does.
+Authorised by the user on 29-dic-2026. Everything ran in its own directory on the cluster
+(`~/forkairos_aceptacion`); from SnowDA7 only the mesh was linked, read-only, and the reference
+results were read. Nothing in SnowDA7 was written.
+
+```
+python3 chm/armar_json_fk.py <SnowDA7>/results/prueba_version/1.5.4/A/A.json A_fk FORCING A_fk/A_fk.json
+sbatch chm/aceptacion.sh A_fk                    # 44 ranks, chm/1.5.4-mpi-zen4-j
+python3 chm/compare_ugrid.py A_fk/A_fk.nc <SnowDA7>/results/prueba_version/1.5.4/A/prueba_A.nc
+```
+
+- **Reference run:** SnowDA7's version test A (CHM 1.5.4, 2020-06-17 00:00 to 06-24 23:00, no
+  initial state, mesh `EY_16dir_T15_V2_perm_mesh`, 44 ranks), made with the CF file above.
+- **Configuration:** the same JSON. Only the project name, the output names and `forcing.file`
+  changed (`armar_json_fk.py` prints the changes).
+- **Run:** job 19865695, 138 s, clean exit, empty error output.
+- **What CHM read:** `t`, `t_lapse_rate`, `rh`, `p`, `u` (as `U_R`), `vw_dir`, `press` and `Qsi`, on
+  a 14 × 16 grid, hourly, with 4 stations per face. Its log differs from the reference only in the
+  forcing path, the file's start and end, and the time epoch (1970 against 1900); the warnings are
+  the same.
+- **Output:** identical. `swe` and `snowdepthavg_vert` match in all 17,063,424 values each (192
+  hours × 88,872 faces), with 0 differences. The Laguna Negra point file and the 44 point
+  outputs are byte-identical.
+
+Result: `results/chm_acceptance_A.json`. This shows that CHM 1.5.4 reads a forkairos forcing
+and simulates exactly as with the file it already used. It does not validate CHM's physics or the
+forcing's quality.

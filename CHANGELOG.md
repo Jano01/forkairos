@@ -1,5 +1,27 @@
 # Changelog
 
+## Acceptance — 2026-12-29 (still 0.2.0rc1, not tagged)
+
+### Verified
+
+- **CHM 1.5.4 on NLHPC**, authorised by the user, in a directory of its own, with nothing written in
+  SnowDA7.
+  - The forkairos forcing is equivalent, for CHM, to the CF file SnowDA7 ran with: 1104 stamps,
+    largest difference 2.8e-14 (`results/chm_equivalence_direct.json`).
+  - The same run as SnowDA7's version test A, with only the forcing changed, gives identical
+    output: 0 differences in `swe` and `snowdepthavg_vert`, with byte-identical point files
+    (`results/chm_acceptance_A.json`).
+  - Tools: `verification/chm/armar_json_fk.py`, `aceptacion.sh`, `compare_ugrid.py`.
+- **CDS:** the day's values equal ARCO, at most 0.001 K and 0.0003 mm/h apart
+  (`verification/providers_cds_values.py`). The altitude request stayed queued more than two hours.
+  This is recorded as a limitation of the service, and the case is closed without it.
+
+### Added
+
+- `docs/guia_usuario/guia_usuario.pdf`: a practical user guide, separate from the technical
+  manual. It covers installing, downloading data and preparing CHM and MuSA forcings, with the
+  limitations of each version.
+
 ## After the independent review — 2026-12-29 (still 0.2.0rc1, not tagged)
 
 ### Changed (may change results)

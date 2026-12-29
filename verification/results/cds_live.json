@@ -1,0 +1,28 @@
+{
+ "day": "2020-07-03",
+ "stamps": [
+  "2020-07-03T01:00",
+  "2020-07-04T00:00",
+  24
+ ],
+ "cells": 4,
+ "against_arco": {
+  "tas": {
+   "max_abs_diff": 0.000946044921875,
+   "mean_abs": 261.4512031873067,
+   "same_stamps": true,
+   "max_abs_diff_shifted_1h": 1.65069580078125
+  },
+  "pr": {
+   "max_abs_diff": 8.640603886710574e-08,
+   "mean_abs": 4.319422360923555e-05,
+   "same_stamps": true,
+   "max_abs_diff_shifted_1h": 6.638001650571822e-05
+  }
+ },
+ "cds_requests": {
+  "day (t2m, tp, 2020-07-03..04)": "accepted 18:22:36 UTC, running 18:22:46, successful 18:22:59 (29-dic-2026)",
+  "altitude (geopotential, one field)": "accepted 18:23:05 UTC; still 'accepted' (queued, not started) at 20:45 UTC; the client stopped waiting then"
+ },
+ "not_done": "intermediate format, validation and orog comparison: they need the altitude request (CDS queue)"
+}
