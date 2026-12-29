@@ -1,0 +1,422 @@
+% forkairos: guia practica de usuario (independiente del manual tecnico)
+% Compilar: latexmk -pdf guia_usuario.tex
+\documentclass[11pt,a4paper,oneside]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot,es-noshorthands,es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{icomma}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+
+\definecolor{codebg}{RGB}{246,246,246}
+\definecolor{nota}{RGB}{235,242,250}
+\lstset{basicstyle=\ttfamily\small, backgroundcolor=\color{codebg}, frame=single,
+  rulecolor=\color{black!15}, breaklines=true, columns=fullflexible, keepspaces=true,
+  showstringspaces=false, aboveskip=0.7em, belowskip=0.7em, literate={á}{{\'a}}1 {é}{{\'e}}1
+  {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1 {°}{{\textdegree}}1}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\fk}{\textsf{forkairos}}
+\newcommand{\vdos}{\textsf{\small[v0.2]}}
+\newcommand{\vtres}{\textsf{\small[v0.3]}}
+\newsavebox{\avisobox}
+\newenvironment{aviso}{\par\medskip\noindent\begin{lrbox}{\avisobox}\begin{minipage}{0.96\linewidth}\small}{\end{minipage}\end{lrbox}\colorbox{nota}{\usebox{\avisobox}}\par\medskip}
+
+\setlist{itemsep=2pt, topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\fk{}: guía de usuario}
+\fancyhead[R]{\small\nouppercase{\leftmark}}
+\fancyfoot[C]{\thepage}
+
+\title{\fk{}\\[0.4em]\Large Guía de usuario\\[0.3em]
+  \normalsize Instalar, descargar datos y preparar forzantes para CHM y MuSA}
+\author{Cristóbal Sardá\\[0.2em]\small Redacción asistida por Claude Code (Anthropic)}
+\date{29 de diciembre de 2026 \quad·\quad versiones 0.2.0rc1 (rama \code{v2}) y 0.3 (rama \code{v0.3}, en desarrollo)}
+
+\begin{document}
+\maketitle
+
+\begin{aviso}
+Esta guía dice \emph{cómo usar} \fk{}. Los métodos, las ecuaciones, las verificaciones y el
+detalle de cada producto están en el manual técnico
+(\code{docs/manual/forkairos_manual.pdf}). Lo marcado \vtres{} solo existe en la rama
+\code{v0.3}; todo lo demás está en las dos ramas.
+\end{aviso}
+
+\tableofcontents
+
+% ======================================================================
+\section{Qué hace \fk{} y qué no}
+
+\fk{} descarga o lee un producto meteorológico, lo lleva a un formato común con unidades y
+metadatos explícitos, lo comprueba y lo escribe como forzante de un modelo de nieve (CHM 1.5 o
+FSM2/MuSA). Junto a cada archivo deja un registro de procedencia (\code{.json}) con el producto,
+las sumas de control, la versión del código y cada decisión tomada.
+
+Las etapas son tres y van separadas:
+\begin{enumerate}
+  \item \textbf{Adquisición}: se descarga el producto o se lee un archivo local.
+  \item \textbf{Preparación}: se convierte al formato intermedio, se valida y se registra la procedencia.
+  \item \textbf{Transformación física opcional}: el escalamiento al terreno, solo para MuSA y solo
+        cuando hace falta. CHM escala por su cuenta, así que para CHM no se escala.
+\end{enumerate}
+
+\fk{} \textbf{no} corrige sesgos, no combina productos y no valida la calidad de un producto. Esas
+son decisiones del usuario.
+
+% ======================================================================
+\section{Instalación}
+
+\subsection{Requisitos}
+Python 3.11 o posterior y \code{git}. En Windows conviene Anaconda. La carpeta de trabajo no debe
+tener tildes ni eñes: netCDF4 en Windows no escribe en esas rutas.
+
+\subsection{Instalar}
+\begin{lstlisting}
+git clone https://github.com/Jano01/forkairos.git
+cd forkairos
+git checkout v2            # version operativa 0.2;  o:  git checkout v0.3
+pip install -e ".[app]"    # biblioteca, aplicacion y todos los proveedores de la v0.2
+\end{lstlisting}
+
+Grupos opcionales, si no se quiere todo:
+
+\begin{tabularx}{\textwidth}{@{}lXl@{}}
+\toprule
+Grupo & Para qué & Versión \\
+\midrule
+\code{arco} & ERA5 desde la copia pública de Google (sin cuenta) & \vdos \\
+\code{era5} & ERA5 desde el Copernicus CDS (con cuenta) & \vdos \\
+\code{hres} & ECMWF HRES (Open Data); también el archivo de corridas & \vdos \\
+\code{openmeteo} & Open-Meteo & \vdos \\
+\code{app} & aplicación de escritorio con los proveedores anteriores & \vdos \\
+\code{saag} & WRF-SAAG (NCAR) & \vtres \\
+\code{cr2met} & CR2MET & \vtres \\
+\code{dev} & pruebas & \vdos \\
+\bottomrule
+\end{tabularx}
+
+Con la v0.3, la aplicación necesita el grupo \code{saag} para ofrecer WRF-SAAG:
+\code{pip install -e ".[app,saag]"}.
+
+\subsection{Cuenta del CDS (solo si se usa ERA5 por el CDS)}
+Crear una cuenta en \url{https://cds.climate.copernicus.eu}, aceptar la licencia de ERA5 y guardar
+la clave en \code{~/.cdsapirc} (en Windows, \texttt{C:\textbackslash Users\textbackslash <usuario>\textbackslash .cdsapirc}):
+\begin{lstlisting}
+url: https://cds.climate.copernicus.eu/api
+key: <clave personal>
+\end{lstlisting}
+La clave es personal: no va en el código ni en el repositorio. Los demás proveedores no piden cuenta.
+
+\subsection{Comprobar}
+\begin{lstlisting}
+pip install -e ".[dev]"
+pytest -m "not network"       # unos 2 minutos, sin red
+\end{lstlisting}
+
+\subsection{En un clúster}
+Sin aplicación, en un entorno propio:
+\begin{lstlisting}
+python -m venv ~/venvs/forkairos && source ~/venvs/forkairos/bin/activate
+pip install "forkairos[arco,hres] @ git+https://github.com/Jano01/forkairos.git@v2"
+\end{lstlisting}
+Para fijar una versión exacta, se cambia \code{@v2} por un commit o una etiqueta. Conviene correr
+desde un disco de trabajo con espacio, porque las cachés se crean en la carpeta actual. Si los
+nodos de cálculo no tienen internet, se descarga en el nodo de acceso.
+
+% ======================================================================
+\section{Elegir el producto}
+
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{3.3cm}>{\raggedright}p{3.7cm}X@{}}
+\toprule
+Producto & Cobertura & Cuándo usarlo \\
+\midrule
+ERA5 (ARCO) \vdos & 1940 a hoy, horario, 0,25° & Simulaciones históricas. Sin cuenta ni cola; el costo es el tráfico \\
+ERA5 (CDS) \vdos & igual & Los mismos datos con menos tráfico, pero la cola del CDS puede tardar horas \\
+ECMWF HRES \vdos & 0,25° desde 2024-03-06; 0,1° desde 2026-10-21; cada 3 h & Temporadas recientes a mayor resolución \\
+Open-Meteo \vdos & según el modelo & Pruebas rápidas y pronósticos. Sin onda larga \\
+Archivo local \vdos & el del archivo & Productos ya preparados, como HRES-MBCn de SPTC, con una especificación YAML \\
+WRF-SAAG \vtres & 2000--2021, horario, 4 km & Reanálisis regional de alta resolución. Tráfico alto (\S\ref{sec:saag}) \\
+CR2MET \vtres & 1959 a hoy según la versión, diario, 0,05° & Referencia diaria de precipitación y temperatura. \textbf{No} es un forzante completo \\
+\bottomrule
+\end{tabularx}
+
+% ======================================================================
+\section{Descargar datos con la aplicación}
+
+\begin{lstlisting}
+forkairos-app        # se abre en el navegador, http://localhost:8501
+forkairos-window     # la misma aplicacion en su propia ventana
+\end{lstlisting}
+La aplicación sirve solo en el propio computador (\code{localhost}). Las descargas siguen aunque se
+cierre la ventana.
+
+\paragraph{Barra lateral}, en orden:
+\begin{enumerate}
+  \item \textbf{Carpeta de trabajo}: donde quedan las descargas (por defecto \code{outputs/app}).
+  \item \textbf{Cuenca}: un archivo (GeoPackage, GeoJSON, KML o shapefile en \code{.zip}), una ruta o
+        una caja de coordenadas. Se le da un nombre y un margen (5~km por defecto).
+  \item \textbf{Proveedor}: cada uno muestra sus notas (cuenta, volumen, tiempos).
+  \item \textbf{Período y variables}: la aplicación consulta qué fechas tiene el proveedor y avisa si
+        el período queda fuera. Si el producto los tiene, se pueden pedir niveles de presión (para
+        MuSA en montaña: 700, 600 y 500~hPa en los Andes centrales).
+  \item \textbf{DEM} (opcional): Copernicus GLO-30 o GLO-90, NASADEM o ALOS. Hace falta para
+        exportar a MuSA.
+\end{enumerate}
+
+\paragraph{Pestañas.}
+\begin{description}
+  \item[Mapa] La cuenca y las celdas que traerá la descarga, con el número de celdas y el tráfico
+        estimado. Hay que revisarlo antes de descargar.
+  \item[Descargas] El botón \emph{Descargar}, la lista de trabajos con su avance y los botones
+        \emph{Cancelar}, \emph{Reanudar} (baja solo lo que falta) y \emph{Cargar}. Desde aquí también
+        se abre un resultado ya existente.
+  \item[Series de tiempo] Series horarias, diarias o mensuales: media ponderada por la cuenca, media
+        de las celdas o una celda. Se descargan en CSV.
+  \item[Análisis] Resumen, valores mensuales, validación, procedencia y las exportaciones a CHM y a
+        MuSA (\S\ref{sec:chm}, \S\ref{sec:musa}).
+\end{description}
+
+Cada descarga es una carpeta en \code{outputs/app/jobs/} con \code{job.json} (lo pedido),
+\code{log.txt}, \code{result.nc} y su \code{result.nc.json} (la procedencia).
+
+% ======================================================================
+\section{Descargar datos desde Python}
+
+\begin{lstlisting}[language=Python]
+from forkairos import Domain
+from forkairos.adapters import era5_arco, era5, ecmwf_open, open_meteo, local
+from forkairos.io import write_intermediate
+
+dom = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719", name="yeso")
+f = era5_arco.fetch(dom, "2020-07-01", "2020-07-31")
+# o: era5.fetch(dom, ..., pressure_levels=[700, 600, 500])      CDS, con cuenta
+# o: ecmwf_open.fetch(dom, "2026-11-01", "2026-11-30", resolution="0p1")
+# o: open_meteo.fetch(dom, ..., model="era5")
+# o: local.fetch("forz_ECMWF_ElYeso.nc", "hres_mbcn_courard", dom, ...)
+write_intermediate(f.ds, "yeso_era5.nc", f.provenance)   # + yeso_era5.nc.json
+\end{lstlisting}
+
+Un período \code{"2020-07-01"} a \code{"2020-07-31"} entrega todas las horas que terminan entre el
+1-jul a la 01:00 y el 1-ago a las 00:00. Cada marca es el \emph{fin} del intervalo. Si falta una
+hora, la descarga falla: no se rellena.
+
+Un archivo local necesita una especificación YAML con sus variables y unidades reales. Los ejemplos
+están en \code{src/forkairos/products/} (por ejemplo, \code{hres_mbcn_courard.yaml}).
+
+% ======================================================================
+\section{Preparar un forzante para CHM 1.5}
+\label{sec:chm}
+
+CHM interpola y corrige por altura por su cuenta. Por eso se le entrega el producto \textbf{en su
+grilla nativa, sin escalar}: el escritor rechaza un resultado ya escalado.
+
+\paragraph{Desde la aplicación} (pestaña Análisis, \emph{Exportar a CHM}):
+\begin{enumerate}
+  \item Revisar que la cuenca quede entera entre los centros de celda; la aplicación avisa si no y hay
+        que volver a descargar con más margen. La grilla debe cubrir toda la malla de CHM.
+  \item Gradiente térmico para \code{Dist_tlapse}: desde los niveles de presión (si se descargaron),
+        el del producto o uno constante (0,0065~K/m).
+  \item Grilla: la nativa, o una lat-lon remuestreada (la de CR2MET u otra en grados). Remuestrear no
+        agrega información.
+\end{enumerate}
+
+\paragraph{Desde Python:}
+\begin{lstlisting}[language=Python]
+from forkairos.writers import chm
+chm.write(f.ds, "forcing_chm.nc", f.provenance, lapse_rate=0.0065)
+\end{lstlisting}
+
+El archivo trae \code{t}, \code{t_lapse_rate}, \code{rh}, \code{p}, \code{u}, \code{vw_dir},
+\code{press}, \code{Qsi}, \code{Qli} (si el producto la tiene) y \code{z}. En la configuración de
+CHM van \code{"use_netcdf": true} y el filtro \code{scale_wind_speed} con \code{Z_F = 10}, porque el
+viento está a 10~m. Con un producto de paso de 3~h (HRES), CHM toma ese paso del archivo.
+
+Si el viento está en calma, la dirección no está definida. Por omisión el escritor se detiene;
+\code{undefined_direction="persist"} repite la última dirección definida de la celda y lo registra.
+
+% ======================================================================
+\section{Preparar un forzante para MuSA (FSM2)}
+\label{sec:musa}
+
+MuSA necesita el forzante en su propia grilla proyectada. Por eso aquí \fk{} \textbf{sí escala} al
+DEM: temperatura y humedad desde los niveles o con un gradiente, radiación sobre el terreno, y
+presión por altura. Cada decisión queda registrada.
+
+\paragraph{Desde la aplicación} (pestaña Análisis, \emph{Exportar a MuSA}): se necesita el DEM del
+trabajo. Se elige la resolución (500~m por omisión) y el gradiente térmico. Si el producto no trae
+onda larga, la aplicación pide confirmar la parametrización. Al final muestra los valores para el
+\code{config.py} de MuSA (\code{date_ini}, \code{date_end}, \code{dt} y las rutas).
+
+\paragraph{Desde Python:}
+\begin{lstlisting}[language=Python]
+from forkairos import dem
+from forkairos.scaling import ScalingOptions, downscale_to_file
+target = dem.fetch(dom, "cop30").target(resolution=250)
+downscale_to_file(f.ds, target, "forcing_250m.nc", ScalingOptions(model="fsm2"))
+# luego forkairos.writers.musa.write(...) con el resultado escalado
+\end{lstlisting}
+
+Conviene calcular el tamaño antes: celdas $\times$ pasos de tiempo. Una cuenca de 1000~km² a 250~m
+son 16\,000 celdas, y un año horario son 140 millones de valores por variable.
+
+% ======================================================================
+\section{Fuentes de la v0.3 \vtres}
+
+\subsection{WRF-SAAG}
+\label{sec:saag}
+Reanálisis regional de 4~km (NCAR, doi:10.5065/6XQW-ZB02), del 2000 al 2021, horario, en una grilla
+Lambert propia.
+
+\begin{lstlisting}[language=Python]
+from forkairos import regrid
+from forkairos.adapters import wrf_saag
+f = wrf_saag.fetch(dom, "2020-07-04", "2020-07-04",
+                   ["tas", "hurs", "pr", "uas", "vas", "rsds", "rlds", "ps"])
+#   archivos ya descargados (estructura de GDEX):  wrf_saag.fetch(..., root="D:/saag")
+write_intermediate(f.ds, "wrf_nativo.nc", f.provenance)    # grilla nativa Lambert
+comun = regrid.regrid(f.ds, "cr2met")                        # grilla lat-lon de CR2MET
+\end{lstlisting}
+
+\begin{itemize}
+  \item \textbf{Tráfico.} Se descargan bloques enteros del archivo, así que el tráfico casi no
+        depende del tamaño de la cuenca: unos 0,4~GB por día con las variables de CHM, y unos 18~GB
+        por mes con todas. Por omisión \code{max_mb=2000} detiene la descarga antes de empezar; la
+        aplicación pide confirmar sobre 2~GB.
+  \item \textbf{Grilla nativa.} El resultado queda siempre en la grilla Lambert, en el formato
+        intermedio.
+  \item \textbf{CHM.} Se exporta remuestreando a una grilla lat-lon. La precipitación se conserva
+        con el solapamiento exacto de las celdas; el resto se interpola de forma bilineal.
+  \item \textbf{MuSA.} No disponible: el escalamiento al DEM desde una grilla proyectada no está
+        implementado.
+\end{itemize}
+
+\subsection{CR2MET}
+Producto diario de precipitación y temperaturas extremas de 0,05° del CR2
+(doi:10.5281/\allowbreak zenodo.7529682). Hay cuatro versiones: v2.5, v2.5\_R1, v2.5\_NRT y la compuesta
+\code{v2.5_best}, que registra la versión de cada mes.
+
+\begin{lstlisting}[language=Python]
+from forkairos.adapters import cr2met
+ds, prov = cr2met.fetch(dom, "2021-12-01", "2022-01-31", "v2.5_best", ["pr", "txn"])
+cr2met.write(ds, "cr2met_yeso.nc", prov)     # diario, mm/dia y grados Celsius
+\end{lstlisting}
+
+Se entrega tal cual: diario, en sus unidades, sin corrección. Sirve como referencia o para comparar,
+pero no es un forzante completo, así que no se exporta a CHM ni a MuSA. No se sabe en qué hora cierra
+su día: los documentos del producto no lo dicen, y \fk{} no aplica ningún desfase.
+
+\subsection{Archivo de corridas HRES}
+Guarda las corridas del pronóstico HRES tal como se publican, con un manifiesto y sumas de
+verificación. Se reanuda si se interrumpe y no descarga dos veces lo mismo. \textbf{No se programa
+solo}.
+\begin{lstlisting}
+python -m forkairos.hres_archive estimate archivo.yaml --days 365
+python -m forkairos.hres_archive update   archivo.yaml --start 2026-12-20
+python -m forkairos.hres_archive status   archivo.yaml --start 2026-12-01
+python -m forkairos.hres_archive verify   archivo.yaml
+\end{lstlisting}
+\code{archivo.yaml} define \code{name}, \code{bbox} [O, S, E, N], \code{root}, \code{resolution}
+(\code{0p25} o \code{0p1}), \code{runs}, \code{max_step} y \code{variables}.
+
+Lo caro es el tráfico, porque cada campo se baja del archivo global. Para El Yeso a 0,1°, con las
+corridas de 00 y 12~UTC hasta 144~h, son 764~MB por corrida (545~GB al año), aunque lo que se guarda
+son unos 65~MB al año.
+
+% ======================================================================
+\section{Revisar lo que se obtuvo}
+
+\begin{itemize}
+  \item \textbf{Validación}: \code{forkairos.validate(ds)} o la pestaña Análisis. Revisa unidades,
+        rangos, faltantes y marcas de tiempo, y muestra todos los problemas a la vez.
+  \item \textbf{Procedencia}: el \code{.json} al lado de cada archivo, con el producto, el período,
+        las sumas, el commit del código y las decisiones. Si el archivo y su registro no corresponden,
+        \fk{} rechaza abrirlo.
+  \item \textbf{Historia por variable}: el atributo \code{forkairos_history} de cada variable dice si
+        es nativa, derivada, interpolada, remuestreada o escalada.
+\end{itemize}
+
+% ======================================================================
+\section{Estado y limitaciones por versión}
+
+\subsection{v0.2 (rama \code{v2}, 0.2.0rc1)}
+\begin{itemize}
+  \item \textbf{Comprobado con datos reales:} la descarga de ERA5 por ARCO, Open-Meteo (modelo
+        \code{era5}), ECMWF Open Data y los DEM; la integración completa sin red; los metadatos CF;
+        y la lectura de un forzante de \fk{} por MuSA/FSM2 (corrida corta sin asimilación).
+  \item \textbf{CHM 1.5.4:} comprobado en el NLHPC. El forzante de \fk{} es equivalente al archivo CF
+        que SnowDA7 ya usaba, y una corrida con él da una salida idéntica a la de referencia (El
+        Yeso, 17--24 de junio de 2020).
+  \item \textbf{ERA5 por el CDS:} llegó un día real y sus valores coinciden con los de ARCO. La petición de
+        la altura quedó más de dos horas en la cola del servicio, así que la vía completa no se
+        comprobó en vivo. ARCO entrega los mismos datos sin cola.
+  \item \textbf{Open-Meteo:} solo las convenciones del modelo \code{era5} están comprobadas; las de
+        los otros modelos son hipótesis.
+  \item \textbf{Escalamiento:} es atmósfera libre, sin inversiones térmicas. La precipitación no
+        tiene gradiente con la altura. El viento solo se interpola.
+  \item \textbf{Onda larga:} la corrección por altura es opcional y está desactivada por omisión. En
+        aire muy seco a gran altura puede dar valores inválidos, y la validación los detiene.
+  \item \textbf{Umbrales de extrapolación} (500~m y 10~\%): son operativos, no validados.
+  \item \textbf{Sin corrección de sesgo} de ningún producto.
+\end{itemize}
+
+\subsection{v0.3 (rama \code{v0.3}, en desarrollo)}
+Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectadas. Limitaciones:
+\begin{itemize}
+  \item \textbf{WRF-SAAG:}
+    \begin{itemize}
+      \item el tráfico es alto y depende de un solo servidor (NCAR GDEX por HTTPS);
+      \item no tiene niveles de presión;
+      \item no hay escalamiento al DEM, así que no hay MuSA;
+      \item el remuestreo solo va a grillas lat-lon.
+    \end{itemize}
+  \item \textbf{Conservación en el remuestreo:} se comprobó que la precipitación se conserva en el caso
+        estudiado (El Yeso, un día real), con las áreas medidas en el plano de la proyección. Usar
+        áreas planas es una aproximación; en ese caso, la variación de la razón entre área real y área
+        plana fue de 0,1~\%. Esa precisión \textbf{no se generaliza} a otros dominios o proyecciones
+        sin comprobarla.
+  \item \textbf{CR2MET:}
+    \begin{itemize}
+      \item la hora de cierre del día no está documentada;
+      \item es una referencia diaria, no un forzante;
+      \item no se aplica ninguna corrección entre versiones.
+    \end{itemize}
+  \item \textbf{Archivo HRES:}
+    \begin{itemize}
+      \item el tráfico anual es alto;
+      \item no lee el formato de 0,4° de 2023;
+      \item los espejos no garantizan cuánto tiempo guardan;
+      \item no se programa solo.
+    \end{itemize}
+  \item \textbf{ERA5-Land:} no implementado. ERA5 cubre la continuidad.
+\end{itemize}
+
+% ======================================================================
+\section{Problemas frecuentes}
+
+\begin{description}
+  \item[«No such file» o error de permisos al escribir en Windows] La ruta tiene tildes o eñes. Hay
+        que usar una carpeta de trabajo sin ellas.
+  \item[«About N MB to download … max\_mb»] La descarga de WRF-SAAG supera el límite. Se puede acortar
+        el período, pedir menos variables o subir \code{max_mb} conscientemente.
+  \item[El CDS no responde o tarda horas] Es la cola del servicio. ERA5 por ARCO entrega los mismos
+        datos sin cola.
+  \item[«CHM needs a regular lat-lon grid»] El resultado está en una grilla proyectada (WRF-SAAG). Hay
+        que exportar eligiendo una grilla lat-lon.
+  \item[La cuenca no queda entre los centros de celda] Hay que volver a descargar con más margen.
+  \item[Una descarga se cortó] Se usa \emph{Reanudar}. Lo descargado está en la caché y se baja solo
+        lo que falta.
+\end{description}
+
+\end{document}

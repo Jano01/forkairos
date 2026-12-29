@@ -178,8 +178,12 @@ desplazada una hora es 0,33~mm/h; los totales difieren en 0,2~mm. ARCO se probó
 (\code{tas} y \code{pr}, 52 peticiones, 101,9~MB) resultó idéntico a la copia que la app había
 descargado el 23-dic-2026. ECMWF Open Data se comprobó con un día real (2025-07-01, 700~hPa, 99 peticiones,
 65,8~MB): ocho pasos de 3~h y la humedad de niveles con paramId 157. Del CDS (con la clave ya
-configurada, autorizado por el autor) llegó el día pedido; la petición de la altura seguía en la cola
-el 29-dic-2026, así que no hay resultado \mT.
+configurada, autorizado por el autor) llegó el día pedido en 23~s. Sus valores coinciden con ARCO en
+las mismas celdas y marcas: temperatura a 0,001~K y precipitación a 0,0003~mm/h, contra 1,65~K y
+0,24~mm/h desplazados una hora \mC. La petición de la altura (un solo campo) siguió en la cola, sin
+empezar, más de dos horas. El caso se cerró sin ella: el archivo intermedio del CDS, su validación y
+\code{orog} quedan sin comprobar en vivo, por una limitación del servicio y no del adaptador
+\mT.
 
 \paragraph{Auditoría común de lo adquirido} \mC. \code{verification/acquisition_audit.py} revisa igual,
 sin red y sobre las cachés de las pruebas en vivo, lo que devolvió cada proveedor: ARCO y Open-Meteo
@@ -243,20 +247,26 @@ terminan un día antes de lo descargado. En uso normal ese archivo se descarga (
 \fk{} compiló FSM2 y simuló nueve celdas: 144 pasos horarios por celda, del 1-jul 01:00 al 7-jul
 00:00, sin NaN, con acumulación de nieve. Es una prueba de lectura del formato, no una validación.
 
-\paragraph{CHM.} No se corrió: correr en el NLHPC requiere la autorización del autor. La versión
-1.4.5 usada antes ya no está en el clúster; SnowDA7 corre CHM 1.5.4, que exige forzantes CF. Lo
-demostrado sin correr CHM \mC: el forzante HRES-MBCn original (md5 \code{d51bd91e\ldots}), pasado por
-\fk{} (adaptador local y escritor de CHM), conserva sus valores y marcas (julio de 2020; \code{t},
-\code{t_lapse_rate}, \code{rh}, \code{p}, \code{u}, \code{vw_dir}, \code{press}, \code{Qsi}, \code{z}:
-diferencia máxima $3\times10^{-14}$; \code{verification/chm_forcing_equivalence.py}). \textbf{No está
-demostrada} la equivalencia con el archivo CF que CHM 1.5.4 efectivamente leyó: ese archivo está en el
-clúster, sin copia local. \code{verification/chm_compare.py} la decide de forma automática, con
-tolerancias justificadas, a partir de lo que lee CHM 1.5.4 según su código fuente. Se probó con una
-reconstrucción local hecha con el conversor de SnowDA7: es equivalente, pero eso no la convierte en el
-archivo de referencia. Según ese código, la etiqueta de \code{Qsi} (\code{W m-2} frente a \code{Wm-2}) no
-cambia nada: CHM usa la unidad solo para convertir \code{p} en m, \code{t} en K y \code{rh} en 1
-\mC. El procedimiento de la corrida,
-con casos y criterios de aceptación, está en \code{verification/chm/PROCEDURE.md}.
+\paragraph{CHM} \mC. Con autorización del autor, el 29-dic-2026, en un directorio del NLHPC
+independiente de SnowDA7 (\code{verification/chm/PROCEDURE.md}, \S7). La versión 1.4.5 usada antes ya
+no está en el clúster; se usó CHM 1.5.4, como SnowDA7.
+\begin{itemize}
+  \item \textbf{Comparación directa del forzante.} El forzante HRES-MBCn original (md5
+    \code{d51bd91e\ldots}), pasado por \fk{} (adaptador local y escritor de CHM), se comparó con el
+    archivo CF que CHM 1.5.4 efectivamente leyó en SnowDA7 (\code{forz_ECMWF_ElYeso_cf.nc}, md5
+    \code{fa3ad8bc\ldots}, leído en su lugar, sin copiarlo). La comparación cubrió del 16-jun al
+    1-ago de 2020 (1104 marcas). Todas las comprobaciones de \code{chm_compare.py} pasan, con una
+    diferencia máxima de $2{,}8\times10^{-14}$. La etiqueta de \code{Qsi} (\code{W m-2} frente a
+    \code{Wm-2}) es la única diferencia, y CHM la ignora.
+  \item \textbf{Corrida.} Se repitió la prueba de versión A de SnowDA7 (CHM 1.5.4, del 17 al 24 de
+    junio de 2020, sin estado inicial, malla \code{EY_16dir_T15_V2_perm_mesh}, 44 rangos), con el
+    mismo JSON y solo el forzante cambiado. CHM leyó las ocho variables, terminó sin errores en
+    138~s, y su salida es \textbf{idéntica} a la de referencia: 0 diferencias en los 17 millones de
+    valores de \code{swe} y de \code{snowdepthavg_vert} (192 horas $\times$ 88\,872 triángulos), y
+    los archivos de puntos son idénticos byte a byte.
+\end{itemize}
+Esto demuestra que CHM 1.5.4 lee el forzante de \fk{} y simula exactamente igual que con el archivo
+que ya usaba. No valida la física de CHM ni la calidad del forzante.
 
 \paragraph{Reproducibilidad de las verificaciones.} Los guiones de esta sección están en
 \code{verification/}, con las rutas de los datos como argumentos y resúmenes de resultados sin rutas
@@ -330,7 +340,7 @@ Escritura atómica: sin archivos truncados ante interrupciones & cumplido \\
 Ningún archivo aceptado con una procedencia que no es la suya & cumplido (\code{forkairos_write_id}, sumas) \\
 Convenciones de cada proveedor marcadas \mC, \mH{} o \mT, sin hipótesis presentadas como comprobadas & cumplido \\
 Forzante leído y simulado por MuSA/FSM2 & cumplido (corrida corta sin asimilación) \\
-Forzante leído y simulado por CHM & \textbf{pendiente} (igual al original; la comparación con el archivo CF que CHM leyó y la corrida requieren el clúster) \\
+Forzante leído y simulado por CHM & cumplido (CHM 1.5.4: salida idéntica a la de referencia) \\
 Ningún método opcional produce resultados inválidos en silencio y todos se pueden desactivar & cumplido (\code{rlds_method}, sin corrección por defecto) \\
 Verificaciones reproducibles en el repositorio, sin datos ni credenciales & cumplido (\code{verification/}) \\
 Documentación, README, CHANGELOG y \code{docs/desarrollo/} al día & cumplido en esta versión \\
@@ -338,12 +348,9 @@ Documentación, README, CHANGELOG y \code{docs/desarrollo/} al día & cumplido e
 \end{tabularx}
 \end{table}
 
-Para liberar la v0.2.0 estable faltan:
-\begin{enumerate}
-  \item una corrida de CHM 1.5.4 con un forzante de \fk{} (NLHPC, con autorización previa del autor;
-    \code{verification/chm/PROCEDURE.md});
-  \item revisar y publicar la rama (\code{git push}) cuando el autor lo apruebe.
-\end{enumerate}
+Al 29-dic-2026 se cumplen todos los criterios de aceptación de la tabla. Liberar la v0.2.0
+estable queda sujeto a la decisión del autor sobre la etiqueta. La prueba del CDS queda como
+limitación del servicio (\S\ref{sec:v02convenciones}) y no bloquea el cierre.
 La decisión sobre la onda larga en aire muy seco dejó de ser un requisito (el autor lo aprobó el
 29-dic-2026): el método es opcional, no se aplica por defecto (\code{rlds_method="interpolation"}) y
 nunca escribe resultados inválidos en silencio. Elegir una

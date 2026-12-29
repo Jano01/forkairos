@@ -1,8 +1,8 @@
 # Prueba de integración con CHM 1.5: procedimiento
 
-Estado al 29-dic-2026: **no ejecutada.** Correr CHM en el NLHPC requiere la autorización del
-usuario. Este documento deja preparado lo necesario para hacerlo y distingue lo que ya está
-demostrado de lo que solo parece compatible.
+Estado al 29-dic-2026: **caso A ejecutado y aprobado**, con autorización del usuario (ver
+§7). Lo que sigue es el procedimiento tal como se preparó; la §2 conserva el estado previo a la
+corrida.
 
 Las fuentes sobre CHM 1.5 son la documentación de SnowDA7, leída sin modificarla:
 `docs/FORZANTE.md`, `docs/CONFIG_CHM.md`, `CLAUDE.md`, `scripts/lib/chm.sh` y
@@ -126,3 +126,26 @@ python verification/chm_forcing_equivalence.py <forz_ECMWF_ElYeso.nc> out_chm \
 
 forkairos no trae un script de `sbatch`. El flujo de corrida pertenece a SnowDA7, y forkairos no
 debe duplicarlo.
+
+## 7. Resultado (29-dic-2026)
+
+Todo se hizo en `~/forkairos_aceptacion`, un directorio independiente de SnowDA7: de SnowDA7 solo
+se enlazó la malla y se leyeron el CF y la corrida de referencia. Herramientas: `armar_json_fk.py`,
+`aceptacion.sh` y `compare_ugrid.py`, en esta carpeta.
+
+- **Comparación directa del forzante** [C]. El forzante de forkairos (2020-06-16 01:00 a
+  2020-08-01 00:00, 1104 marcas) se comparó con `forz_ECMWF_ElYeso_cf.nc`, leído en su lugar (md5
+  `fa3ad8b…`). Todas las comprobaciones pasan, con una diferencia máxima de 2,8·10⁻¹⁴
+  (`results/chm_equivalence_direct.json`).
+- **Caso A** [C]. La corrida de referencia fue la prueba de versión A de SnowDA7
+  (`results/prueba_version/1.5.4/A`: CHM 1.5.4, del 17 al 24 de junio de 2020, sin estado inicial,
+  44 rangos). Se usó el mismo JSON, cambiando solo el forzante y los nombres.
+  - Criterio A.1: CHM leyó el archivo y terminó (trabajo 19865695, 138 s, salida limpia).
+  - Criterio A.2: CHM cargó `t`, `t_lapse_rate`, `rh`, `p`, `u` → `U_R`, `vw_dir`, `press` y `Qsi`.
+  - Criterio A.3: la salida UGRID es **idéntica**: 0 diferencias en 17 063 424 valores de `swe` y
+    en otros tantos de `snowdepthavg_vert`. El punto Laguna Negra y los 44 archivos de puntos son
+    idénticos byte a byte.
+  - Resultado: `results/chm_acceptance_A.json`.
+- **Caso B** (ERA5 a 0,25°): no se corrió. El caso A ya demuestra la compatibilidad del formato.
+  La prueba funcional con otro producto se hace en la rama v0.3, con WRF-SAAG; su estado está
+  documentado en esa rama.
