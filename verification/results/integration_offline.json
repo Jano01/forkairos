@@ -1,0 +1,302 @@
+{
+ "_run": "2026-12-29, forkairos v2 after 3ec79d5, Windows 11, Python of anaconda base (read only); network blocked in the process",
+ "yeso": {
+  "fetch": {
+   "sizes": {
+    "time": 144,
+    "lat": 2,
+    "lon": 2,
+    "plev": 3
+   },
+   "vars": [
+    "hur",
+    "hurs",
+    "orog",
+    "pr",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "ta",
+    "tas",
+    "tdps",
+    "uas",
+    "vas",
+    "zg"
+   ],
+   "validation": [],
+   "coverage": [
+    "2020-07-01T00:00:00",
+    "2020-07-07T00:00:00",
+    "PT1H"
+   ],
+   "hur_basis": "liquid water (converted from the IFS mixed phase: over water above 0 C, over ice below -23 C, quadratic in between); ERA5 documents the mixed phase [C]",
+   "hurs_basis": "liquid water (derived from the 2 m dew point with Magnus over water)"
+  },
+  "roundtrip_native": [],
+  "coverage_edge_fraction": 0.0,
+  "scaled": {
+   "sizes": {
+    "time": 144,
+    "y": 50,
+    "x": 50
+   },
+   "methods": {
+    "tas": "pressure_levels",
+    "ps": "hypsometric",
+    "hurs": "pressure_levels",
+    "tdps": "derived",
+    "rsds": "terrain",
+    "rlds": "elevation_emissivity",
+    "pr": "interpolation",
+    "sfcWind": "interpolation",
+    "sfcWindDir": "interpolation",
+    "uas": "interpolation",
+    "vas": "interpolation"
+   },
+   "validation": [],
+   "warnings": [],
+   "tas_range_K": [
+    246.93,
+    271.87
+   ],
+   "rlds_range": [
+    134.0,
+    299.5
+   ],
+   "hurs_min": 15.28,
+   "pr_mass_ratio": 1.000023,
+   "rlds_negative_cloud_term_fraction": 0.104869,
+   "history_tas": [
+    "native",
+    "horizontal_interpolation: bilinear to grid EPSG:32719 200.0",
+    "elevation: pressure_levels"
+   ],
+   "history_rsds": [
+    "native",
+    "horizontal_interpolation: bilinear to grid EPSG:32719 200.0",
+    "terrain_radiation: incidence, shading, sky view"
+   ]
+  },
+  "incremental_vs_whole": [],
+  "reproducible_native": [],
+  "reproducible_scaled": [],
+  "chm": {
+   "file": "forcing_chm.nc",
+   "vars": [
+    "Qli",
+    "Qsi",
+    "p",
+    "press",
+    "rh",
+    "t",
+    "t_lapse_rate",
+    "u",
+    "vw_dir",
+    "z"
+   ],
+   "sizes": {
+    "time": 144,
+    "latitude": 2,
+    "longitude": 2
+   },
+   "notes": [
+    "rsds: 56 values between -5 and 0 set to 0 (9.722 %; minimum -3.472e-05)",
+    "hur below the model surface (33.3 % of the level values) set to the 2 m relative humidity of the cell (ECMWF keeps relative humidity constant below the surface)",
+    "t_lapse_rate from the two lowest pressure levels above each cell surface, per hour, clipped to (-0.005, 0.0098) K/m (mean 0.0059; clipped 0.0 %; fallback 0.0065 K/m in 0.0 %). Free atmosphere: no surface inversions",
+    "Qli is read only by CHM's Longwave_from_obs (adds its own altitude correction, 2.8 W m-2 per 100 m, Marty et al. 2002, doi:10.1007/s007040200019) or lw_no_lapse; with Sicart_ilwr it is ignored"
+   ]
+  },
+  "chm_refuses_scaled": "CHM needs a regular lat-lon grid (dims lat, lon): write the product's native grid",
+  "musa": {
+   "files": 6,
+   "vars": [
+    "LW",
+    "PRECC",
+    "PRESS",
+    "RH",
+    "SW",
+    "TEMP",
+    "UA",
+    "crs"
+   ],
+   "sizes": {
+    "time": 24,
+    "northing": 50,
+    "easting": 50
+   },
+   "writer": {
+    "date_ini": "2020-07-01 01:00",
+    "date_end": "2020-07-07 00:00"
+   }
+  },
+  "ok": true,
+  "seconds": 9.4
+ },
+ "hres": {
+  "fetch": {
+   "sizes": {
+    "time": 744,
+    "lat": 5,
+    "lon": 5
+   },
+   "vars": [
+    "hurs",
+    "orog",
+    "pr",
+    "ps",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "tas_lapse_rate",
+    "tdps",
+    "uas",
+    "vas"
+   ],
+   "validation": [],
+   "coverage": [
+    "2020-07-01T00:00:00",
+    "2020-08-01T00:00:00",
+    "PT1H"
+   ],
+   "history": {
+    "tas": [
+     "native",
+     "bias_corrected_external: MBCn against CR2MET v2.5, calibrated 2013-2020 (H-25)"
+    ],
+    "pr": [
+     "native",
+     "bias_corrected_external: MBCn against CR2MET v2.5, calibrated 2013-2020 (H-25)"
+    ],
+    "sfcWind": [
+     "native",
+     "bias_corrected_external: month x hour-of-day factor from two stations (H-18)"
+    ],
+    "rsds": [
+     "native"
+    ]
+   }
+  },
+  "chm": {
+   "file": "forcing_chm.nc"
+  },
+  "scaled": {
+   "methods": {
+    "tas": "lapse_rate",
+    "ps": "hypsometric",
+    "hurs": "constant_specific_humidity",
+    "tdps": "derived",
+    "rsds": "terrain",
+    "rlds": "crawford_duchon",
+    "pr": "interpolation",
+    "sfcWind": "interpolation",
+    "sfcWindDir": "interpolation",
+    "uas": "interpolation",
+    "vas": "interpolation"
+   },
+   "validation": [],
+   "history_tas": [
+    "native",
+    "bias_corrected_external: MBCn against CR2MET v2.5, calibrated 2013-2020 (H-25)",
+    "horizontal_interpolation: bilinear to grid EPSG:32719 200.0",
+    "elevation: lapse_rate"
+   ],
+   "warnings": []
+  },
+  "musa": {
+   "files": [
+    "forcing_2020-07-01.nc"
+   ]
+  },
+  "ok": true,
+  "seconds": 10.9
+ },
+ "old": {
+  "old_era5": "refused: era5_D011_2020-07.nc: forkairos_format '1', this forkairos reads '2': the meaning of some variables changed (hur over li",
+  "old_era5 migrate": "migrated",
+  "old_scaled": "refused: hres_mbcn_D011_200m_2020-07.nc: forkairos_format '1', this forkairos reads '2': the meaning of some variables changed (h",
+  "old_scaled migrate": "IncompatibleFormat: hres_mbcn_D011_200m_2020-07.nc: it was scaled with methods that changed since (sky view factor, shortwave geometry, humidity from levels), not only conventions.",
+  "old_app_result": "refused: result.nc: forkairos_format '1', this forkairos reads '2': the meaning of some variables changed (hur over liquid water,",
+  "old_app_result migrate": "migrated",
+  "ok": true,
+  "seconds": 1.2
+ },
+ "toro": {
+  "fetch": {
+   "sizes": {
+    "time": 4368,
+    "lat": 4,
+    "lon": 3,
+    "plev": 5
+   },
+   "validation": [],
+   "coverage": [
+    "2026-04-01T00:00:00",
+    "2026-09-30T00:00:00",
+    "PT1H"
+   ]
+  },
+  "incremental_apr_aug": {
+   "grid_cells": 2852,
+   "sizes": {
+    "time": 3672,
+    "y": 62,
+    "x": 46,
+    "nv": 2
+   },
+   "peak_MB_python": 1148.4,
+   "file_MB": 262.9,
+   "validation_errors": [],
+   "methods": {
+    "tas": "pressure_levels",
+    "ps": "hypsometric",
+    "hurs": "pressure_levels",
+    "tdps": "derived",
+    "rsds": "terrain",
+    "rlds": "elevation_emissivity",
+    "pr": "interpolation",
+    "sfcWind": "interpolation",
+    "sfcWindDir": "interpolation",
+    "uas": "interpolation",
+    "vas": "interpolation"
+   }
+  },
+  "july_incremental_vs_whole": [],
+  "musa_app_july": {
+   "files": 1,
+   "active_cells": 1869,
+   "dates": [
+    "2026-07-01 01:00",
+    "2026-08-01 00:00"
+   ],
+   "dt": 3600,
+   "peak_MB_python_by_chunk_days": {
+    "31": 966.3,
+    "7": 260.2
+   },
+   "chunk_7_equals_31": true
+  },
+  "ok": true,
+  "seconds": 150.9
+ },
+ "toro_sep": {
+  "source_rlds_min": 104.2,
+  "auto": {
+   "written": false,
+   "partial_left": false,
+   "error": "Invalid forkairos dataset:\nERROR: [rlds] Values 48.65 to 373.9 outside the accepted range 50 to 600 W m-2"
+  },
+  "sky_view": {
+   "written": true,
+   "rlds_range": [
+    104.9,
+    293.1
+   ],
+   "method": "terrain"
+  },
+  "ok": true,
+  "seconds": 18.6
+ }
+}

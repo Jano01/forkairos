@@ -1,0 +1,12 @@
+{
+  "_comment": "Copy to local_data.json (not committed) and point each entry to your copy. Nothing here is downloaded.",
+  "arco_cache": "C:/path/to/forkairos/.cache_era5_arco",
+  "yeso_dem": "C:/path/to/Raster_AP_ElYeso_32719.tif",
+  "hres": "C:/path/to/forz_ECMWF_ElYeso.nc",
+  "toro_basin": "C:/path/to/RioToro/basin.gpkg",
+  "toro_dem": "C:/path/to/dem_nasadem.tif",
+  "toro_buffer_km": 5.0,
+  "old_era5": "C:/path/to/outputs/era5_D011_2020-07.nc",
+  "old_scaled": "C:/path/to/outputs/hres_mbcn_D011_200m_2020-07.nc",
+  "old_app_result": "C:/path/to/outputs/app/jobs/<job>/result.nc"
+}

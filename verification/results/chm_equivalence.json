@@ -1,0 +1,140 @@
+{
+ "period": [
+  "2020-07-01T01:00",
+  "2020-08-01T00:00"
+ ],
+ "sizes": {
+  "time": 744,
+  "latitude": 16,
+  "longitude": 14
+ },
+ "time_stamps_equal": true,
+ "variables": {
+  "Qsi": {
+   "max_abs_diff": 0.0,
+   "mean_abs_diff": 0.0,
+   "scale_mean_abs": 115.27310097014414,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "p": {
+   "max_abs_diff": 8.881784197001252e-16,
+   "mean_abs_diff": 1.8826146478918805e-18,
+   "scale_mean_abs": 0.1962756404119326,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "press": {
+   "max_abs_diff": 0.0,
+   "mean_abs_diff": 0.0,
+   "scale_mean_abs": 68540.7534584479,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "rh": {
+   "max_abs_diff": 0.0,
+   "mean_abs_diff": 0.0,
+   "scale_mean_abs": 61.378398525771814,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "t": {
+   "max_abs_diff": 2.842170943040401e-14,
+   "mean_abs_diff": 1.3440148809806149e-14,
+   "scale_mean_abs": 6.01063369741495,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "t_lapse_rate": {
+   "max_abs_diff": 0.0,
+   "mean_abs_diff": 0.0,
+   "scale_mean_abs": 0.0063,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "u": {
+   "max_abs_diff": 0.0,
+   "mean_abs_diff": 0.0,
+   "scale_mean_abs": 4.169631111481445,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "vw_dir": {
+   "max_abs_diff": 0.0,
+   "mean_abs_diff": 0.0,
+   "scale_mean_abs": 196.56653180907261,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  },
+  "z": {
+   "max_abs_diff": 0.0,
+   "mean_abs_diff": 0.0,
+   "scale_mean_abs": 3294.9570296151296,
+   "nan_forkairos": 0,
+   "nan_original": 0
+  }
+ },
+ "only_in_forkairos": [],
+ "only_in_original": [],
+ "attributes": {
+  "t": {
+   "forkairos": {
+    "standard_name": "air_temperature",
+    "units": "C"
+   }
+  },
+  "rh": {
+   "forkairos": {
+    "standard_name": "relative_humidity",
+    "units": "%"
+   }
+  },
+  "p": {
+   "forkairos": {
+    "standard_name": "precipitation_amount",
+    "units": "mm/hr"
+   }
+  },
+  "u": {
+   "forkairos": {
+    "standard_name": "wind_speed",
+    "units": "m/s"
+   }
+  },
+  "vw_dir": {
+   "forkairos": {
+    "standard_name": "wind_from_direction",
+    "units": "degree"
+   }
+  },
+  "press": {
+   "forkairos": {
+    "standard_name": "surface_air_pressure",
+    "units": "Pa"
+   }
+  },
+  "Qsi": {
+   "forkairos": {
+    "standard_name": "surface_downwelling_shortwave_flux",
+    "units": "W m-2"
+   }
+  },
+  "t_lapse_rate": {
+   "forkairos": {
+    "standard_name": "air_temperature_lapse_rate",
+    "units": "C/m"
+   }
+  },
+  "z": {
+   "forkairos": {
+    "standard_name": "geopotential_height",
+    "units": "m"
+   }
+  }
+ },
+ "provenance_notes": [
+  "sfcWindDir (vw_dir): the file says units '\u00b0'; the specification says 'degree', which is used",
+  "sfcWindDir (vw_dir): unit label in the file is a non-ASCII degree sign",
+  "tas_lapse_rate (t_lapse_rate): constant 0.0063 K/m (6.3 K/km) over the whole file"
+ ]
+}

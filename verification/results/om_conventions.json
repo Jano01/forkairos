@@ -1,0 +1,104 @@
+{
+ "om_sizes": {
+  "time": 144,
+  "lat": 2,
+  "lon": 2
+ },
+ "arco_sizes": {
+  "time": 144,
+  "lat": 2,
+  "lon": 2
+ },
+ "om_coverage": [
+  "2020-07-01T00:00:00",
+  "2020-07-07T00:00:00"
+ ],
+ "om_orog": [
+  [
+   3240.0,
+   3726.0
+  ],
+  [
+   3462.0,
+   3966.0
+  ]
+ ],
+ "arco_orog": [
+  [
+   3240.0,
+   3726.0
+  ],
+  [
+   3461.0,
+   3966.0
+  ]
+ ],
+ "common_times": 144,
+ "tas": {
+  "max_abs_diff": 0.075,
+  "mean_diff": -0.025,
+  "scale": 261.336
+ },
+ "tdps": {
+  "max_abs_diff": 0.076,
+  "mean_diff": -0.025,
+  "scale": 258.575
+ },
+ "hurs": {
+  "max_abs_diff": 0.87,
+  "mean_diff": -0.009,
+  "scale": 82.544
+ },
+ "pr": {
+  "max_abs_diff": 0.0,
+  "mean_diff": -0.0,
+  "scale": 0.0,
+  "max_abs_diff_shift-1h": 0.0,
+  "max_abs_diff_shift+1h": 0.0
+ },
+ "rsds": {
+  "max_abs_diff": 0.501,
+  "mean_diff": 0.016,
+  "scale": 105.121,
+  "max_abs_diff_shift-1h": 190.534,
+  "max_abs_diff_shift+1h": 190.787
+ },
+ "sfcWind": {
+  "max_abs_diff": 0.062,
+  "mean_diff": 0.001,
+  "scale": 1.206
+ },
+ "ps": {
+  "max_abs_diff": 1206.141,
+  "mean_diff": -294.972,
+  "scale": 65369.92
+ },
+ "om_hurs_vs_magnus_water": {
+  "max_abs_diff_pct": 0.87,
+  "mean_diff_pct": -0.009,
+  "hours_below_-10C_fraction": 0.729
+ },
+ "om_hurs_vs_ice_basis_max_abs_diff_pct": 19.6,
+ "ps_diff_per_cell_mean_Pa": [
+  [
+   -245.7,
+   -247.4
+  ],
+  [
+   -347.5,
+   -339.2
+  ]
+ ],
+ "ps_diff_per_cell_std_Pa": [
+  [
+   197.0,
+   175.2
+  ],
+  [
+   238.1,
+   246.7
+  ]
+ ],
+ "ps_diff_max_abs_Pa": 1206.1,
+ "ps_diff_corr_with_tas": 0.29
+}

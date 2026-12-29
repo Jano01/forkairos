@@ -215,3 +215,6 @@ outputs/
 *.grib2
 *.idx
 *.nc.json
+
+# verification: local data locations (verification/README.md)
+verification/local_data.json
