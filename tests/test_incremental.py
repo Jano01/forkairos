@@ -5,6 +5,7 @@ import pytest
 import xarray as xr
 
 from forkairos import io, schema
+from forkairos.provenance import Provenance
 from forkairos.scaling import ScalingOptions, Target, downscale, downscale_to_file
 
 from test_cf import _with_period
@@ -71,3 +72,17 @@ def test_chunk_out_of_order_is_refused(tmp_path):
         w.append(ds.isel(time=slice(24, 48)))
         with pytest.raises(ValueError, match="does not follow"):
             w.append(ds.isel(time=slice(0, 24)))
+
+
+def test_chunk_issues_are_labelled_with_their_stamps(tmp_path):
+    ds = _src(2)
+    ds["sfcWindDir"] = ds["sfcWind"] * 0 + 90.0
+    ds["sfcWindDir"][3, 0, 0] = np.nan                  # an undefined direction in the first day
+    ds = schema.finalize(ds, "synthetic", **{k: v for k, v in ds.attrs.items() if k != "product"})
+    with io.IncrementalWriter(tmp_path / "z.nc") as w:
+        w.append(ds.isel(time=slice(0, 24)))
+        w.append(ds.isel(time=slice(24, 48)))
+        prov = Provenance(product="synthetic")
+        w.commit(prov)
+    assert len(w.issues) == 1 and w.issues[0].startswith("2020-07-01 01:00..2020-07-02 00:00: WARNING")
+    assert prov.notes == [f"validation: {w.issues[0]}"]

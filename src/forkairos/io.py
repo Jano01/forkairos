@@ -160,7 +160,9 @@ class IncrementalWriter:
     to every time-dependent variable, and must have the same variables, the same other
     coordinates and the same attributes. Each chunk is validated before it is written
     (without the period check, which belongs to the whole: ``time_coverage_*`` describe
-    the full period). :meth:`commit` renames the file and writes the provenance; leaving
+    the full period); its issues go into the provenance labelled with the chunk's stamps,
+    since their counts refer to the chunk (:func:`write_intermediate` gives one line per
+    issue for the whole file instead). :meth:`commit` renames the file and writes the provenance; leaving
     the ``with`` block without it, or with an error, removes the partial file.
     """
 
@@ -188,10 +190,11 @@ class IncrementalWriter:
         check = ds.copy()
         check.attrs = {k: v for k, v in ds.attrs.items() if k not in schema.COVERAGE_ATTRS}
         report = schema.validate(check, require=require)
-        self.issues += [str(i) for i in report.issues if str(i) not in self.issues]
+        t = pd.DatetimeIndex(ds["time"].values)
+        # counts and fractions refer to the chunk: say which one
+        self.issues += [f"{t[0]:%Y-%m-%d %H:%M}..{t[-1]:%Y-%m-%d %H:%M}: {i}" for i in report.issues]
         if not self.allow_errors:
             report.raise_if_errors()
-        t = pd.DatetimeIndex(ds["time"].values)
         if self._last_time is not None and t[0] <= self._last_time:
             raise ValueError(f"chunk starting {t[0]} does not follow the previous one ({self._last_time})")
         enc = schema.cf_encode(ds, step=self.step)
