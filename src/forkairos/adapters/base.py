@@ -17,6 +17,60 @@ from forkairos.domain import Domain
 from forkairos.provenance import Provenance
 
 
+# What each provider delivers and how forkairos reads it. [C] checked against the provider's
+# documentation or data, [H] assumed. Recorded in the provenance (config.conventions).
+_IFS_R = ("IFS mixed phase (water above 0 C, ice below -23 C, quadratic between), converted to liquid "
+          "water")
+CONVENTIONS = {
+    "era5": {
+        "hurs": "derived from the 2 m dew point over liquid water [C]",
+        "hur": _IFS_R + " [C: ERA5 documentation]",
+        "accumulations": "sums over the hour ending at valid_time [C]",
+        "radiation": "downward fluxes accumulated over the hour, turned into hour means [C]",
+        "heights": "temperature and dew point at 2 m, wind at 10 m [C]",
+        "native_resolution": "0.25 deg, hourly",
+        "provider_corrections": "none (reanalysis)",
+    },
+    "era5_arco": {
+        "hurs": "derived from the 2 m dew point over liquid water [C]",
+        "hur": "derived by forkairos from specific humidity with the IFS mixed phase, converted to liquid "
+               "water [C: same code]",
+        "accumulations": "as ERA5 on the CDS; checked equal to the CDS [C]",
+        "radiation": "as ERA5 [C]",
+        "heights": "2 m, 10 m [C]",
+        "native_resolution": "0.25 deg, hourly",
+        "provider_corrections": "none (copy of ERA5)",
+    },
+    "ecmwf_open": {
+        "hurs": "derived from the 2 m dew point over liquid water [C]",
+        "hur": _IFS_R + " [H: same IFS paramId 157 as ERA5]",
+        "accumulations": "accumulated from the run start, differenced per 3 h step [C]",
+        "radiation": "as the accumulations [C]",
+        "heights": "2 m, 10 m [C]",
+        "native_resolution": "0.25 deg (and 0.1 deg from 21-oct-2026), 3-hourly forecast",
+        "provider_corrections": "none (forecast)",
+    },
+    "open_meteo": {
+        "hurs": "relative_humidity_2m as given by Open-Meteo; saturation convention not documented [H]",
+        "hur": "as given by Open-Meteo; convention not verified, not used for scaling [H]",
+        "accumulations": "hourly values for the preceding hour [C: API documentation]",
+        "radiation": "shortwave_radiation, mean over the preceding hour [C: API documentation]",
+        "heights": "2 m, 10 m [C]",
+        "native_resolution": "the model's grid (nodes requested exactly, elevation=nan)",
+        "provider_corrections": "Open-Meteo's own downscaling switched off (elevation=nan) [C]",
+    },
+    "local": {
+        "hurs": "as declared in the specification (convention not verified unless derived from a dew point)",
+        "hur": "not read by the local adapter",
+        "accumulations": "accumulation_label of the specification",
+        "radiation": "as declared in the specification",
+        "heights": "not stated by the specification",
+        "native_resolution": "the file's grid",
+        "provider_corrections": "per variable in the specification (history: bias_corrected_external ...)",
+    },
+}
+
+
 @dataclass
 class Fetched:
     """What an adapter returns: the intermediate dataset and its provenance so far."""

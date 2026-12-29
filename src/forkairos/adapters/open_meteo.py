@@ -38,7 +38,7 @@ from forkairos import schema
 from forkairos.adapters import base
 from forkairos.domain import Domain
 from forkairos.provenance import Provenance
-from forkairos.units import relative_humidity_mixed_to_water, to_canonical
+from forkairos.units import to_canonical
 
 ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST = "https://api.open-meteo.com/v1/forecast"
@@ -156,7 +156,7 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
     client = _Client(cache_dir, session=session)
 
     prov = Provenance(product=m.label)
-    prov.config = {"adapter": "open_meteo", "model": model, "endpoint": m.endpoint, "start": start, "end": end,
+    prov.config = {"adapter": "open_meteo", "conventions": base.CONVENTIONS["open_meteo"], "model": model, "endpoint": m.endpoint, "start": start, "end": end,
                    "domain": repr(domain), "grid_spacing_deg": m.spacing, "n_points": len(pts)}
     prov.notes += [
         "Requested with elevation=nan (no Open-Meteo downscaling) and cell_selection=nearest",
@@ -235,13 +235,15 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
                                       {"standard_name": "air_pressure", "units": "Pa"}))
         dims = ("time", "plev", "lat", "lon")
         out["ta"] = (dims, plev_arrays["ta"] + 273.15)
-        # [H] Open-Meteo passes the model's relative humidity; for ECMWF it is relative to the
-        # IFS mixed phase. The same conversion is applied to every model (not checked for GFS).
-        out["hur"] = relative_humidity_mixed_to_water(xr.DataArray(plev_arrays["hur"], dims=dims),
-                                                      xr.DataArray(plev_arrays["ta"] + 273.15, dims=dims))
+        # The saturation convention of Open-Meteo's level humidity (per model, and whether
+        # Open-Meteo recomputes it) is not documented: kept as given, marked unverified, and
+        # the scaling does not use it (decision of 29-dic-2026).
+        out["hur"] = (dims, plev_arrays["hur"])
+        out.attrs["forkairos_hur_basis"] = f"as given by Open-Meteo for {model} (convention not verified)"
         out["zg"] = (dims, plev_arrays["zg"])
         prov.notes.append(f"Pressure levels {levels} hPa (ta, hur, zg); levels below the model terrain "
-                          "are extrapolated by the model; hur converted from mixed phase to over water (assumed IFS convention)")
+                          "are extrapolated by the model; hur as given, convention not verified: not used "
+                          "for scaling the humidity")
 
     out = base.select_period(out, start, end)
     out = base.require_period(out, start, end, "1h", what=m.label)

@@ -389,7 +389,7 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
     """Build the intermediate dataset from the daily files (see :func:`plan`)."""
     prov = Provenance(product=PRODUCT)
     res = requests[0].body["resolution"]
-    prov.config = {"adapter": "ecmwf_open", "resolution": res, "start": start, "end": end,
+    prov.config = {"adapter": "ecmwf_open", "conventions": base.CONVENTIONS["ecmwf_open"], "resolution": res, "start": start, "end": end,
                    "runs_utc": list(RUNS), "steps_h": list(STEPS), "mirror": MIRRORS[0]}
     days, orog = [], None
     for r in requests:
@@ -424,6 +424,8 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
         prov.notes.append("Pressure levels from ECMWF Open Data (ta, hur from r, zg from gh in gpm)")
         if "hur" in out and "ta" in out:
             out["hur"] = relative_humidity_mixed_to_water(out["hur"], out["ta"])
+            out.attrs["forkairos_hur_basis"] = ("liquid water (converted from the IFS mixed phase: over water above 0 C, over ice below -23 C, quadratic in between); assumed for Open Data r: same IFS paramId 157 as "
+                                                "ERA5 [H]")
             prov.notes.append("hur converted from ECMWF's mixed-phase relative humidity to relative humidity "
                               "over liquid water (same vapour pressure), the convention of hurs")
     out = base.clip_small_negatives(out, prov)

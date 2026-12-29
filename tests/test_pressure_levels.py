@@ -29,6 +29,7 @@ def with_levels(ds, t0=275.0):
     ds["zg"] = (dims, z4.copy())
     ds["ta"] = (dims, t0 - GAMMA * (z4 - 3000.0))
     ds["hur"] = (dims, 50.0 + z4 / 100.0)
+    ds.attrs["forkairos_hur_basis"] = "liquid water (synthetic levels)"
     return ds
 
 
@@ -180,6 +181,9 @@ def test_open_meteo_levels(domain, tmp_path):
     assert float(ds["ta"].sel(plev=70000).max()) == pytest.approx(278.15)
     assert float(ds["zg"].sel(plev=50000).max()) == pytest.approx(5800.0)
     assert validate(ds).ok
+    # F09: kept as given (no ECMWF conversion applied to an unconfirmed convention), marked unverified
+    assert "not verified" in ds.attrs["forkairos_hur_basis"]
+    assert np.allclose(ds["hur"], 70.0)                         # the fake's value, levels below 0 C included
 
 
 def test_open_meteo_archive_has_no_levels(domain, tmp_path):
@@ -226,6 +230,7 @@ def test_era5_levels(domain, tmp_path):
     assert float(ds["zg"].sel(plev=60000).max()) == pytest.approx(4300.0)
     assert float(ds["ta"].sel(plev=70000).max()) == pytest.approx(278.0)
     assert validate(ds).ok
+    assert ds.attrs["forkairos_hur_basis"].startswith("liquid water (converted from the IFS mixed phase")
 
 
 @pytest.mark.network
@@ -235,3 +240,25 @@ def test_open_meteo_ifs_levels_real(domain, tmp_path):
                  pressure_levels=[700, 600, 500])
     zg = f.ds["zg"].mean(("time", "lat", "lon"))
     assert (np.diff(zg.values) > 0).all()                       # height rises as pressure falls
+
+
+# ----------------------------------------------------------------------------- F09: unverified conventions
+def test_unverified_level_humidity_is_not_used():
+    ds = with_levels(source())
+    ds.attrs["forkairos_hur_basis"] = "as given by Open-Meteo for gfs025 (convention not verified)"
+    how = {d.variable: d for d in plan(ds, points([3000.0, 4500.0]))[0]}
+    assert how["tas"].method == "pressure_levels"                      # temperature has no such issue
+    assert how["hurs"].method == "interpolation" and "neither" in how["hurs"].reason
+    ds.attrs["forkairos_hurs_basis"] = "liquid water (derived from the 2 m dew point with Magnus over water)"
+    how = {d.variable: d for d in plan(ds, points([3000.0, 4500.0]))[0]}
+    assert how["hurs"].method == "constant_specific_humidity"
+    assert "not verified" in how["hurs"].reason and how["hurs"].parameters["hur_basis"].startswith("as given")
+
+
+def test_provider_conventions_are_in_the_provenance(domain, tmp_path):
+    f = era5.fetch(domain, "2020-07-01", "2020-07-01", cache_dir=tmp_path, client=LevelCDS(),
+                   pressure_levels=[700, 600, 500])
+    conv = f.provenance.config["conventions"]
+    assert set(conv) >= {"hurs", "hur", "accumulations", "radiation", "heights", "native_resolution",
+                         "provider_corrections"}
+    assert "[C" in conv["hur"]

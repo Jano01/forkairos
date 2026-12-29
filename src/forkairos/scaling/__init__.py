@@ -219,14 +219,28 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
         add("ps", "standard_atmosphere", "not in the product: computed from target altitude (ICAO)")
     # humidity
     if "hurs" in present:
-        if relief and "hur" in src and "zg" in src and \
-                any(d.method in ("pressure_levels", "levels_anchored") for d in decisions):
+        surf_ok, surf_basis = surface_humidity_verified(src)
+        lev_ok, lev_basis = level_humidity_verified(src)
+        levels_t = any(d.method in ("pressure_levels", "levels_anchored") for d in decisions)
+        if relief and "hur" in src and "zg" in src and levels_t and lev_ok:
             add("hurs", "pressure_levels", "needed: relative humidity changes with altitude; vapour pressure "
                                            "of the levels interpolated (as its log) to the target altitude, "
-                                           "over the target temperature")
+                                           "over the target temperature", hur_basis=lev_basis)
+        elif relief and "hur" in src and levels_t:      # levels present but their humidity not usable
+            if surf_ok:
+                add("hurs", "constant_specific_humidity",
+                    f"needed: relative humidity changes with temperature; the pressure-level humidity is not "
+                    f"used, its convention is not verified ({lev_basis}); fallback: specific humidity kept "
+                    f"from the 2 m humidity ({surf_basis})", hur_basis=lev_basis, hurs_basis=surf_basis)
+            else:
+                add("hurs", "interpolation",
+                    f"not possible: neither the pressure-level humidity ({lev_basis}) nor the 2 m humidity "
+                    f"({surf_basis}) has a verified convention; interpolated only, no altitude correction",
+                    hur_basis=lev_basis, hurs_basis=surf_basis)
         elif relief:
             add("hurs", "constant_specific_humidity",
-                "needed: relative humidity changes with temperature; specific humidity kept")
+                f"needed: relative humidity changes with temperature; specific humidity kept "
+                f"(2 m humidity: {surf_basis})", hurs_basis=surf_basis)
         else:
             add("hurs", "interpolation", why_flat)
     if "tdps" in present or "hurs" in present:
@@ -379,6 +393,14 @@ def _fallback_lapse(src: xr.Dataset, opts: ScalingOptions):
     if "tas_lapse_rate" in src:
         return "product", "lapse rate of the product"
     return float(opts.fixed_lapse_rate), f"fixed lapse rate {opts.fixed_lapse_rate:.4f} K/m"
+
+
+def level_humidity_verified(src: xr.Dataset) -> tuple[bool, str]:
+    """Whether the pressure-level ``hur`` is known to be over liquid water, from
+    ``forkairos_hur_basis`` set by the adapters (decision of 29-dic-2026: level humidity of
+    an unconfirmed convention is not used)."""
+    basis = str(src.attrs.get("forkairos_hur_basis", "not stated"))
+    return basis.startswith("liquid water"), basis
 
 
 def surface_humidity_verified(src: xr.Dataset) -> tuple[bool, str]:

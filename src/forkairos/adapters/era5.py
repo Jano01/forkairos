@@ -270,7 +270,8 @@ def from_files(requests: list[Request], domain: Domain | None = None,
     other sources of the same ERA5 fields (:mod:`forkairos.adapters.era5_arco`) write
     files with this layout and reuse the conversion."""
     prov = Provenance(product=product)
-    prov.config = {"adapter": adapter, "dataset": dataset, "start": start, "end": end,
+    prov.config = {"adapter": adapter, "conventions": base.CONVENTIONS[adapter], "dataset": dataset,
+                   "start": start, "end": end,
                    "domain": repr(domain) if domain else None}
     prov.notes.append("Accumulations assumed to cover the hour ending at the time stamp")
 
@@ -301,6 +302,7 @@ def from_files(requests: list[Request], domain: Domain | None = None,
         prov.notes.append(plev_note)
     if "hur" in out and "ta" in out:
         out["hur"] = relative_humidity_mixed_to_water(out["hur"], out["ta"])
+        out.attrs["forkairos_hur_basis"] = ("liquid water (converted from the IFS mixed phase: over water above 0 C, over ice below -23 C, quadratic in between); ERA5 documents the mixed phase [C]")
         prov.notes.append("hur converted from ECMWF's mixed-phase relative humidity to relative humidity "
                           "over liquid water (same vapour pressure), the convention of hurs")
     for v, parts in by_var.items():

@@ -130,7 +130,10 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
     out = xr.Dataset(coords={"time": ds["time"], "lat": ds["lat"], "lon": ds["lon"]})
     prov = Provenance(product=spec.product)
     prov.add_input(path=path)
-    prov.config = {"adapter": "local", "spec": _spec_dict(spec), "start": start, "end": end,
+    prov.config = {"adapter": "local", "conventions": {**base.CONVENTIONS["local"],
+                                                       "accumulations": f"labelled at the {spec.accumulation_label} "
+                                                                        "of the interval (specification)"},
+                   "spec": _spec_dict(spec), "start": start, "end": end,
                    "domain": repr(domain) if domain else None, "pad_cells": pad_cells}
     prov.notes.extend(spec.notes)
 
