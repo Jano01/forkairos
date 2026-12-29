@@ -5,7 +5,8 @@ need nothing else. This folder holds the checks that need **real data, the netwo
 model**: the scripts, how to run them, the environments they used, and small summaries of their
 results. No data, cache or credential is in the repository. Each script says what it reads.
 
-Checked on 29-dic-2026 on branch `v2` (commits up to 3ec79d5), Windows 11. The Python was the
+Checked on 29-dic-2026 on branch `v2` (commits up to 3ec79d5; the network checks of ARCO, the CDS
+and Open-Meteo precipitation after the user authorised them, at 55a4a41), Windows 11. The Python was the
 user's Anaconda base, used read only: forkairos was put on the path with `PYTHONPATH=src`, not
 installed. Each case below is marked:
 
@@ -18,10 +19,14 @@ installed. Each case below is marked:
 | `integration` | `integration_offline.py` | functional; format compatibility | none (blocked in the process) | [C] `results/integration_offline.json` |
 | `lw_origin` | `longwave_origin.py` | scientific limitation of a method | none | [C] `results/lw_origin.json` |
 | `om_conventions` | `providers_open_meteo.py` | provider conventions | Open-Meteo archive, free, < 1 MB | [C] `results/om_conventions.json` |
+| `om_precipitation` | `providers_open_meteo.py` (Río Toro) | provider conventions | Open-Meteo archive, free, < 1 MB | [C] `results/om_precipitation.json` |
+| `arco_live` | `providers_arco.py` | provider access and reproducibility | ARCO (Google), public, ~102 MB | [C] `results/arco_live.json` |
+| `cds_live` | `providers_cds.py` | provider access and conventions | CDS, the user's key, a few kB | [T] the day arrived; the altitude request is still queued (29-dic-2026) |
+| `acquisition_audit` | `acquisition_audit.py` | provider access, coverage, cache, provenance | none (blocked; reads the caches above) | [C] `results/acquisition_audit.json` |
 | `eod_conventions` | `providers_ecmwf_open.py` | provider conventions | ECMWF Open Data, free, ~66 MB | [R] |
 | `cf` | `cf_files.py` + cfchecker | format (CF-1.7) | none | [R] |
 | `musa_open_loop` | `musa_wsl/*.sh` | model compatibility (preliminary) | none | [R] |
-| `chm_equivalence` | `chm_forcing_equivalence.py` | model format compatibility | none | [C] `results/chm_equivalence.json` |
+| `chm_equivalence` | `chm_forcing_equivalence.py`, `chm_compare.py` | model format compatibility | none | against the original [C]; against the CF file CHM read: **not run** (file not available locally) `results/chm_equivalence*.json` |
 | `chm_run` | `chm/PROCEDURE.md` (Spanish) | model compatibility | — | [T] awaits the user's authorisation (NLHPC) |
 
 ## Data (`local_data.json`)
@@ -98,8 +103,8 @@ Same nodes, El Yeso, 1–6 Jul 2020 (`results/om_conventions.json`).
 - **Time.** `rsds` is the same at the same stamp (max 0.5 W m⁻²), and differs by up to 190 W m⁻²
   shifted one hour either way. The value at a stamp is the preceding hour [C].
 
-  `pr` says nothing here: there was no precipitation in those days. Its convention rests on
-  Open-Meteo's documentation [H].
+  `pr` says nothing here: there was no precipitation in those days. It is checked in
+  `om_precipitation` below.
 - **2 m humidity.** `relative_humidity_2m` matches Magnus over liquid water from its own T and Td
   (max 0.87 %), against 19.6 % on an ice basis, with 73 % of the hours below −10 °C. The basis is
   liquid water [C].
@@ -108,6 +113,74 @@ Same nodes, El Yeso, 1–6 Jul 2020 (`results/om_conventions.json`).
   unverified [T].
 - **Pressure.** `surface_pressure` is not ERA5's `sp`. It is 2.5–3.5 hPa lower on average,
   up to 12 hPa. This is recorded in the provenance.
+
+## om_precipitation: Open-Meteo precipitation timing, in a period with rain
+
+```
+python verification/providers_open_meteo.py OUT ARCO_CACHE <Río Toro basin.gpkg> 2026-07-16 2026-07-21
+```
+
+Run on 29-dic-2026, after the user authorised it (`results/om_precipitation.json`).
+
+The case is a frontal event in Río Toro: rain in 98 % of the hours, 231 mm per cell on average,
+up to 6.5 mm in one hour. On the 12 shared nodes, 144 hours, Open-Meteo `era5` against ARCO ERA5:
+
+- `pr` at the same stamp: RMSE 0.029 mm/h. That is the rounding of Open-Meteo to 0.1 mm
+  (0.1/√12 = 0.029).
+- `pr` shifted one hour either way: 0.33 mm/h.
+- Totals: 231.43 mm against 231.25 mm.
+
+The value at a stamp is the precipitation of the preceding hour [C], for `era5`. Radiation and
+2 m humidity repeat the El Yeso result: RMSE 0.2 W m⁻² against 55 shifted, and humidity over
+water within 0.88 %.
+
+## arco_live: ARCO ERA5 downloaded live, against the cache
+
+```
+python verification/providers_arco.py OUT ARCO_CACHE [DAY]
+```
+
+Run on 29-dic-2026, after the user authorised it (`results/arco_live.json`). One day (2020-07-03),
+`tas` and `pr`, El Yeso box: 52 requests, 101.9 MB. Each chunk is one global hour.
+
+- 24 stamps, from 01:00 to 00:00 of the next day; the coverage attributes are right; validation
+  is clean.
+- `tas`, `pr` and `orog` are **identical** to the copy of the same day that the app had
+  downloaded on 23-dic-2026, with the same coordinates and stamps.
+
+The network test `tests/test_adapter_era5_arco.py::test_real_day` downloads the same day with
+`pr` only (~65 MB).
+
+## cds_live: ERA5 from the CDS, one day, against ARCO
+
+```
+python verification/providers_cds.py OUT ARCO_CACHE [DAY]
+```
+
+Authorised by the user on 29-dic-2026, with the key already configured; the script never reads
+or prints it. It sends two requests for 2020-07-03, `tas` and `pr`, El Yeso box: the day with its
+closing stamp, and the altitude. The day arrived (35 kB). On 29-dic-2026 the altitude request was
+still in the CDS queue, so there is no result yet.
+
+## acquisition_audit: what each provider returned, checked the same way
+
+```
+python verification/acquisition_audit.py WORK CASES.json
+```
+
+Offline: the network is blocked and only the caches of the live checks are read. Cases on
+29-dic-2026: ARCO (2020-07-03), Open-Meteo `era5` at El Yeso (1–6 Jul 2020) and at Río Toro
+(16–21 Jul 2026). For each, every check passed (`results/acquisition_audit.json`):
+
+- the requested variables were all received, plus `orog`;
+- every hourly stamp from start 01:00 to end+1 00:00, and the coverage attributes;
+- the cell edges contain the requested box;
+- canonical units, validation without errors, accumulated variables non-negative. The provider's
+  convention is quoted with its own mark; the audit declares none;
+- no missing values;
+- the whole fetch answered from the cache with the network blocked, twice, identical;
+- the intermediate file written, its record matching (`provenance.check`, checksums), reopened,
+  equal to float32 precision.
 
 ## eod_conventions: ECMWF Open Data, one real day
 
@@ -171,18 +244,42 @@ no NaN, SWE about 98 mm at the end.
 ## chm_equivalence: the CHM forcing against one CHM 1.5.4 already ran with
 
 ```
-python verification/chm_forcing_equivalence.py forz_ECMWF_ElYeso.nc OUT [START END]
+python verification/chm_forcing_equivalence.py forz_ECMWF_ElYeso.nc OUT [--start S --end E] [--reference CF.nc]
 ```
+
+Exit status 0 when every comparison run passes, 1 otherwise.
 
 SnowDA7 turned M. Courard's HRES-MBCn forcing (md5 `d51bd91ebafd690f9e0b8a49ac91991f`) into CF for
 CHM 1.5 by changing names and metadata only. `chm-da` ran CHM 1.5.4 with it.
 
-The same original, passed through forkairos (`local` adapter, `chm` writer), gives the same values
-at the same stamps, July 2020, 16 × 14 cells, 744 steps. This holds for `t`, `t_lapse_rate`, `rh`,
-`p`, `u`, `vw_dir`, `press`, `Qsi` and `z`, with a maximum difference ≤ 3·10⁻¹⁴.
+Two comparisons, kept apart:
 
-The `standard_name`s are those of SnowDA7. One label differs: `Qsi` units are `W m-2` here and
-`Wm-2` there.
+1. **Against the original** (always run). The original, passed through forkairos (`local` adapter,
+   `chm` writer), gives the same values at the same stamps, July 2020, 16 × 14 cells, 744 steps, for
+   `t`, `t_lapse_rate`, `rh`, `p`, `u`, `vw_dir`, `press`, `Qsi` and `z`: maximum difference
+   ≤ 3·10⁻¹⁴. Result: `results/chm_equivalence.json`.
+2. **Against the CF file CHM 1.5.4 read** (`--reference`). `chm_compare.compare()` checks what CHM
+   1.5.4 reads, taken from its source at tag 1.5.4 (`CF_names.hpp`, `netcdf.cpp`, `metdata.cpp`):
+   - time coordinate, readable units, calendar, the same stamps and step, and coverage of the period;
+   - latitude and longitude;
+   - the variables CHM sees through their `standard_name`, with no duplicate;
+   - per variable: dimensions, the effect of the unit string in CHM, missing values and values.
+
+   Tolerances: values `|a − b| ≤ 1e-9 + 1e-9·|b|`, so that a float64 round trip (~1e-14) passes and a
+   float32 rounding (relative 6e-8) fails. Coordinates: 1e-5 degree, against a grid of 0.05°. The unit
+   strings matter only where CHM converts: `p` in `m` (×1000), `t` in `K` (−273.15), `rh` in `1`
+   (×100). Any other string is ignored, so `W m-2` and `Wm-2` for `Qsi` are the same for CHM; the
+   difference is reported under `info`. The lapse rate (`t_lapse_rate`) is compared like any value.
+   So are precipitation (mm per hour, `mm/hr` in both, with no ×1000) and wind (`U_R` speed, and
+   `vw_dir` as the direction it comes from).
+
+   **The file CHM 1.5.4 ran with has not been compared.** It is SnowDA7's
+   `data/forcings/forz_ECMWF_ElYeso_cf.nc` (md5 `fa3ad8bca07ad1df7590556a3c0526b8`). It is on the
+   cluster, and there is no copy here. The comparison was exercised against a local reconstruction
+   built with SnowDA7's own `convertir()` (`chm/reconstruct_snowda7_cf.py`). The reconstruction's md5
+   is different. It is equivalent, with no failed check: `results/chm_equivalence_reconstruction.json`.
+   That shows the comparison works; it does not show the direct equivalence. `tests/test_chm_compare.py`
+   checks that each difference that matters to CHM fails.
 
 ## chm_run
 

@@ -1,0 +1,290 @@
+{
+ "arco": {
+  "ok": true,
+  "checks": {
+   "requested variables received": true,
+   "every stamp of the period, hourly, end-labelled": true,
+   "cells cover the requested box": true,
+   "canonical units, validation without errors": true,
+   "accumulated variables non-negative": true,
+   "no missing values in the requested variables": true,
+   "cache reused: two offline fetches identical": true,
+   "provenance record matches the file": true,
+   "intermediate reopened, equal to float32 precision": true
+  },
+  "variables": {
+   "requested": [
+    "pr",
+    "tas"
+   ],
+   "missing": [],
+   "also_received": [
+    "orog"
+   ]
+  },
+  "time": {
+   "first": "2020-07-03 01:00:00",
+   "last": "2020-07-04 00:00:00",
+   "n": 24,
+   "expected_n": 24,
+   "coverage_attrs": [
+    "2020-07-03T00:00:00",
+    "2020-07-04T00:00:00",
+    "PT1H"
+   ]
+  },
+  "space": {
+   "requested_bbox_deg": [
+    -69.9702,
+    -33.6078,
+    -69.8614,
+    -33.5167
+   ],
+   "cells": [
+    2,
+    2
+   ],
+   "cell_edges_deg": [
+    -70.125,
+    -33.875,
+    -69.625,
+    -33.375
+   ]
+  },
+  "validation": [],
+  "units": {
+   "pr": "kg m-2 s-1",
+   "tas": "K"
+  },
+  "accumulated": {
+   "pr": {
+    "min": 0.0,
+    "units": "kg m-2 s-1"
+   }
+  },
+  "convention_quoted": "as ERA5 on the CDS; checked equal to the CDS [C]",
+  "nan_fraction": {
+   "orog": 0.0,
+   "pr": 0.0,
+   "tas": 0.0
+  },
+  "provenance": {
+   "problems": [],
+   "inputs": 3,
+   "product": "ERA5 hourly (Google ARCO-ERA5 copy of the Copernicus reanalysis)",
+   "max_diff_after_roundtrip": {
+    "orog": 0.0,
+    "pr": 0.0,
+    "tas": 0.0
+   }
+  }
+ },
+ "open_meteo:el_yeso": {
+  "ok": true,
+  "checks": {
+   "requested variables received": true,
+   "every stamp of the period, hourly, end-labelled": true,
+   "cells cover the requested box": true,
+   "canonical units, validation without errors": true,
+   "accumulated variables non-negative": true,
+   "no missing values in the requested variables": true,
+   "cache reused: two offline fetches identical": true,
+   "provenance record matches the file": true,
+   "intermediate reopened, equal to float32 precision": true
+  },
+  "variables": {
+   "requested": [
+    "hurs",
+    "pr",
+    "ps",
+    "rsds",
+    "sfcWind",
+    "tas",
+    "tdps"
+   ],
+   "missing": [],
+   "also_received": [
+    "orog"
+   ]
+  },
+  "time": {
+   "first": "2020-07-01 01:00:00",
+   "last": "2020-07-07 00:00:00",
+   "n": 144,
+   "expected_n": 144,
+   "coverage_attrs": [
+    "2020-07-01T00:00:00",
+    "2020-07-07T00:00:00",
+    "PT1H"
+   ]
+  },
+  "space": {
+   "requested_bbox_deg": [
+    -69.9702,
+    -33.6078,
+    -69.8614,
+    -33.5167
+   ],
+   "cells": [
+    2,
+    2
+   ],
+   "cell_edges_deg": [
+    -70.125,
+    -33.875,
+    -69.625,
+    -33.375
+   ]
+  },
+  "validation": [],
+  "units": {
+   "hurs": "%",
+   "pr": "kg m-2 s-1",
+   "ps": "Pa",
+   "rsds": "W m-2",
+   "sfcWind": "m s-1",
+   "tas": "K",
+   "tdps": "K"
+  },
+  "accumulated": {
+   "pr": {
+    "min": 0.0,
+    "units": "kg m-2 s-1"
+   },
+   "rsds": {
+    "min": 0.0,
+    "units": "W m-2"
+   }
+  },
+  "convention_quoted": "hourly values for the preceding hour [C for era5: equal to ARCO ERA5 at the same stamps in a frontal event (R\u00edo Toro, 16-21 Jul 2026, rain in 98 % of the hours): RMSE 0.029 mm/h, the 0.1 mm rounding of Open-Meteo, against 0.33 mm/h shifted one hour, 29-dic-2026; other models H]",
+  "nan_fraction": {
+   "hurs": 0.0,
+   "orog": 0.0,
+   "pr": 0.0,
+   "ps": 0.0,
+   "rsds": 0.0,
+   "sfcWind": 0.0,
+   "tas": 0.0,
+   "tdps": 0.0
+  },
+  "provenance": {
+   "problems": [],
+   "inputs": 1,
+   "product": "ERA5 (via Open-Meteo archive)",
+   "max_diff_after_roundtrip": {
+    "hurs": 0.0,
+    "orog": 0.0,
+    "pr": 0.0,
+    "ps": 0.0,
+    "rsds": 0.0,
+    "sfcWind": 0.0,
+    "tas": 0.0,
+    "tdps": 0.0
+   }
+  }
+ },
+ "open_meteo:rio_toro": {
+  "ok": true,
+  "checks": {
+   "requested variables received": true,
+   "every stamp of the period, hourly, end-labelled": true,
+   "cells cover the requested box": true,
+   "canonical units, validation without errors": true,
+   "accumulated variables non-negative": true,
+   "no missing values in the requested variables": true,
+   "cache reused: two offline fetches identical": true,
+   "provenance record matches the file": true,
+   "intermediate reopened, equal to float32 precision": true
+  },
+  "variables": {
+   "requested": [
+    "hurs",
+    "pr",
+    "ps",
+    "rsds",
+    "sfcWind",
+    "tas",
+    "tdps"
+   ],
+   "missing": [],
+   "also_received": [
+    "orog"
+   ]
+  },
+  "time": {
+   "first": "2026-07-16 01:00:00",
+   "last": "2026-07-22 00:00:00",
+   "n": 144,
+   "expected_n": 144,
+   "coverage_attrs": [
+    "2026-07-16T00:00:00",
+    "2026-07-22T00:00:00",
+    "PT1H"
+   ]
+  },
+  "space": {
+   "requested_bbox_deg": [
+    -70.1605,
+    -30.0439,
+    -69.8255,
+    -29.6786
+   ],
+   "cells": [
+    4,
+    3
+   ],
+   "cell_edges_deg": [
+    -70.375,
+    -30.375,
+    -69.625,
+    -29.375
+   ]
+  },
+  "validation": [],
+  "units": {
+   "hurs": "%",
+   "pr": "kg m-2 s-1",
+   "ps": "Pa",
+   "rsds": "W m-2",
+   "sfcWind": "m s-1",
+   "tas": "K",
+   "tdps": "K"
+  },
+  "accumulated": {
+   "pr": {
+    "min": 0.0,
+    "units": "kg m-2 s-1"
+   },
+   "rsds": {
+    "min": 0.0,
+    "units": "W m-2"
+   }
+  },
+  "convention_quoted": "hourly values for the preceding hour [C for era5: equal to ARCO ERA5 at the same stamps in a frontal event (R\u00edo Toro, 16-21 Jul 2026, rain in 98 % of the hours): RMSE 0.029 mm/h, the 0.1 mm rounding of Open-Meteo, against 0.33 mm/h shifted one hour, 29-dic-2026; other models H]",
+  "nan_fraction": {
+   "hurs": 0.0,
+   "orog": 0.0,
+   "pr": 0.0,
+   "ps": 0.0,
+   "rsds": 0.0,
+   "sfcWind": 0.0,
+   "tas": 0.0,
+   "tdps": 0.0
+  },
+  "provenance": {
+   "problems": [],
+   "inputs": 1,
+   "product": "ERA5 (via Open-Meteo archive)",
+   "max_diff_after_roundtrip": {
+    "hurs": 0.0,
+    "orog": 0.0,
+    "pr": 0.0,
+    "ps": 0.0,
+    "rsds": 0.0,
+    "sfcWind": 0.0,
+    "tas": 0.0,
+    "tdps": 0.0
+   }
+  }
+ }
+}

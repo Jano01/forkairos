@@ -61,7 +61,7 @@ CONVENTIONS = {
         "accumulations": "hourly values for the preceding hour [C for era5: equal to ARCO ERA5 at the same "
                          "stamps in a frontal event (Río Toro, 16-21 Jul 2026, rain in 98 % of the hours): "
                          "RMSE 0.029 mm/h, the 0.1 mm rounding of Open-Meteo, against 0.33 mm/h shifted "
-                         "one hour, 30-dic-2026; other models H]",
+                         "one hour, 29-dic-2026; other models H]",
         "radiation": "shortwave_radiation, mean over the preceding hour [C for era5: equal to ARCO ERA5 at the "
                      "same stamps, up to 190 W m-2 off when shifted one hour, 29-dic-2026; other models H]",
         "ps": "surface_pressure computed by Open-Meteo, not the model's: for era5 2.5-3.5 hPa below ERA5 sp "
