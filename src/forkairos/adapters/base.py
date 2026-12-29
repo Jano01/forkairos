@@ -53,8 +53,8 @@ CONVENTIONS = {
     "open_meteo": {
         "hurs": "relative_humidity_2m as given by Open-Meteo; saturation convention not documented [H]",
         "hur": "as given by Open-Meteo; convention not verified, not used for scaling [H]",
-        "accumulations": "hourly values for the preceding hour [C: API documentation]",
-        "radiation": "shortwave_radiation, mean over the preceding hour [C: API documentation]",
+        "accumulations": "hourly values for the preceding hour [H: as read in the API documentation, not re-checked]",
+        "radiation": "shortwave_radiation, mean over the preceding hour [H: as read in the API documentation, not re-checked]",
         "heights": "2 m, 10 m [C]",
         "native_resolution": "the model's grid (nodes requested exactly, elevation=nan)",
         "provider_corrections": "Open-Meteo's own downscaling switched off (elevation=nan) [C]",
