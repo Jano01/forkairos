@@ -308,12 +308,12 @@ def _edges(c: np.ndarray) -> np.ndarray:
     return np.stack([np.r_[c[0] - (mid[0] - c[0]), mid], np.r_[mid, c[-1] + (c[-1] - mid[-1])]], axis=-1)
 
 
-def cf_encode(ds: xr.Dataset) -> xr.Dataset:
+def cf_encode(ds: xr.Dataset, step: pd.Timedelta | None = None) -> xr.Dataset:
     """Add the CF metadata that the in-memory format leaves implicit, for writing.
 
     - ``time_bnds``: each value is a mean or a state over the interval ending at its time
-      stamp, ``[t - step, t]`` (step from ``time_coverage_resolution``, else the most
-      common spacing);
+      stamp, ``[t - step, t]`` (``step`` if given, else from ``time_coverage_resolution``,
+      else the most common spacing);
     - ``lat_bnds``/``lon_bnds`` of a regular (lat, lon) grid, at the midpoints;
     - for a projected (y, x) grid, a ``crs`` grid-mapping variable from the global
       ``crs`` attribute, referenced by every gridded variable;
@@ -323,9 +323,10 @@ def cf_encode(ds: xr.Dataset) -> xr.Dataset:
       is no longer the one through a horizontal plane.
     """
     ds = ds.copy()
-    if "time" in ds.dims and (step := _time_step(ds)) is not None:
+    step = step if step is not None else (_time_step(ds) if "time" in ds.dims else None)
+    if "time" in ds.dims and step is not None:
         t = ds["time"].values
-        ds["time_bnds"] = (("time", "nv"), np.stack([t - step.to_timedelta64(), t], axis=-1))
+        ds["time_bnds"] = (("time", "nv"), np.stack([t - pd.Timedelta(step).to_timedelta64(), t], axis=-1))
         ds["time"].attrs["bounds"] = "time_bnds"
     for c in ("lat", "lon"):
         if c in ds.dims and ds[c].ndim == 1 and ds.sizes[c] >= 2:

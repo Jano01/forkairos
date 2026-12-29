@@ -414,112 +414,163 @@ def surface_humidity_verified(src: xr.Dataset) -> tuple[bool, str]:
 def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None,
               provenance: Provenance | None = None) -> tuple[xr.Dataset, Provenance]:
     """Scale an intermediate dataset to ``target`` following :func:`plan`."""
-    from forkairos.schema import IncompatibleFormat, format_problem
-    if (fp := format_problem(src)) is not None:
-        raise IncompatibleFormat(fp)
-    opts = opts or ScalingOptions()
-    decisions, diag = plan(src, target, opts)
-    missing = [d for d in decisions if d.method == "missing"]
-    if missing:
-        raise ValueError("; ".join(f"{d.variable}: {d.reason}" for d in missing))
-    steps = {d.variable: _history_steps(d, target) for d in decisions}
-    repeated = []
-    for v, st in steps.items():
-        if v in src:
-            done = schema.history_categories(src[v]) & set(schema.REPEAT_GUARDED)
-            again = done & {s.split(":", 1)[0] for s in st}
-            if again:
-                repeated.append(f"{v} ({', '.join(sorted(again))}: {' | '.join(schema.history(src[v]))})")
-    if repeated and not opts.allow_repeated_corrections:
-        raise ValueError("These variables already went through the correction the plan would apply again: "
-                         + "; ".join(repeated) + ". Use the product before that correction, or set "
-                         "ScalingOptions(allow_repeated_corrections=True) if it is intended")
-    prov = provenance or Provenance(product=src.attrs.get("product", "unknown"))
-    prov.scaling = decisions
-    prov.config = {**prov.config, "scaling_options": asdict(opts), "scaling_diagnostics": diag,
-                   "target": {"kind": target.kind, "crs": target.crs, **target.ds.attrs}}
-    if diag.get("target_edge_nearest_fraction", 0) > 0:
-        prov.notes.append(f"{100 * diag['target_edge_nearest_fraction']:.1f} % of the target lies between the "
-                          "outer product cell centres and the outer cell edges: nearest cell used there "
-                          "(no bilinear neighbour); never beyond the product cells")
-    covered = target.ds.attrs.get("horizon_margin_covered_fraction", 1.0)
-    if covered < 1.0:
-        prov.notes.append(f"WARNING: the DEM covers only {100 * covered:.1f} % of the horizon margin "
-                          f"({target.ds.attrs.get('horizon_buffer_m')} m): horizons near the edge are "
-                          "underestimated (no obstruction assumed where the DEM is missing)")
+    run = _Run(src, target, opts, provenance)
+    if run.parts is None:
+        return src, run.prov
+    out = xr.concat([run.finish_part(part) for part in run.parts], dim="time", data_vars="minimal",
+                    coords="minimal", compat="override", join="exact")
+    return out, run.close()
 
-    if opts.model.lower() in MODELS_THAT_SCALE:
-        return src, prov
 
-    how = {d.variable: d for d in decisions}
-    times = pd.DatetimeIndex(src["time"].values)
-    step = times[1] - times[0] if len(times) > 1 else pd.Timedelta(hours=1)
-    # chunks of whole days of intervals (a flux stamped D+1 00:00 belongs to day D), so
-    # daily quantities (the Crawford-Duchon cloud fraction) never see a split day
-    starts = (times - step).floor("D")
-    day_index = (starts - starts[0]).days // opts.chunk_days
-    how["_n_time"] = len(times)
-    precip = [v for v in ("pr", "prsn") if v in how and how[v].method != "none"]
-    if precip and target.kind == "grid":
-        try:
-            how["_overlap"] = remap.overlap(src, target)
-        except ValueError:           # source not a regular lat/lon grid of 2 x 2 cells or more
-            if any(how[v].parameters.get("remap") != "bilinear" for v in precip):
-                raise
-        if "_overlap" in how:
-            cov = how["_overlap"].covered
-            for v in precip:
-                how[v].parameters["target_cells_partly_outside_source"] = int((cov < 1 - 1e-6).sum())
-                how[v].parameters["_mass"] = [0.0, 0.0]
-    parts = [_apply(src.isel(time=np.where(day_index == k)[0]), target, how, opts)
-             for k in np.unique(day_index)]
-    out = xr.concat(parts, dim="time")
-    for v in out.data_vars:
-        recomputed = steps.get(v, [""])[0].startswith("derived")      # history starts again
-        base_da = src[v] if v in src and not recomputed else xr.DataArray()
-        out[v] = schema.with_history(out[v], *steps.get(v, []), base=base_da)
-    if repeated:
-        prov.notes.append("WARNING: corrections applied again (allow_repeated_corrections=True): " + "; ".join(repeated))
-    for d in decisions:
-        m = d.parameters.pop("_mass", None)
-        if m is not None and m[1] > 0:
-            d.parameters["mass_ratio"] = round(m[0] / m[1], 6)   # target / source, before any gradient
-            if len(m) > 2:
-                d.parameters["mass_ratio_after_gradient"] = round(m[2] / m[1], 6)
-        for k in [k for k in d.parameters if k.startswith("_max_")]:
-            d.parameters[k[5:]] = round(d.parameters.pop(k), 1)
-    t_dec = how.get("tas")
-    if t_dec is not None and t_dec.method in ("pressure_levels", "levels_anchored"):
-        p = t_dec.parameters
-        ex = p.get("extrapolated_fraction", 0.0)
-        if ex > opts.max_extrapolated_fraction:
-            prov.notes.append(f"WARNING: {100 * ex:.0f} % of the target temperatures were extrapolated beyond "
-                              f"the pressure levels asked for (warning above {100 * opts.max_extrapolated_fraction:.0f} %; "
-                              "see the tas decision); " + diag.get("levels_insufficient", "ask for levels that "
-                                                                   "bracket the target altitudes"))
-        far = p.get("beyond_max_extrapolation_fraction", 0.0)
-        if far > 0:
-            what = {"fallback": f"replaced there by {p.get('fallback_method')} temperature and constant "
-                                "specific humidity", "warn": "kept"}[opts.extrapolation_policy]
-            prov.notes.append(f"WARNING: {100 * far:.2f} % of the target values lie more than "
-                              f"{opts.max_extrapolation_m:.0f} m beyond the pressure levels: {what} "
-                              f"(extrapolation_policy={opts.extrapolation_policy!r})")
-    h_dec = how.get("hurs")
-    if h_dec is not None and h_dec.parameters.get("below_1_percent_fraction", 0) > 0:
-        prov.notes.append(f"WARNING: {100 * h_dec.parameters['below_1_percent_fraction']:.3f} % of the scaled "
-                          "relative humidity is below 1 % (check the pressure-level humidity and the extrapolation)")
+def downscale_to_file(src: xr.Dataset, target: Target, path, opts: ScalingOptions | None = None,
+                      provenance: Provenance | None = None, require: tuple[str, ...] = ()):
+    """Like :func:`downscale` followed by :func:`forkairos.io.write_intermediate`, but each
+    chunk of ``opts.chunk_days`` is written as soon as it is scaled, so the whole output
+    is never in memory. The result is the same file (data, coordinates and metadata).
 
-    out = out.assign_coords({c: target.ds[c] for c in target.ds.coords if c != "azimuth"})
-    out["orog"] = target.ds["elevation"]
-    attrs = {k: v for k, v in src.attrs.items()
-             if k not in ("Conventions", "forkairos_format", "product", "scaled_to", "crs")}
-    out = schema.finalize(out, product=src.attrs.get("product", "unknown"), **attrs,
-                          scaled_to=f"{target.kind} {target.crs} {target.ds.attrs.get('resolution_m', '')}".strip(),
-                          crs=str(target.crs))
-    if "x" in out.coords:
-        out["x"].attrs = target.ds["x"].attrs
-        out["y"].attrs = target.ds["y"].attrs
-    return out, prov
+    Each chunk is validated before it is written (the period, checked on ``src``, is not
+    rechecked per chunk); the file is written under a temporary name and renamed at the end,
+    so a failure leaves no partial file. Returns ``(path, provenance)``.
+    """
+    from forkairos import io
+    run = _Run(src, target, opts, provenance)
+    if run.parts is None:
+        raise ValueError(f"model {run.opts.model!r} scales by itself: nothing to write "
+                         "(use downscale, which returns the source unchanged)")
+    with io.IncrementalWriter(path, step=run.step) as w:
+        for part in run.parts:
+            w.append(run.finish_part(part), require=require)
+        prov = run.close()
+        w.commit(prov)
+    return w.path, prov
+
+
+class _Run:
+    """One scaling run: the plan and its checks, then the chunks one by one, then the
+    provenance; shared by :func:`downscale` and :func:`downscale_to_file`."""
+
+    def __init__(self, src, target, opts, provenance):
+        self.src, self.target = src, target
+        self.opts = opts = opts or ScalingOptions()
+        self.prov, self.parts, self.step = self._prepare(src, target, opts, provenance)
+
+    def _prepare(self, src, target, opts, provenance):
+        from forkairos.schema import IncompatibleFormat, format_problem
+        if (fp := format_problem(src)) is not None:
+            raise IncompatibleFormat(fp)
+        decisions, diag = plan(src, target, opts)
+        missing = [d for d in decisions if d.method == "missing"]
+        if missing:
+            raise ValueError("; ".join(f"{d.variable}: {d.reason}" for d in missing))
+        steps = {d.variable: _history_steps(d, target) for d in decisions}
+        repeated = []
+        for v, st in steps.items():
+            if v in src:
+                done = schema.history_categories(src[v]) & set(schema.REPEAT_GUARDED)
+                again = done & {s.split(":", 1)[0] for s in st}
+                if again:
+                    repeated.append(f"{v} ({', '.join(sorted(again))}: {' | '.join(schema.history(src[v]))})")
+        if repeated and not opts.allow_repeated_corrections:
+            raise ValueError("These variables already went through the correction the plan would apply again: "
+                             + "; ".join(repeated) + ". Use the product before that correction, or set "
+                             "ScalingOptions(allow_repeated_corrections=True) if it is intended")
+        prov = provenance or Provenance(product=src.attrs.get("product", "unknown"))
+        prov.scaling = decisions
+        prov.config = {**prov.config, "scaling_options": asdict(opts), "scaling_diagnostics": diag,
+                       "target": {"kind": target.kind, "crs": target.crs, **target.ds.attrs}}
+        if diag.get("target_edge_nearest_fraction", 0) > 0:
+            prov.notes.append(f"{100 * diag['target_edge_nearest_fraction']:.1f} % of the target lies between the "
+                              "outer product cell centres and the outer cell edges: nearest cell used there "
+                              "(no bilinear neighbour); never beyond the product cells")
+        covered = target.ds.attrs.get("horizon_margin_covered_fraction", 1.0)
+        if covered < 1.0:
+            prov.notes.append(f"WARNING: the DEM covers only {100 * covered:.1f} % of the horizon margin "
+                              f"({target.ds.attrs.get('horizon_buffer_m')} m): horizons near the edge are "
+                              "underestimated (no obstruction assumed where the DEM is missing)")
+
+        self.decisions, self.diag, self.steps, self.repeated = decisions, diag, steps, repeated
+        if opts.model.lower() in MODELS_THAT_SCALE:
+            return prov, None, None
+
+        how = {d.variable: d for d in decisions}
+        times = pd.DatetimeIndex(src["time"].values)
+        step = times[1] - times[0] if len(times) > 1 else pd.Timedelta(hours=1)
+        # chunks of whole days of intervals (a flux stamped D+1 00:00 belongs to day D), so
+        # daily quantities (the Crawford-Duchon cloud fraction) never see a split day
+        starts = (times - step).floor("D")
+        day_index = (starts - starts[0]).days // opts.chunk_days
+        how["_n_time"] = len(times)
+        precip = [v for v in ("pr", "prsn") if v in how and how[v].method != "none"]
+        if precip and target.kind == "grid":
+            try:
+                how["_overlap"] = remap.overlap(src, target)
+            except ValueError:           # source not a regular lat/lon grid of 2 x 2 cells or more
+                if any(how[v].parameters.get("remap") != "bilinear" for v in precip):
+                    raise
+            if "_overlap" in how:
+                cov = how["_overlap"].covered
+                for v in precip:
+                    how[v].parameters["target_cells_partly_outside_source"] = int((cov < 1 - 1e-6).sum())
+                    how[v].parameters["_mass"] = [0.0, 0.0]
+        self.how = how
+        parts = (_apply(src.isel(time=np.where(day_index == k)[0]), target, how, opts)
+                 for k in np.unique(day_index))
+        return prov, parts, step
+
+    def finish_part(self, out: xr.Dataset) -> xr.Dataset:
+        """A scaled chunk with its history, the target coordinates and the global attributes."""
+        src, target, steps = self.src, self.target, self.steps
+        for v in out.data_vars:
+            recomputed = steps.get(v, [""])[0].startswith("derived")      # history starts again
+            base_da = src[v] if v in src and not recomputed else xr.DataArray()
+            out[v] = schema.with_history(out[v], *steps.get(v, []), base=base_da)
+        out = out.assign_coords({c: target.ds[c] for c in target.ds.coords if c != "azimuth"})
+        out["orog"] = target.ds["elevation"]
+        attrs = {k: v for k, v in src.attrs.items()
+                 if k not in ("Conventions", "forkairos_format", "product", "scaled_to", "crs")}
+        out = schema.finalize(out, product=src.attrs.get("product", "unknown"), **attrs,
+                              scaled_to=f"{target.kind} {target.crs} {target.ds.attrs.get('resolution_m', '')}".strip(),
+                              crs=str(target.crs))
+        if "x" in out.coords:
+            out["x"].attrs = target.ds["x"].attrs
+            out["y"].attrs = target.ds["y"].attrs
+        return out
+
+    def close(self) -> Provenance:
+        """The provenance, once every chunk went through (fractions and mass are accumulated)."""
+        prov, decisions, how, diag, opts, repeated = (self.prov, self.decisions, self.how, self.diag,
+                                                      self.opts, self.repeated)
+        if repeated:
+            prov.notes.append("WARNING: corrections applied again (allow_repeated_corrections=True): " + "; ".join(repeated))
+        for d in decisions:
+            m = d.parameters.pop("_mass", None)
+            if m is not None and m[1] > 0:
+                d.parameters["mass_ratio"] = round(m[0] / m[1], 6)   # target / source, before any gradient
+                if len(m) > 2:
+                    d.parameters["mass_ratio_after_gradient"] = round(m[2] / m[1], 6)
+            for k in [k for k in d.parameters if k.startswith("_max_")]:
+                d.parameters[k[5:]] = round(d.parameters.pop(k), 1)
+        t_dec = how.get("tas")
+        if t_dec is not None and t_dec.method in ("pressure_levels", "levels_anchored"):
+            p = t_dec.parameters
+            ex = p.get("extrapolated_fraction", 0.0)
+            if ex > opts.max_extrapolated_fraction:
+                prov.notes.append(f"WARNING: {100 * ex:.0f} % of the target temperatures were extrapolated beyond "
+                                  f"the pressure levels asked for (warning above {100 * opts.max_extrapolated_fraction:.0f} %; "
+                                  "see the tas decision); " + diag.get("levels_insufficient", "ask for levels that "
+                                                                       "bracket the target altitudes"))
+            far = p.get("beyond_max_extrapolation_fraction", 0.0)
+            if far > 0:
+                what = {"fallback": f"replaced there by {p.get('fallback_method')} temperature and constant "
+                                    "specific humidity", "warn": "kept"}[opts.extrapolation_policy]
+                prov.notes.append(f"WARNING: {100 * far:.2f} % of the target values lie more than "
+                                  f"{opts.max_extrapolation_m:.0f} m beyond the pressure levels: {what} "
+                                  f"(extrapolation_policy={opts.extrapolation_policy!r})")
+        h_dec = how.get("hurs")
+        if h_dec is not None and h_dec.parameters.get("below_1_percent_fraction", 0) > 0:
+            prov.notes.append(f"WARNING: {100 * h_dec.parameters['below_1_percent_fraction']:.3f} % of the scaled "
+                              "relative humidity is below 1 % (check the pressure-level humidity and the extrapolation)")
+        return prov
 
 
 def _acc(params: dict, key: str, value: float, weight: float) -> None:

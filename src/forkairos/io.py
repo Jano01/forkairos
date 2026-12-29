@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -126,11 +127,18 @@ def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
         report.raise_if_errors()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    ds = schema.cf_encode(ds)
+    _write_encoded(schema.cf_encode(ds), path)
+    provenance.write(path)
+    return path
+
+
+TIME_ENCODING = {"units": "hours since 1970-01-01 00:00:00", "calendar": "proleptic_gregorian"}
+
+
+def _write_encoded(ds: xr.Dataset, path: Path) -> None:
     # double, not int64: a valid type in every CF version and for every checker (exact for
     # whole hours)
-    time_enc = {"units": "hours since 1970-01-01 00:00:00", "calendar": "proleptic_gregorian",
-                "dtype": "float64"}
+    time_enc = {**TIME_ENCODING, "dtype": "float64"}
     encoding = {v: {"dtype": "float32", "zlib": True, "complevel": 4} for v in ds.data_vars
                 if v not in schema.CF_AUX}
     if "time" in ds.coords:
@@ -141,5 +149,78 @@ def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
         if v in ds:
             encoding[v] = {"_FillValue": None}
     ds.to_netcdf(path, encoding=encoding, unlimited_dims=["time"] if "time" in ds.dims else None)
-    provenance.write(path)
-    return path
+
+
+class IncrementalWriter:
+    """Write an intermediate file chunk by chunk along time (for
+    :func:`forkairos.scaling.downscale_to_file`); the file is the one
+    :func:`write_intermediate` would write from the concatenated chunks.
+
+    The first chunk creates ``<path>.part`` (unlimited time); the next ones are appended
+    to every time-dependent variable, and must have the same variables, the same other
+    coordinates and the same attributes. Each chunk is validated before it is written
+    (without the period check, which belongs to the whole: ``time_coverage_*`` describe
+    the full period). :meth:`commit` renames the file and writes the provenance; leaving
+    the ``with`` block without it, or with an error, removes the partial file.
+    """
+
+    def __init__(self, path: str | Path, step=None, allow_errors: bool = False):
+        self.path = Path(path)
+        self.tmp = self.path.with_name(self.path.name + ".part")
+        self.step, self.allow_errors = step, allow_errors
+        self.issues: list[str] = []
+        self.n_time = 0
+        self._last_time = None
+        self._done = False
+
+    def __enter__(self) -> "IncrementalWriter":
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.tmp.unlink(missing_ok=True)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if not self._done:
+            self.tmp.unlink(missing_ok=True)
+
+    def append(self, ds: xr.Dataset, require: tuple[str, ...] = ()) -> None:
+        import netCDF4
+
+        check = ds.copy()
+        check.attrs = {k: v for k, v in ds.attrs.items() if k not in schema.COVERAGE_ATTRS}
+        report = schema.validate(check, require=require)
+        self.issues += [str(i) for i in report.issues if str(i) not in self.issues]
+        if not self.allow_errors:
+            report.raise_if_errors()
+        t = pd.DatetimeIndex(ds["time"].values)
+        if self._last_time is not None and t[0] <= self._last_time:
+            raise ValueError(f"chunk starting {t[0]} does not follow the previous one ({self._last_time})")
+        enc = schema.cf_encode(ds, step=self.step)
+        if self.n_time == 0:
+            _write_encoded(enc, self.tmp)
+        else:
+            with netCDF4.Dataset(self.tmp, "a") as nc:
+                n, k = self.n_time, len(t)
+                missing = [v for v in enc.variables if "time" in enc[v].dims and v not in nc.variables]
+                if missing:
+                    raise ValueError(f"chunk has variables the file does not: {missing}")
+                for v in enc.variables:
+                    if "time" not in enc[v].dims:
+                        continue
+                    var = nc[v]
+                    da = enc[v].transpose(*var.dimensions)
+                    vals = da.values
+                    if np.issubdtype(vals.dtype, np.datetime64):
+                        vals = netCDF4.date2num(pd.DatetimeIndex(vals.ravel()).to_pydatetime(),
+                                                TIME_ENCODING["units"], TIME_ENCODING["calendar"]).reshape(vals.shape)
+                    var[n:n + k, ...] = vals
+        self.n_time += len(t)
+        self._last_time = t[-1]
+
+    def commit(self, provenance: Provenance) -> Path:
+        if self.n_time == 0:
+            raise ValueError("nothing was written")
+        provenance.notes.extend(f"validation: {i}" for i in self.issues)
+        os.replace(self.tmp, self.path)
+        self._done = True
+        provenance.write(self.path)
+        return self.path
