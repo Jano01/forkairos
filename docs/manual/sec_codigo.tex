@@ -125,7 +125,10 @@ Archivo & Qué comprueba \\
 \code{test_pressure_levels.py} & niveles, humedad en $\ln e$, extrapolación, humedad bajo la superficie \\
 \code{test_scaling.py} & reglas del plan, cada método, gradiente desde niveles, cielo visible inclinado, directa por subintervalos, viento coherente, días de Crawford--Duchon, opciones \\
 \code{test_remap.py}, \code{test_regrid.py} & solapamiento, conservación de masa, grilla de CR2MET \\
-\code{test_dem.py} & teselas, reproyección de un plano sintético, mar, vacíos, token \\
+\code{test_dem.py} & teselas, reproyección de un plano sintético, teselas ausentes (error o mar confirmado), vacíos, token \\
+\code{test_time_coverage.py}, \code{test_spatial_coverage.py} & período completo, cobertura del producto y del DEM \\
+\code{test_format_version.py}, \code{test_history.py} & formato 2, rechazo y migración; historia por variable \\
+\code{test_cf.py}, \code{test_incremental.py} & metadatos CF y \code{cfchecker}; escritura por bloques igual a la completa \\
 \code{test_writers.py} & MuSA y CHM: nombres, unidades, carpetas, máscara, precipitación por paso \\
 \code{test_app.py} & lógica de la app, trabajos, avance, cancelar y reanudar, exportaciones, y la interfaz con \code{streamlit.testing} \\
 \bottomrule

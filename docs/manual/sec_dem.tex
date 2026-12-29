@@ -38,10 +38,12 @@ anotarlo. Todas las alturas son sobre el geoide, como las de los forzantes.
   \item Se leen las teselas que tocan la caja geográfica de esa grilla, con un píxel de margen, y se
         reproyectan: bilineal hasta 1,5 veces la resolución nominal y promedio para salidas más
         gruesas.
-  \item Una tesela que no existe (HTTP 404) es mar: Copernicus no publica teselas de océano y dice
-        suponer 0~m ahí \mC; con los demás productos se hace igual y se anota, aunque para ellos no
-        está garantizado que una tesela faltante sea mar y no un hueco del catálogo \mH. Los vacíos que queden se cuentan y
-        quedan como NaN.
+  \item Una tesela que no existe (HTTP 404) detiene la descarga, nombrándola: puede ser océano,
+        tierra que el proveedor no publica o un hueco del catálogo, y los proveedores no dan una lista
+        de teselas de océano. Con \code{missing_tiles="sea"} quien llama confirma que son océano y se
+        ponen a 0~m, como Copernicus indica para el mar \mC, con esa razón en la procedencia; en la
+        app es la casilla ``Las teselas ausentes son mar''. Otros errores HTTP se propagan. Los vacíos
+        dentro de teselas existentes se cuentan y quedan como NaN.
   \item Se escribe un GeoTIFF (float32, NaN como sin dato, comprimido) con su procedencia al lado,
         que cita el DOI del producto.
 \end{enumerate}

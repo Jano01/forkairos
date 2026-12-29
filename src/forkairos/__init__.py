@@ -1,5 +1,5 @@
 """forkairos: meteorological forcings from any product, in one format, scaled only when needed."""
-__version__ = "0.2.0.dev0"
+__version__ = "0.2.0rc1"
 
 from forkairos.domain import Domain
 from forkairos.provenance import Provenance, ScalingDecision

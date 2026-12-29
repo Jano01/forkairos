@@ -17,9 +17,13 @@ scaled, prov = downscale(ds, target, ScalingOptions(), provenance=fetched.proven
 \code{plan} no toca los datos: devuelve una \code{ScalingDecision} por variable y los diagnósticos
 que usaron las reglas. \code{downscale} aplica el plan por bloques de \code{chunk_days} días (31 por
 defecto), alineados al día en que \emph{empieza} cada intervalo para no partir los promedios diarios,
-y deja las decisiones en la procedencia. Los bloques acotan la memoria del cálculo, pero el resultado
-se concatena entero antes de escribirse: para dominios grandes y períodos largos falta escribir bloque
-a bloque \mP. Si alguna variable queda en
+y deja las decisiones en la procedencia. \code{downscale} junta los bloques en memoria;
+\code{downscale_to_file(src, target, path, opts)} escribe cada bloque apenas está listo
+(\code{io.IncrementalWriter}, sobre la dimensión de tiempo ilimitada), valida cada bloque antes de
+escribirlo y deja el archivo bajo un nombre temporal hasta el final, de modo que un fallo no deja
+archivos parciales. El archivo resultante es el mismo que \code{downscale} + \code{write_intermediate}
+(datos, coordenadas y metadatos, comprobado). La memoria queda acotada por \code{chunk_days}, no por el
+largo del período. Si alguna variable queda en
 \code{missing} (por ejemplo, onda larga sin parametrización elegida), se detiene con el motivo.
 
 \subsection{Diagnósticos}
@@ -62,7 +66,8 @@ destino tiene terreno, también la pendiente mediana y el horizonte máximo.
         la temperatura; terreno (pendiente, orientación, horizonte, cielo visible) para la onda corta;
         la onda larga del producto, o una parametrización explícita que elige el usuario.
 \end{description}
-Lo que no se escala se interpola horizontalmente (bilineal, con el vecino más cercano en los bordes).
+Lo que no se escala se interpola horizontalmente (bilineal; vecino más cercano solo en la franja
+entre los centros de las celdas exteriores y sus bordes; error más allá, \S\ref{sec:v02cobertura}).
 Los umbrales son configurables y sus valores de partida quedan informados (decisión FK-5). Son
 \textbf{globales}: el mismo $P_{90}(|\Delta z|)$ decide temperatura, presión, humedad y onda larga.
 Umbrales por variable, expresados en la unidad de la variable (por ejemplo 0,5~K o 1\,\% de
@@ -95,8 +100,8 @@ Variable & Método (\code{method}) & Cuándo \\
  & \code{missing} & sin onda larga y sin parametrización: error \\
 \code{pr}, \code{prsn} & \code{interpolation} & por defecto, con el remapeo elegido \\
  & \code{gradient} & solo si el usuario da \code{precipitation_gradient} y hay relieve \\
-\code{sfcWind}, \code{uas}, \code{vas} & \code{interpolation} & siempre; las componentes se
-  reescalan a la velocidad interpolada \\
+\code{sfcWind}, \code{uas}, \code{vas} & \code{interpolation} & siempre; velocidad escalar media y
+  componentes por separado, sin reescalar \\
 \code{clt} & \code{interpolation} & siempre \\
 \bottomrule
 \end{tabularx}
@@ -105,8 +110,10 @@ Variable & Método (\code{method}) & Cuándo \\
 \section{Interpolación horizontal}
 
 Toda variable se interpola primero a los puntos del destino con interpolación bilineal en
-$(\varphi,\lambda)$ (\code{xarray.interp}); donde el punto cae fuera de los centros de celda, se usa
-el vecino más cercano. En adelante, el subíndice $s$ indica el valor del producto interpolado al
+$(\varphi,\lambda)$ (\code{xarray.interp}); donde el punto cae fuera de los centros de celda pero dentro
+de las celdas exteriores, se usa el vecino más cercano, y un punto fuera de las celdas del producto es
+un error (\code{scaling.coverage}). Un NaN del producto dentro del dominio también es un error: no se
+rellena. En adelante, el subíndice $s$ indica el valor del producto interpolado al
 destino (a la altura $z_s$ de la celda) y $t$ el valor en el destino (a la altura $z_t$).
 
 \section{Temperatura}
@@ -146,8 +153,15 @@ la adiabática seca y una inversión moderada), para que dos niveles muy juntos 
 desbocado. La procedencia guarda la fracción extrapolada, ponderada por tiempo y celdas
 (\code{extrapolated_fraction}), separada bajo el nivel más bajo y sobre el más alto
 (\code{extrapolated_below_fraction}, \code{extrapolated_above_fraction}), y la mayor distancia de
-extrapolación (\code{extrapolation_max_m}); si la fracción pasa del 10\,\%, se agrega una nota de
-advertencia. En la exportación HRES de El Yeso con 700/600/500~hPa (apéndice~\ref{ap:procedencia})
+extrapolación (\code{extrapolation_max_m}); si la fracción pasa de
+\code{max_extrapolated_fraction} (10\,\%), se agrega una nota de advertencia. Más allá de
+\code{max_extrapolation_m} (500~m) actúa \code{extrapolation_policy}: \code{"error"} detiene,
+\code{"warn"} conserva y advierte, \code{"fallback"} (por defecto) reemplaza ahí la temperatura por el
+gradiente del producto o el fijo y la humedad por humedad específica constante, coherentes entre sí, y
+solo si la humedad de 2~m tiene convención verificada. Los 500~m y el 10\,\% son decisiones operativas
+configurables, no umbrales validados físicamente \mP. No se acota el gradiente de $\ln e$ (las
+inversiones de humedad existen); se registra la fracción de humedad relativa escalada bajo 1\,\%
+(\code{below_1_percent_fraction}) con una advertencia. En la exportación HRES de El Yeso con 700/600/500~hPa (apéndice~\ref{ap:procedencia})
 se extrapoló el 36\,\%: para cumbres sobre $\sim$5500~m hay que pedir 400~hPa. Con
 \code{lapse_rate="auto"} el orden es: niveles de presión, luego el gradiente del producto, luego el
 fijo. Un gradiente pedido explícitamente manda.
@@ -421,11 +435,15 @@ destino. Sobre esa matriz hay tres métodos (\code{precipitation_remap}):
       P_t = b_t\,\frac{1}{a_t}\sum_s A_{ts}\,\kappa_s .
       \label{eq:bilconserv}
     \end{equation}
-    La masa sobre el área cubierta se conserva exacta
-    ($\sum_t a_t P_t = \sum_s \kappa_s \sum_t A_{ts} b_t = \sum_s c_s P_s$), pero la media sobre cada
-    celda del producto solo aproximadamente, porque las celdas de borde mezclan factores. Donde una
-    celda tiene precipitación pero su media bilineal es cero, las celdas que toca vuelven al método
-    conservativo, y la fracción queda en la procedencia.
+    Desde el 29-dic-2026 (F01) el reparto se hace por contribución: cada celda $s$ aporta a $t$ su
+    parte $A_{ts}/a_t$ multiplicada por $b_t\,\kappa_s$, en vez de mezclar primero los factores. Así
+    se conserva exactamente la masa de la contribución de cada celda del producto y, con ello, la total
+    en cada paso de tiempo ($\sum_t a_t P_t = \sum_s c_s P_s$). Lo que \textbf{no} se garantiza es
+    reconstruir exactamente la media de cada celda del producto sobre el ráster final, porque una celda
+    del destino que cae sobre varias recibe contribuciones de todas. Donde una celda tiene
+    precipitación pero su media bilineal es cero, su contribución es constante (conservativa), y la
+    fracción de celdas afectadas queda en la procedencia. La versión anterior mezclaba los factores y
+    no conservaba la masa: en un caso de prueba 13,5 pasaba a 16,5.
 \end{description}
 En toda grilla de destino se registra la razón de masa (destino sobre producto, antes de cualquier
 gradiente, ambas integradas sobre la parte del destino que el producto cubre) y las celdas que quedan
@@ -461,14 +479,14 @@ procedencia, si en otro producto o dominio la razón se aleja de 1, el registro 
 
 Solo se interpolan: sin un modelo de viento (WindNinja, WindMapper) no hay método fiable. MicroMet
 \citep{liston2006} ofrece una corrección por curvatura y pendiente que podría agregarse como opción.
-La velocidad se interpola directamente (interpolar las componentes la reduciría donde las direcciones
-difieren); las componentes interpoladas dan la dirección y se reescalan a esa velocidad,
-\begin{equation}
-  (u_t, v_t) = \frac{W_t}{\sqrt{u_b^2+v_b^2}}\,(u_b, v_b),
-  \label{eq:vientoescala}
-\end{equation}
-con $(u_b,v_b)$ las componentes bilineales y $W_t$ la velocidad interpolada, de modo que en la salida
-$W_t = \sqrt{u_t^2+v_t^2}$ (el validador lo comprueba). La nubosidad se interpola sin dependencia de la altura.
+La velocidad escalar media (\code{sfcWind}) y el vector medio (\code{uas}, \code{vas}) se interpolan
+por separado y \textbf{no} se reescalan: son cantidades distintas, y la primera es mayor o igual que el
+módulo del segundo (el validador comprueba esa desigualdad, no la igualdad). La dirección
+(\code{sfcWindDir}) sale del vector medio; si ese vector es nulo o casi nulo (módulo bajo 0,01~\ensuremath{\mathrm{m\,s^{-1}}}
+o bajo el 1\,\% de la velocidad media), la dirección queda indefinida (NaN), no la de la celda más
+cercana, y la fracción queda en la procedencia (\code{undefined_fraction}). La versión anterior
+reescalaba las componentes a la velocidad, lo que amplificaba el ruido en calmas e inventaba
+direcciones (\S\ref{sec:v02viento}). La nubosidad se interpola sin dependencia de la altura.
 
 \section{Gradiente térmico desde los niveles, para CHM}
 
@@ -524,7 +542,11 @@ Campo & Por defecto & Significado \\
 \code{precipitation_remap} & \code{"bilinear"} & \code{bilinear}, \code{conservative}, \code{bilinear_conserving} \\
 \code{rlds_parameterization} & \code{None} & \code{None} (error si falta) o \code{"crawford_duchon"} \\
 \code{clear_sky_emissivity} & \code{"konzelmann"} & \code{konzelmann} o \code{gubler} \\
-\code{chunk_days} & 31 & días por bloque al aplicar (el resultado se junta en memoria) \\
+\code{chunk_days} & 31 & días por bloque al aplicar (y al escribir, con \code{downscale_to_file}) \\
+\code{max_extrapolation_m} & 500 & distancia a los niveles sobre la que actúa la política \\
+\code{extrapolation_policy} & \code{"fallback"} & \code{error}, \code{warn} o \code{fallback} \\
+\code{max_extrapolated_fraction} & 0,10 & fracción extrapolada sobre la que se advierte \\
+\code{allow_repeated_corrections} & \code{False} & permite repetir una corrección ya aplicada \\
 \bottomrule
 \end{longtable}
 
@@ -564,7 +586,7 @@ Onda larga con altura & \citet{fiddes2014} & adaptada: emisión del terreno a $T
 Onda larga sin producto & \citet{crawford1999}, \citet{allen1998} & adaptada: nubosidad diaria \\
 Precipitación & \code{p_lapse} de CHM & reproducida, opcional \\
 Remapeo conservativo & áreas de solapamiento exactas & propio, ecs.~\eqref{eq:conservativo}--\eqref{eq:bilconserv} \\
-Viento & interpolación & propio, ec.~\eqref{eq:vientoescala} \\
+Viento & interpolación de la velocidad media y del vector medio, por separado & propio, \S\ref{sec:v02viento} \\
 \bottomrule
 \end{tabularx}
 \end{table}

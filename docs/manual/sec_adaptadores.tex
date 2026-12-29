@@ -261,8 +261,9 @@ Solo grillas regulares. Comprobado contra la API el 22-dic-2026 \mC:
   \item \code{era5_land} solo entrega temperatura y humedad: el resto viene vacío, y el adaptador
         falla nombrando lo que falta.
   \item Niveles de presión solo en los modelos de pronóstico (el archivo histórico los devuelve
-        vacíos). Su humedad se pasa de fase mixta a agua suponiendo la convención del IFS; para GFS no
-        está comprobado \mH.
+        vacíos). Su humedad se deja como la entrega Open-Meteo, marcada como de convención no
+        verificada, y el escalamiento no la usa: la humedad sale de la de 2~m con humedad específica
+        constante, si esta tiene convención verificada (\S\ref{sec:v02convenciones}).
 \end{itemize}
 Términos: API gratuita para uso no comercial; datos CC BY 4.0 con atribución \citep{zippenfenig2024}.
 Por decisión del autor (FK-3), Open-Meteo queda en segundo plano: pronóstico y pruebas rápidas.

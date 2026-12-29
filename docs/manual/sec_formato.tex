@@ -17,8 +17,18 @@ todo escritor lo aceptan. Es un \code{xarray.Dataset} que cumple las reglas de e
   \item Orden canónico de dimensiones: \code{time}, \code{plev}, espaciales.
   \item Campo estático \code{orog}: altura de cada celda de origen, en m. \textbf{Es obligatorio}:
         sin él no hay escalamiento por elevación posible, y \fk{} lo dice en vez de suponerla.
-  \item Atributos globales \code{Conventions = "CF-1.8"}, \code{forkairos_format = "1"} y
-        \code{product}.
+  \item Atributos globales \code{Conventions = "CF-1.8"}, \code{forkairos_format = "2"} y
+        \code{product}; los adaptadores agregan el periodo físico (\code{time_coverage_start},
+        \code{time_coverage_end}, límites de los intervalos, y \code{time_coverage_resolution}), la base
+        de la humedad (\code{forkairos_hurs_basis}, \code{forkairos_hur_basis}) y, si el producto las
+        declara, las alturas de referencia (\code{forkairos_reference_heights_m}).
+  \item Cada variable lleva su historia de procesamiento en \code{forkairos_history}
+        (\S\ref{sec:v02historia}).
+  \item El formato 2 (29-dic-2026) cambió el significado de \code{hur} (agua líquida, antes fase
+        mixta) y de las fechas (días completos de intervalos que terminan en la marca). Los archivos
+        del formato 1 se rechazan; \code{io.migrate_v1} los convierte solo cuando su procedencia
+        identifica sin ambigüedad las convenciones originales, y si no hay que regenerarlos desde el
+        producto (\S\ref{sec:v02formato}).
 \end{itemize}
 
 \section{Vocabulario}
@@ -149,8 +159,9 @@ mezcla cuadrática entre ambas \citep{ecmwf2021ifs}. Los adaptadores la pasan a 
   \label{eq:hrmixta}
 \end{equation}
 con las fórmulas de saturación del IFS (\code{units.relative_humidity_mixed_to_water}), y lo anotan
-en la procedencia. A $-20$~°C, el 100\,\% de fase mixta es $\sim$82\,\% sobre agua. Para los niveles
-de GFS vía Open-Meteo se aplica la misma conversión suponiendo la convención del IFS \mH.
+en la procedencia. A $-20$~°C, el 100\,\% de fase mixta es $\sim$82\,\% sobre agua. La humedad de
+niveles de Open-Meteo se deja como la entrega el servicio, marcada como de convención no verificada
+(\code{forkairos_hur_basis}); el escalamiento no la usa (\S\ref{sec:v02convenciones}).
 
 \section{Ruido negativo en los flujos}
 
@@ -207,13 +218,20 @@ El apéndice~\ref{ap:procedencia} muestra un ejemplo resumido.
 
 \section{Alcance de la conformidad con CF}
 
-Los archivos declaran \code{Conventions = "CF-1.8"} y usan nombres estándar y \code{cell_methods},
-pero no se han pasado por un verificador de CF (\code{cfchecker}) y les faltan piezas \mP:
+Los archivos declaran \code{Conventions = "CF-1.8"} y usan nombres estándar y \code{cell_methods}.
+Al escribir (\code{io.write_intermediate}) se agregan las piezas que el formato en memoria deja
+implícitas, y al leer (\code{io.open_intermediate}) se quitan, de modo que adaptadores, escalamiento y
+escritores ven siempre el mismo conjunto de datos:
 \begin{itemize}
-  \item \code{time_bounds}: el intervalo de los flujos se describe en el texto
-        (ec.~\eqref{eq:flujo}), no con una variable de límites;
-  \item \code{grid_mapping}: las grillas \code{(y, x)} llevan el CRS como atributo, no como variable
-        de proyección;
-  \item alturas sobre el suelo (2~m, 10~m) como coordenadas escalares \code{height}.
+  \item \code{time_bnds} $[t-\Delta t,\,t]$: el intervalo que termina en la marca (ec.~\eqref{eq:flujo});
+  \item \code{lat_bnds}, \code{lon_bnds} en grillas geográficas regulares;
+  \item una variable de proyección \code{crs} (\code{grid_mapping}) en las grillas \code{(y, x)};
+  \item coordenadas escalares \code{height_2m} y \code{height_10m}, solo si el producto declara esas
+        alturas (ERA5, ARCO, ECMWF Open Data, Open-Meteo; no los archivos locales);
+  \item un \code{comment} en \code{rsds} y \code{rlds} corregidos por terreno: ya no son el flujo a
+        través de un plano horizontal que describe el nombre estándar.
 \end{itemize}
-Mientras tanto, conviene decir ``siguiendo las convenciones CF'' y no ``conforme a CF''.
+Con \code{cfchecker} 4.1.0 (tabla de nombres estándar v96), en un entorno aislado, un archivo
+geográfico, uno escalado a grilla proyectada, uno de puntos y el ERA5 real de El Yeso migrado al
+formato 2 dan 0 errores y 0 advertencias contra CF-1.8 \mC. Los formatos de CHM y MuSA no cambian: siguen
+lo que leen esos modelos.

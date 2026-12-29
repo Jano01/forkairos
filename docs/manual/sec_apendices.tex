@@ -97,6 +97,9 @@ registro trae además \code{format_version}, \code{forkairos_git} (commit, archi
 SHA-256 del diff), \code{platform}, \code{dependencies} con las versiones, \code{sha256} junto a cada
 \code{md5}, \code{ratio_min} 0, y en \code{tas} y \code{hurs} las fracciones extrapoladas bajo y
 sobre los niveles y la distancia máxima, con una nota de advertencia si se extrapola más del 10\,\%.
+Desde la v0.2.0rc1 trae también \code{conventions} (la tabla del proveedor,
+\S\ref{sec:v02convenciones}), la política de extrapolación y sus fracciones, \code{undefined_fraction}
+de la dirección del viento y, por variable en el NetCDF, la historia \code{forkairos_history}.
 
 \begin{lstlisting}[style=sh]
 {

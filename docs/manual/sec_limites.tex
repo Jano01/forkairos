@@ -26,7 +26,7 @@ Conviene separar cuatro niveles, y llamar \emph{verificación} a los tres primer
 \begin{enumerate}
   \item \textbf{Verificación del código}: pruebas automáticas con casos de solución conocida (cielo
         visible de un plano, factor de la directa en terreno plano, conservación de masa, viento
-        coherente, convención de tiempo). Hecho: 190 pruebas \mC.
+        coherente, convención de tiempo). Hecho: 246 pruebas \mC{} (capítulo~\ref{cap:v02}).
   \item \textbf{Verificación entre implementaciones}: el mismo cálculo por dos caminos (ARCO frente al
         CDS; \fk{} frente a TopoPyScale). Hecho en parte: ARCO--CDS sí, TopoPyScale no.
   \item \textbf{Plausibilidad con datos reales}: que el resultado se comporte como se espera (laderas
@@ -101,8 +101,10 @@ fin de la nieve. La diferencia E2--E3 dice cuánto pesa la capa límite; E3--E4,
     procedencia de esa corrida dice que el 36\,\% de los valores de temperatura del destino se
     extrapoló fuera de los niveles pedidos (700/600/500~hPa). Falta ver si la humedad baja viene de esa
     extrapolación; pedir más niveles (400~hPa arriba, 850 o 925 abajo) acotaría la extrapolación.
-    Desde el 29-dic-2026 la humedad se interpola en $\ln e$ y el gradiente extrapolado se acota, lo que
-    puede cambiar el resultado: hay que repetir la exportación.
+    Desde el 29-dic-2026 la humedad se interpola en $\ln e$, la extrapolación tiene límite de
+    distancia y política (F05) y la humedad bajo 1\,\% se advierte. En Río Toro (septiembre de 2026)
+    apareció humedad casi nula desde los niveles a 5000~m \emph{dentro} del rango de los niveles, con
+    una onda larga escalada bajo el rango aceptado (\S\ref{cap:v02}).
   \item[\mH{} Corridas de 06 y 18 UTC.] Cuánto cambia una serie de HRES al incluir esas corridas
     (plazos más cortos).
   \item[\mH{} Rótulo de tiempo de HRES-MBCn.] Se supone que la precipitación del archivo de Courard es
@@ -117,7 +119,9 @@ fin de la nieve. La diferencia E2--E3 dice cuánto pesa la capa límite; E3--E4,
 
 \begin{enumerate}
   \item Mataquito de punta a punta (DEM, ERA5, CR2MET, exportación).
-  \item Correr CHM y MuSA con forzantes exportados por \fk{} (en el clúster, con confirmación previa).
+  \item Correr CHM con forzantes exportados por \fk{} (en el clúster, con confirmación previa). MuSA/FSM2
+        ya corrió localmente sin asimilación (\S\ref{cap:v02}).
+  \item Decidir el tratamiento de la onda larga en aire muy seco (parte nubosa negativa) \mP.
   \item Comparación cruzada con TopoPyScale (T, onda corta, onda larga).
   \item Adaptador de ERA5-Land del CDS (cuidado: ERA5-Land acumula desde las 00 UTC).
   \item Desagregación de 3~h a 1~h (opcional, para modelos que exijan paso horario).
@@ -125,12 +129,10 @@ fin de la nieve. La diferencia E2--E3 dice cuánto pesa la capa límite; E3--E4,
   \item Validación contra estaciones en las cuencas nuevas.
   \item Revisar la cola de humedad baja (\mH{} arriba).
   \item Considerar MSWX o MERRA-2 como fuentes adicionales (licencias y variables por confirmar \mT).
-  \item Repetir las pruebas con datos reales con los métodos del 29-dic-2026.
-  \item Escribir el resultado bloque a bloque, para no juntar todo en memoria (\code{chunk_days}).
-  \item Umbrales por variable y estado de transformación por variable; CHM por variable, no todo o nada.
+  \item Repetir con HRES 0,1° la exportación de la \S\ref{cap:app} (anterior a la v0.2).
+  \item Usar la escritura por bloques (\code{downscale_to_file}) en la exportación a MuSA de la app.
+  \item Umbrales por variable; CHM por variable, no todo o nada (la historia por variable ya existe).
   \item Sensibilidad del horizonte y del cielo visible a 16, 32 y 72 acimutes.
-  \item Pasar los archivos por un verificador de CF y agregar \code{time_bounds}, \code{grid_mapping}
-        y \code{height}.
   \item Guiones que reproduzcan cada figura y tabla de este manual desde los datos.
   \item Separar este documento en un manual de usuario y una descripción de métodos.
   \item Publicación: primero un artículo de software corto (JOSS), y la evaluación de métodos (los

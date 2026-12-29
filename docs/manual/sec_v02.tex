@@ -1,0 +1,255 @@
+% ======================================================================
+\chapter{Estabilización de la v0.2: criterios de aceptación y cierre}
+\label{cap:v02}
+
+El 29 de diciembre de 2026 se estabilizó \fk{} como infraestructura de obtención y
+preparación de forzantes, sin ampliar su alcance científico. El diagnóstico identificó doce problemas
+(F01--F12); el autor decidió cómo resolver cada uno y aprobó el plan en tres fases: A (errores que
+cambian resultados), B (contratos, metadatos y escritura) y C (verificación local con datos reales).
+Este capítulo distingue lo corregido, lo comprobado, lo que sigue limitado y lo que falta para declarar
+estable la versión. La versión del paquete es \code{0.2.0rc1}.
+
+\section{Correcciones}
+
+\begin{small}
+\setlength{\tabcolsep}{4pt}
+\begin{longtable}{@{}p{0.05\textwidth}p{0.36\textwidth}p{0.42\textwidth}p{0.11\textwidth}@{}}
+\caption{Correcciones de la estabilización. Cada una lleva pruebas de regresión que fallaban antes.}
+\label{tab:v02correcciones}\\
+\toprule
+ & Problema & Corrección (decisión del autor) & Commit \\
+\midrule\endfirsthead
+\toprule
+ & Problema & Corrección & Commit \\
+\midrule\endhead
+F01 & \code{bilinear_conserving} no conservaba la masa cuando una celda volvía al método
+      conservativo (13,5 pasaba a 16,5 en un caso de prueba). &
+      Reparto por contribución de cada celda del producto: conserva su masa y la total en cada paso; no
+      reconstruye la media de cada celda sobre el ráster final (\S\ref{cap:escalamiento}). & \code{7bfcc12} \\
+F02 & Un período regular pero incompleto pasaba la validación (47 de 72 pasos). &
+      \code{base.require_period}: los adaptadores exigen todas las marcas del período y lo
+      declaran (\code{time_coverage_*}); \code{validate} lo comprueba. & \code{ee156c2} \\
+F03 & Archivos del formato 1 (humedad de niveles en fase mixta, fechas con otro significado) se
+      leían como si fueran actuales. & Formato \code{"2"}; el 1 se rechaza; migración solo si la
+      procedencia identifica sin ambigüedad las convenciones (\S\ref{sec:v02formato}). & \code{2dbe500} \\
+F04 & Las componentes del viento se reescalaban a la velocidad media: amplificaba el ruido en calmas y
+      daba una dirección (270° en la reproducción) donde no la hay. & Velocidad media y vector medio por
+      separado; dirección indefinida (NaN) con vector casi nulo; política explícita en el escritor de
+      CHM (\S\ref{sec:v02viento}). & \code{12af22c} \\
+F05 & La extrapolación sobre los niveles no tenía límite de distancia ni política. &
+      \code{max_extrapolation_m} (500~m), \code{extrapolation_policy} (\code{error}/\code{warn}/\code{fallback}),
+      \code{max_extrapolated_fraction} (10\,\%), configurables y operativos, no físicos; sin cota al
+      gradiente de $\ln e$; detección de humedad bajo 1\,\%. & \code{f4d6450} \\
+F06 & Un destino fuera del producto recibía valores (un punto a 200~km) y los NaN se rellenaban. &
+      Vecino más cercano solo entre los centros exteriores y los bordes de celda; error fuera y con
+      NaN dentro del dominio (\S\ref{sec:v02cobertura}). & \code{ecad7e4} \\
+F07 & No quedaba registro de qué correcciones llevaba cada variable; se podía corregir dos veces. &
+      Historia por variable (\code{forkairos_history}); se rechaza repetir una corrección por altura o
+      terreno; la corrección de sesgo externa no impide la de altura (\S\ref{sec:v02historia}). & \code{05e6b91} \\
+F08 & La corrección de onda larga por cielo visible dependía de la regla de altura. &
+      Depende de la misma regla que la onda corta (relieve). & \code{3c7d084} \\
+F09 & La humedad de niveles de Open-Meteo (también GFS) se convertía como si fuera del IFS. &
+      Se deja sin convertir y marcada como no verificada; el escalamiento no la usa; tabla de
+      convenciones por proveedor en la procedencia (\S\ref{sec:v02convenciones}). & \code{edf3fcd}, \code{307ec69} \\
+F10 & Una tesela de DEM ausente (HTTP 404) se tomaba como mar. & Error por defecto;
+      \code{missing_tiles="sea"} para confirmar que es océano (\S\ref{cap:dem}). & \code{1740e79} \\
+F11 & Faltaban metadatos CF (límites de tiempo y de celda, proyección, alturas). &
+      Se agregan al escribir y se quitan al leer; \code{cfchecker} 4.1.0 sin errores ni advertencias
+      (\S\ref{cap:formato}). & \code{49fbcd5} \\
+F12 & El resultado del escalamiento se juntaba entero en memoria. &
+      \code{downscale_to_file} e \code{io.IncrementalWriter}: un bloque a la vez, mismo archivo,
+      sin archivos parciales; \code{downscale} no cambia. & \code{25cc024}, \code{60dba7c} \\
+\bottomrule
+\end{longtable}
+\end{small}
+
+\section{Formato 2 y archivos anteriores}
+\label{sec:v02formato}
+
+El formato 2 cambió el significado de dos cosas: \code{hur} está sobre agua líquida (antes, fase
+mixta del IFS en ERA5, ARCO y ECMWF Open Data) y un rango de fechas son días completos de intervalos
+que terminan en la marca, con el período en \code{time_coverage_start}/\code{time_coverage_end}.
+\code{io.open_intermediate} y \code{downscale} rechazan otro formato (\code{IncompatibleFormat}).
+\code{io.migrate_v1(path, out)} solo convierte cuando la procedencia (\code{path.json}) identifica las
+convenciones originales: rechaza archivos escalados (sus métodos cambiaron, no solo las convenciones),
+archivos locales con rótulo de inicio de intervalo y humedad de niveles de otros proveedores; nunca
+inventa registros (si faltan días, se rechaza). Lo demás hay que regenerarlo desde el producto.
+
+\paragraph{Resultados anteriores marcados.} Los archivos del formato 1 en \code{outputs/} y en los
+trabajos de la app anteriores al 29-dic-2026 quedan como resultados de la v0.2 en desarrollo: se
+rechazan al abrirlos. En la verificación, \code{era5_D011_2020-07.nc} y el resultado del trabajo
+ARCO de El Yeso se migraron; \code{hres_mbcn_D011_200m_2020-07.nc}, escalado, se rechazó con su motivo.
+Las figuras de este manual y del README se hicieron antes de la estabilización: muestran el
+funcionamiento, no resultados actuales \mP. La prueba de exportación a MuSA de la
+\S\ref{cap:app} también es anterior.
+
+\section{Cobertura espacial}
+\label{sec:v02cobertura}
+
+\code{scaling.coverage} separa tres casos: dentro del rectángulo de los centros de celda (bilineal),
+entre los centros exteriores y los bordes de esas celdas (vecino más cercano: el valor es de la propia
+celda que contiene el punto) y fuera de las celdas (error, con la distancia). Un NaN del producto
+dentro del dominio también es un error: falta un dato, no es un borde. La fracción del destino que
+usó el vecino más cercano queda en la procedencia. \code{Target.from_dem} enmascara las celdas
+centradas fuera del DEM y avisa si el DEM no cubre todo el margen del horizonte
+(\code{horizon_margin_covered_fraction}).
+
+\section{Viento}
+\label{sec:v02viento}
+
+La velocidad escalar media y el vector medio son cantidades distintas: la primera es mayor o igual que
+el módulo del segundo, y la diferencia mide la variabilidad de la dirección dentro del intervalo. Se
+interpolan por separado y no se reescalan. La dirección sale del vector medio; con vector nulo o casi
+nulo (módulo bajo 0,01~\ensuremath{\mathrm{m\,s^{-1}}} o bajo el 1\,\% de la velocidad media) queda
+indefinida (NaN) y no se reemplaza por la de una celda vecina. Si un modelo exige siempre una dirección,
+la política va en su escritor y se registra: en CHM, \code{undefined_direction}
+(\S\ref{cap:escritores}). En Río Toro, abril--agosto de 2026, quedaron indefinidas el 0,003\,\% de las
+direcciones \mC.
+
+\section{Historia por variable}
+\label{sec:v02historia}
+
+Cada variable lleva \code{forkairos_history}, pasos separados por \code{" | "}, cada uno con una
+categoría: \code{native}, \code{bias_corrected_external}, \code{derived},
+\code{horizontal_interpolation}, \code{regrid}, \code{elevation}, \code{terrain_radiation} y
+\code{parameterized}. La especificación de un archivo local declara las correcciones del proveedor
+(HRES-MBCn: MBCn en \code{tas} y \code{pr}, H-25; factor de estaciones en \code{sfcWind}, H-18). La
+corrección de sesgo externa y el escalamiento por altura son complementarios: el primero no impide el
+segundo. Lo que se rechaza es repetir \code{elevation} o \code{terrain_radiation}
+(\code{allow_repeated_corrections=True} lo permite y lo advierte). Las variables derivadas en el destino
+empiezan su historia de nuevo.
+
+\section{Convenciones por proveedor}
+\label{sec:v02convenciones}
+
+\code{adapters.base.CONVENTIONS} declara, por proveedor, la base de la humedad de superficie y de
+niveles, la convención de los acumulados y de la radiación, las alturas de referencia, la resolución
+nativa y las correcciones del proveedor, con sus marcas; va a la procedencia (\code{conventions}).
+La humedad de niveles se usa para escalar solo si su base está verificada (agua líquida); si no, y si
+la de 2~m lo está, se usa humedad específica constante; si ninguna lo está, la humedad solo se
+interpola, y el motivo lo dice.
+
+\begin{table}[htbp]
+\centering\footnotesize
+\caption{Convenciones por proveedor declaradas en la v0.2.}
+\label{tab:v02convenciones}
+\begin{tabularx}{\textwidth}{@{}lXXX@{}}
+\toprule
+Proveedor & Humedad (2~m / niveles) & Acumulados y radiación & Alturas \\
+\midrule
+ERA5 (CDS) & punto de rocío sobre agua \mC{} / fase mixta del IFS pasada a agua \mC &
+  suma de la hora que termina en la marca \mC & 2~m, 10~m \mC \\
+ERA5 ARCO & ídem \mC{} / derivada de la específica con la fase mixta, pasada a agua \mC &
+  como ERA5, comprobado igual al CDS \mC & 2~m, 10~m \mC \\
+ECMWF Open Data & ídem \mC{} / fase mixta pasada a agua \mH{} (mismo paramId 157) &
+  acumulados desde el inicio de la corrida, diferenciados cada 3~h \mC & 2~m, 10~m \mC \\
+Open-Meteo & como la entrega, saturación no documentada \mH{} / no verificada, no se usa \mH &
+  hora anterior a la marca \mH{} (leído en la documentación de la API, no recomprobado) & 2~m, 10~m \mC \\
+Local & según la especificación & \code{accumulation_label} de la especificación & no declaradas \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Verificaciones ejecutadas}
+
+\paragraph{Pruebas automáticas.} 246 pasan sin red (\code{pytest -m "not network"}), 2 se omiten y 4
+de red no se corrieron. Cada corrección agregó pruebas que fallaban antes. Las pruebas usan el
+entorno base de Conda sin modificarlo.
+
+\paragraph{CF.} \code{cfchecker} 4.1.0 en un entorno aislado (\code{C:/Users/Acer/.forkairos-envs/cfcheck},
+25~MB, sin tocar otros entornos): 0 errores y 0 advertencias en cuatro archivos (\S\ref{cap:formato}).
+La prueba \code{test_written_files_pass_the_cf_checker} lo repite si \code{FORKAIROS_CFCHECKS} indica
+el ejecutable.
+
+\paragraph{Integración sin red} \mC. Con los datos en caché y la red bloqueada en el propio proceso
+(cualquier conexión falla):
+\begin{description}
+  \item[El Yeso, ERA5 ARCO, 1--6 jul 2020, 700/600/500~hPa.] Normalización y validación sin
+    problemas; ida y vuelta del formato intermedio idéntica; destino de 200~m sobre el DEM de 32719
+    dentro de las celdas (0\,\% en el borde); temperatura y humedad desde los niveles, onda corta sobre
+    terreno, razón de masa de la precipitación 1,000023; escritura por bloques idéntica a la completa
+    (datos, coordenadas, atributos y límites CF); dos corridas desde la caché idénticas (datos,
+    dimensiones, coordenadas y metadatos); exportación a CHM en la grilla nativa con gradiente desde
+    los niveles; el escritor de CHM rechaza el resultado escalado; MuSA, seis archivos diarios.
+  \item[HRES-MBCn de Courard, julio de 2020, D-011.] Historia con la corrección MBCn; CHM escrito
+    (la corrección de sesgo no se rechaza); escalado a 200~m para MuSA con Crawford--Duchon, la
+    historia de \code{tas} conserva la corrección externa y agrega interpolación y altura.
+  \item[Río Toro, ERA5 ARCO, abr--sep 2026, 850--450~hPa, NASADEM.] Seis meses (4368 pasos)
+    normalizados y validados. Abril--agosto escalados a 500~m (62~$\times$~46 celdas, 3672 pasos) con
+    \code{downscale_to_file}: 263~MB escritos por bloques, validación sin errores. En julio, la escritura
+    por bloques es idéntica a la completa, y la exportación a MuSA de la app escribe 1869 celdas
+    activas. La memoria máxima de Python ($\sim$1~GB a 500~m) depende de \code{chunk_days}, no del
+    largo del período. Septiembre se detuvo por la validación de un bloque: ver la limitación de onda
+    larga más abajo. No quedó ningún archivo parcial.
+  \item[Archivos del formato 1.] Rechazados al abrirlos; migrados o rechazados según su procedencia
+    (\S\ref{sec:v02formato}).
+\end{description}
+Las cachés de ARCO son anteriores a F02, que pide además un archivo con la marca de cierre
+($\text{fin}+1$, 00~h). Para no descargar, la verificación usó en su lugar el archivo del día
+siguiente ya en caché, del que la selección del período toma solo esa marca, y por eso los períodos
+terminan un día antes de lo descargado. En uso normal ese archivo se descarga (una hora).
+
+\paragraph{MuSA/FSM2} \mC. En un entorno aislado de WSL (Ubuntu 20.04; prefijo conda
+\code{~/forkairos-check/env}, 226~MB descargados; gfortran 9.4 del sistema; copia de MuSA en el commit
+\code{caa6685}, sin modificar el original de SPTC), una corrida sin asimilación
+(\code{deterministic_OL}, distribuida, secuencial, un miembro) con el forzante de El Yeso escrito por
+\fk{} compiló FSM2 y simuló nueve celdas: 144 pasos horarios por celda, del 1-jul 01:00 al 7-jul
+00:00, sin NaN, con acumulación de nieve. Es una prueba de lectura del formato, no una validación.
+
+\paragraph{CHM.} No se corrió: queda aplazado por decisión del autor (clúster NLHPC). La compatibilidad
+del escritor de CHM sigue comprobada solo contra el lector de CHM y el formato de SnowDA7
+(\S\ref{cap:escritores}), no con una corrida.
+
+\section{Limitaciones conocidas}
+
+\begin{itemize}
+  \item \textbf{Onda larga en aire muy seco a gran altura} \mH. En Río Toro, el 12-sep-2026 a las
+    16~h, una celda a 4999~m recibió desde los niveles una humedad relativa de prácticamente 0\,\% (con
+    temperatura casi igual a la de la celda del producto). El método \code{elevation_emissivity}
+    conserva la parte nubosa de la emisividad del producto, que ahí era negativa ($-0{,}20$: la onda
+    larga de ERA5 queda bajo la de cielo despejado de Konzelmann), y la emisividad resultó 0,18, con
+    48,6~\ensuremath{\mathrm{W\,m^{-2}}}, bajo el rango aceptado (50). Afecta a 11 de 12,5 millones
+    de valores (bajo 60~\ensuremath{\mathrm{W\,m^{-2}}}: 0,02\,\%). La validación lo detuvo, como debe.
+    Corregirlo (por ejemplo, no dejar negativa la parte nubosa, o tratar la humedad casi nula de los
+    niveles) es un cambio de método que decide el autor \mP; no se hizo.
+  \item Las humedades relativas bajo 1\,\% desde los niveles se detectan y advierten, no se corrigen.
+  \item La exportación a MuSA de la app usa \code{downscale} en memoria; con dominios grandes y
+    períodos largos, \code{downscale_to_file} es el camino, pero la app aún no lo usa.
+  \item La humedad de niveles de ECMWF Open Data se supone igual a la de ERA5 \mH; la de 2~m y los
+    tiempos de Open-Meteo no se recomprobaron \mH.
+  \item Los umbrales de extrapolación (500~m, 10\,\%) son operativos, no validados.
+  \item Sigue lo de la \S\ref{cap:limites}: sin corrección de sesgo, atmósfera libre, sin viento
+    ni precipitación por terreno por defecto.
+\end{itemize}
+
+\section{Criterios de aceptación y requisitos para la versión estable}
+
+\begin{table}[htbp]
+\centering\footnotesize
+\caption{Criterios de aceptación de la v0.2 y su estado al 29-dic-2026.}
+\label{tab:v02criterios}
+\begin{tabularx}{\textwidth}{@{}Xl@{}}
+\toprule
+Criterio & Estado \\
+\midrule
+F01--F12 corregidos, cada uno con pruebas de regresión & cumplido \\
+Pruebas automáticas sin red, todas pasan & cumplido (246) \\
+Archivos del formato anterior rechazados o migrados solo con procedencia & cumplido \\
+Metadatos CF verificados con un verificador independiente & cumplido (\code{cfchecker} 4.1.0) \\
+Integración de punta a punta sin red con datos reales & cumplido (El Yeso, HRES-MBCn, Río Toro) \\
+Reproducibilidad: datos, dimensiones, coordenadas y metadatos iguales & cumplido (El Yeso) \\
+Forzante leído y simulado por MuSA/FSM2 & cumplido (corrida corta sin asimilación) \\
+Forzante leído y simulado por CHM & \textbf{pendiente} (clúster, aplazado) \\
+Decisión sobre la onda larga en aire muy seco (Río Toro, septiembre) & \textbf{pendiente} (autor) \\
+Documentación, README y CHANGELOG al día & cumplido en esta versión \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Para liberar la v0.2.0 estable faltan:
+\begin{enumerate}
+  \item una corrida de CHM con un forzante de \fk{} (NLHPC, con confirmación previa del autor);
+  \item la decisión del autor sobre la onda larga en aire muy seco, y repetir Río Toro en septiembre;
+  \item optativo: usar \code{downscale_to_file} en la exportación a MuSA de la app;
+  \item revisar y publicar la rama (\code{git push}) cuando el autor lo apruebe.
+\end{enumerate}

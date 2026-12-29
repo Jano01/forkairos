@@ -106,7 +106,11 @@ CHM & \fk{} & \code{standard_name} & Unidad & Conversión \\
 
 \paragraph{Escribir el producto en su grilla, no escalado.} CHM escala el forzante por su cuenta
 (gradientes, radiación sobre terreno, WindNinja): se escribe la grilla nativa del producto. Si el
-conjunto de datos viene escalado por \fk{}, la procedencia lo advierte. Para dar a CHM más puntos de
+conjunto de datos viene escalado por \fk{} o trae variables ya corregidas por altura o terreno
+(historia \code{elevation} o \code{terrain_radiation}), el escritor lo rechaza, salvo
+\code{allow_corrected=True}, que exige apagar las correcciones propias de CHM y queda advertido en la
+procedencia. La corrección de sesgo externa (por ejemplo MBCn) no se rechaza: no es una corrección por
+altura. Para dar a CHM más puntos de
 forzante sin agregar información, se puede remuestrear antes a otra grilla regular (\S\ref{cap:escalamiento},
 \code{regrid}).
 
@@ -124,6 +128,13 @@ anota. Antes de esa corrección, un forzante de 3~h habría entregado un tercio 
         la app o con \code{methods.lapse_rate_from_levels}.
 \end{enumerate}
 Sin ninguno, no se escribe y CHM debe usar \code{t_no_lapse} u otro módulo; la procedencia lo dice.
+
+\paragraph{Dirección indefinida.} CHM necesita \code{vw_dir} en todas partes, pero una calma o un
+vector medio que se anula no tiene dirección (NaN en el formato intermedio). Con
+\code{undefined_direction="error"} (por defecto) el escritor se detiene; \code{"persist"} conserva en
+cada celda la última dirección definida (la siguiente antes de la primera) y un número pone ese valor
+en grados. Los casos se cuentan en la procedencia. Con vector nulo la dirección no mueve aire: la
+elección solo importa a los módulos de viento de CHM.
 
 \paragraph{Onda larga.} \code{Qli} solo lo leen los módulos \code{Longwave_from_obs} (que agrega su
 propia corrección por altura, 2,8~\ensuremath{\mathrm{W\,m^{-2}}} cada 100~m, de \citealp{marty2002}) y

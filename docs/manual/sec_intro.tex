@@ -69,15 +69,17 @@ eWaterCycle, era5cli & Forzantes desde ERA5 para varios modelos; descarga por l�
 \section{Estado actual}
 
 \begin{itemize}
-  \item Versión \code{0.2.0.dev0}, rama \code{v2}, licencia MIT. La rama \code{main} conserva la v0.1.
-  \item 190 pruebas automáticas pasan sin red (una se omite si el conjunto de prueba no trae viento);
-        4 más usan red y se activan aparte.
+  \item Versión \code{0.2.0rc1} (candidata a la v0.2 estable), rama \code{v2}, licencia MIT. La rama
+        \code{main} conserva la v0.1. El cierre de la estabilización, con lo hecho, lo comprobado y lo
+        pendiente, está en el capítulo~\ref{cap:v02}.
+  \item 246 pruebas automáticas pasan sin red; 2 se omiten (una si el conjunto de prueba no trae
+        viento, otra si no se indica un \code{cfchecker}) y 4 más usan red y se activan aparte.
   \item Adaptadores: archivo local (NetCDF con especificación YAML), ERA5 desde la copia ARCO de
         Google, ERA5 desde el Copernicus CDS, ECMWF HRES desde ECMWF Open Data y Open-Meteo.
   \item DEM públicos: Copernicus GLO-30 y GLO-90, NASADEM y ALOS AW3D30.
   \item Escalamiento: temperatura (gradiente o TopoSCALE), presión, humedad, onda corta con terreno,
         onda larga ajustada o parametrizada, precipitación con remapeo opcional que conserva la masa
-        total, viento coherente entre velocidad y componentes.
+        total, velocidad media y vector medio del viento por separado; escritura por bloques.
   \item Escritores: MuSA/FSM2 (forzantes, DEM y máscara) y CHM 1.5.
   \item Aplicación de escritorio en Streamlit, con descargas en segundo plano, mapa, series, análisis
         y exportación a CHM y a MuSA.

@@ -2,10 +2,14 @@
 
 **Meteorological forcings from any product, in one CF format, scaled to the terrain only when needed.**
 
-> **Status: v0.2 in development (branch `v2`).** Core (format, checks, provenance), adapters
-> (local NetCDF, ERA5 from Google's ARCO copy or the CDS, ECMWF HRES from ECMWF Open Data, Open-Meteo), scaling (including TopoSCALE from pressure levels)
-> and model writers (MuSA/FSM2, CHM 1.5) work. A first desktop app (`forkairos-app`) shows the basin,
-> launches downloads and plots the series.
+> **Status: v0.2.0rc1, release candidate (branch `v2`).** Core (format 2, checks, provenance),
+> adapters (local NetCDF, ERA5 from Google's ARCO copy or the CDS, ECMWF HRES from ECMWF Open Data,
+> Open-Meteo), scaling (including TopoSCALE from pressure levels) and model writers (MuSA/FSM2,
+> CHM 1.5) work, and were checked end to end offline on real data; a short MuSA/FSM2 run read a
+> forkairos forcing. Still pending for 0.2.0: a CHM run, and a decision on the longwave at very dry,
+> high cells. What changed, what was checked and what is pending: [`CHANGELOG.md`](CHANGELOG.md) and
+> chapter 13 of the manual ([`docs/manual/forkairos_manual.pdf`](docs/manual/forkairos_manual.pdf),
+> Spanish). A desktop app (`forkairos-app`) shows the basin, launches downloads and plots the series.
 > v0.1 lives on `main`.
 > Design and evaluation of v0.1: [`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md) (Spanish).
 
@@ -34,7 +38,8 @@ not at all. forkairos:
 ## Examples
 
 Real outputs for the El Yeso basin (central Andes of Chile), made with
-[`docs/img/make_figures.py`](docs/img/make_figures.py).
+[`docs/img/make_figures.py`](docs/img/make_figures.py) before the v0.2 stabilization (29-dic-2026):
+they show how forkairos works, not current results.
 
 **What a download brings.** ERA5 cells over the basin and its 5 km margin, each with the
 altitude of the model (`orog`, required in the intermediate format): more than 2,500 m below the
@@ -75,6 +80,12 @@ ending at the time stamp** (`cell_methods = "time: mean"`), so they do not depen
 | `orog` | **Altitude of the source cell (required, static)** | m |
 | `ta`, `hur`, `zg` | Temperature, relative humidity and geopotential height on pressure levels (`plev`, Pa; optional) | K, %, m |
 
+Relative humidity is over liquid water. Each file carries its period (`time_coverage_*`), the
+humidity basis, and per variable its processing history (`forkairos_history`: native, bias
+corrected by the provider, interpolated, scaled by elevation, terrain-corrected...). Written files
+add CF bounds, a grid mapping and reference heights (checked with cfchecker 4.1, CF-1.8); files of
+the earlier format are refused (`forkairos.io.migrate_v1` converts them only when provable).
+
 ```python
 from forkairos import Domain, validate
 
@@ -114,6 +125,9 @@ ds, prov = downscale(fetched.ds, target,
                      ScalingOptions(rlds_parameterization="crawford_duchon"),  # product has no longwave
                      provenance=fetched.provenance)
 write_intermediate(ds, "forcing_200m.nc", prov)         # + forcing_200m.nc.json
+# large grids or long periods: scale and write chunk by chunk (same file, bounded memory)
+#     from forkairos.scaling import downscale_to_file
+#     downscale_to_file(fetched.ds, target, "forcing_200m.nc", ScalingOptions(...))
 ```
 
 DEMs for the target (`forkairos.dem`), read only over the domain from public Cloud-Optimized
@@ -133,6 +147,11 @@ chm.write(fetched.ds, "forcing_chm.nc", fetched.provenance)                 # CH
 
 A full example for the El Yeso headwaters is in [`examples/yeso_cabecera.py`](examples/yeso_cabecera.py).
 
+The target must lie within the product cells (nearest cell only between the outer cell centres
+and their edges; beyond, an error), and a missing value inside the domain is an error, never
+filled. Wind speed (mean scalar) and wind components (mean vector) are interpolated apart; a calm
+has no direction (NaN), and the CHM writer asks how to handle it (`undefined_direction`).
+
 Per variable, scaling runs only if it is **needed** (the target model does not scale by itself;
 the product is coarser than the target; the target differs in altitude; the variable depends on
 terrain) and **possible** (the inputs exist). Precipitation has no altitude gradient and wind is
@@ -142,13 +161,16 @@ With pressure levels (`era5.fetch(..., pressure_levels=[700, 600, 500])`, or an 
 forecast model), temperature and humidity are interpolated in height between the levels around
 each target cell (TopoSCALE, Fiddes and Gruber 2014,
 [doi:10.5194/gmd-7-387-2014](https://doi.org/10.5194/gmd-7-387-2014)). This gives free-atmosphere
-values: no surface inversions or boundary layer.
+values: no surface inversions or boundary layer. Beyond `max_extrapolation_m` (500 m) from the
+levels, `extrapolation_policy` decides: `"fallback"` (default: lapse rate and constant specific
+humidity there), `"warn"` or `"error"`.
 
 Precipitation is interpolated bilinearly by default (smooth). The mass ratio between target and
 source (from exact cell overlaps) is recorded in the provenance. Mass-conserving alternatives:
 `ScalingOptions(precipitation_remap="conservative")` (area-weighted, piecewise constant) or
-`"bilinear_conserving"` (bilinear rescaled so that each source cell keeps its mean). Known limitations are listed in
-[`docs/EVALUACION_v2.md`](docs/EVALUACION_v2.md).
+`"bilinear_conserving"` (bilinear, with each source cell's contribution rescaled to keep its mass;
+the total is conserved at every step). Known limitations are listed in the manual and in
+[`CHANGELOG.md`](CHANGELOG.md).
 
 ## App
 
@@ -172,6 +194,7 @@ The analysis tab exports the loaded result as a CHM 1.5 forcing (native grid), w
 temperature lapse rate CHM's `Dist_tlapse` needs: constant, from the product, or from the pressure
 levels above each cell surface. It can also resample to the CR2MET grid (0.05°) or another regular grid
 (`forkairos.regrid`: precipitation conservative, the rest bilinear; no detail is added).
+A DEM tile the provider does not publish stops the download unless you confirm it is sea.
 A download can also bring a DEM of the basin (`forkairos.dem`: Copernicus GLO-30/90, NASADEM or
 ALOS AW3D30), first and in seconds, or only the DEM; it is saved in the job folder and can be
 downloaded from the app. The interface is in Spanish.
