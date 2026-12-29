@@ -152,3 +152,16 @@ def test_musa_needs_projected_grid(tmp_path):
     ds["rlds"].attrs = {"units": "W m-2", "standard_name": "surface_downwelling_longwave_flux_in_air"}
     with pytest.raises(ValueError, match="projected grid"):
         musa.write(ds, tmp_path / "F", f.provenance)
+
+
+def test_chm_undefined_wind_direction_needs_a_policy(tmp_path):
+    f = local.fetch(chm14_file(tmp_path / "f.nc"), "hres_mbcn_courard")
+    ds = f.ds.copy()
+    ds["sfcWindDir"] = ds["sfcWindDir"].where(ds["time"] != ds["time"][5])      # one calm step
+    with pytest.raises(ValueError, match="undefined wind directions"):
+        chm.write(ds, tmp_path / "a.nc", f.provenance)
+    out = xr.open_dataset(chm.write(ds, tmp_path / "b.nc", f.provenance, undefined_direction="persist"))
+    np.testing.assert_allclose(out["vw_dir"].isel(time=5), ds["sfcWindDir"].isel(time=4))
+    assert any("set to the last defined direction" in n for n in f.provenance.notes)
+    out = xr.open_dataset(chm.write(ds, tmp_path / "c.nc", f.provenance, undefined_direction=0.0))
+    assert float(abs(out["vw_dir"].isel(time=5)).max()) == 0.0

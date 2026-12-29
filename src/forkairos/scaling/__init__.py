@@ -33,7 +33,7 @@ from forkairos import schema
 from forkairos.provenance import Provenance, ScalingDecision
 from forkairos.scaling import methods, remap, solar
 from forkairos.scaling.target import Target
-from forkairos.units import dewpoint_from_relative_humidity, wind_speed_direction
+from forkairos.units import dewpoint_from_relative_humidity, wind_components, wind_direction
 from forkairos.vocabulary import PRESSURE_LEVEL
 
 __all__ = ["ScalingOptions", "Target", "plan", "downscale", "diagnostics"]
@@ -277,11 +277,17 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
                 add(v, "interpolation", f"no reliable altitude dependence by default (SnowDA7 H-29); {why_remap}",
                     remap=remap)
     # wind and clouds
+    wind = present | ({"sfcWindDir"} if {"uas", "vas"} <= present else set())   # direction is always given
     for v in ("sfcWind", "sfcWindDir", "uas", "vas"):
-        if v in present:
+        if v in wind:
             add(v, "interpolation", "not possible without a wind model (WindNinja/WindMapper)"
-                + ("; speed interpolated as a scalar, components rescaled to it (direction from the "
-                   "interpolated components)" if v in ("uas", "vas") and "sfcWind" in present else ""))
+                + {"sfcWind": "; mean scalar speed, interpolated as a scalar",
+                   "uas": "; component of the mean wind vector (not rescaled: its magnitude can be below "
+                          "the mean speed)",
+                   "vas": "; component of the mean wind vector (not rescaled: its magnitude can be below "
+                          "the mean speed)",
+                   "sfcWindDir": "; direction of the mean wind vector, undefined (NaN) where that vector "
+                                 "is practically null"}[v])
     if "clt" in present:
         add("clt", "interpolation", "no altitude dependence assumed")
     return decisions, diag
@@ -606,17 +612,20 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
                     mass[2] += float(remap.mass(h.transpose("time", "y", "x").values, how["_overlap"]).sum())
             out[v] = h
 
+    # wind: sfcWind is the mean scalar speed (interpolated as a scalar), uas/vas the components of
+    # the mean vector (interpolated, not rescaled); the direction is the mean vector's, NaN where
+    # that vector is practically null (components that cancel), never invented
+    if "uas" not in interp and {"sfcWind", "sfcWindDir"} <= set(src.data_vars):
+        u, v = wind_components(src["sfcWind"], src["sfcWindDir"])      # angles are not interpolated
+        interp["uas"], interp["vas"] = _to_target(u, target), _to_target(v, target)
     if "uas" in interp and "vas" in interp:
-        _, out["sfcWindDir"] = wind_speed_direction(interp["uas"], interp["vas"])
-        if "sfcWind" in interp:
-            out["uas"], out["vas"] = methods.wind_components_matching_speed(interp["uas"], interp["vas"],
-                                                                            interp["sfcWind"])
-        else:
-            out["uas"], out["vas"] = interp["uas"], interp["vas"]
-    elif "sfcWindDir" in interp:
-        out["sfcWindDir"] = interp["sfcWindDir"]
+        out["uas"], out["vas"] = interp["uas"], interp["vas"]
+        out["sfcWindDir"] = wind_direction(interp["uas"], interp["vas"], interp.get("sfcWind"))
+        n = int(out["sfcWindDir"].isnull().sum())
+        if "sfcWindDir" in how:
+            _acc(how["sfcWindDir"].parameters, "undefined_fraction", n / out["sfcWindDir"].size, w)
     if "sfcWind" in interp:
-        out["sfcWind"] = interp["sfcWind"]   # speed interpolated as a scalar: components would shrink it
+        out["sfcWind"] = interp["sfcWind"]
     if "clt" in interp:
         out["clt"] = interp["clt"]
 

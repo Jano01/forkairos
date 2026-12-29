@@ -201,7 +201,10 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = ()) -> Report:
         values = np.asarray(da.values, dtype="float64")
         n_nan = int(np.isnan(values).sum())
         n_inf = int(np.isinf(values).sum())
-        if n_nan:
+        if n_nan and name == "sfcWindDir":
+            rep.add("warning", name, f"{n_nan} undefined directions ({100 * n_nan / values.size:.3g} %): "
+                                     "calm, or a practically null mean vector")
+        elif n_nan:
             rep.add("error", name, f"{n_nan} NaN values ({100 * n_nan / values.size:.2f} %)")
         if n_inf:
             rep.add("error", name, f"{n_inf} infinite values ({100 * n_inf / values.size:.2f} %)")
@@ -231,10 +234,11 @@ def _cross_checks(ds: xr.Dataset, rep: Report) -> None:
         if f:
             rep.add("warning", "tdps", f"Dew point above air temperature (+0.5 K) in {100 * f:.3g} % of the values")
     if {"uas", "vas", "sfcWind"} <= set(ds.data_vars):
-        f = _frac(abs(np.hypot(ds["uas"], ds["vas"]) - ds["sfcWind"]) > 0.01 + 1e-3 * ds["sfcWind"])
+        # sfcWind is the mean scalar speed: never below the magnitude of the mean vector
+        f = _frac(np.hypot(ds["uas"], ds["vas"]) > ds["sfcWind"] * (1 + 1e-3) + 0.01)
         if f:
-            rep.add("warning", "sfcWind", f"Speed differs from the magnitude of (uas, vas) in {100 * f:.3g} % "
-                                          "of the values")
+            rep.add("warning", "sfcWind", f"Mean speed below the magnitude of the mean vector (uas, vas) in "
+                                          f"{100 * f:.3g} % of the values")
     if {"zg", "plev"} <= set(ds.variables) and ds.sizes.get("plev", 0) > 1:
         z = ds["zg"].sortby("plev", ascending=False)           # high pressure first: rising heights
         f = _frac((z.diff("plev") <= 0))

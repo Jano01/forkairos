@@ -23,7 +23,7 @@ import numpy as np
 import xarray as xr
 
 from forkairos import schema
-from forkairos.units import dewpoint_from_relative_humidity, wind_speed_direction
+from forkairos.units import dewpoint_from_relative_humidity, wind_direction
 
 
 @dataclass(frozen=True)
@@ -103,7 +103,7 @@ def regrid(ds: xr.Dataset, grid: LatLonGrid | str) -> xr.Dataset:
         raise ValueError(f"No {grid.spacing} degree cell fits inside the source domain")
     src = ds.sortby("lat").sortby("lon")
     out = xr.Dataset(attrs=dict(ds.attrs))
-    derived = {"sfcWind", "sfcWindDir", "tdps"}
+    derived = {"sfcWindDir", "tdps"}          # sfcWind (mean scalar speed) is interpolated itself
     for v, da in src.data_vars.items():
         if not {"lat", "lon"} <= set(da.dims):
             out[v] = da
@@ -113,11 +113,9 @@ def regrid(ds: xr.Dataset, grid: LatLonGrid | str) -> xr.Dataset:
             continue
         else:
             out[v] = bilinear(da, lat, lon)
-    if {"uas", "vas"} <= set(out) and ({"sfcWind", "sfcWindDir"} & set(src)):
-        spd, dirn = wind_speed_direction(out["uas"], out["vas"])
-        for name, val in (("sfcWind", spd), ("sfcWindDir", dirn)):
-            if name in src:
-                out[name] = val.assign_attrs(src[name].attrs)
+    if {"uas", "vas"} <= set(out) and "sfcWindDir" in src:
+        dirn = wind_direction(out["uas"], out["vas"], out.get("sfcWind"))
+        out["sfcWindDir"] = dirn.assign_attrs(src["sfcWindDir"].attrs)
     if "tdps" in src and {"tas", "hurs"} <= set(out):
         out["tdps"] = dewpoint_from_relative_humidity(out["tas"], out["hurs"]).assign_attrs(src["tdps"].attrs)
     out["lat"].attrs, out["lon"].attrs = src["lat"].attrs, src["lon"].attrs

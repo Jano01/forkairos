@@ -303,19 +303,36 @@ def test_beam_factor_flat_open_is_one_and_horizon_blocks():
     assert np.allclose(beam.values, 0.0)
 
 
-def test_wind_components_match_the_scalar_speed():
-    u, v = xr.DataArray([3.0, 0.0]), xr.DataArray([4.0, 0.0])
-    uu, vv = methods.wind_components_matching_speed(u, v, xr.DataArray([10.0, 2.0]))
-    assert np.allclose(np.hypot(uu, vv), [10.0, 0.0])
-    assert float(uu[0] / vv[0]) == pytest.approx(0.75)                     # direction kept
+def test_direction_of_a_null_vector_is_undefined():
+    from forkairos.units import wind_direction
+    u, v = xr.DataArray([3.0, 0.0, 1e-5, 0.02]), xr.DataArray([4.0, 0.0, 0.0, 0.0])
+    d = wind_direction(u, v, speed=xr.DataArray([5.0, 5.0, 5.0, 5.0]))
+    assert float(d[0]) == pytest.approx((270.0 - np.degrees(np.arctan2(4.0, 3.0))) % 360.0)
+    assert d[1:].isnull().all()            # zero, ~zero, and 0.4 % of the 5 m/s mean speed
 
 
-def test_downscaled_wind_is_coherent(north_plane_dem):
+def test_downscaled_wind_keeps_speed_and_mean_vector_apart(north_plane_dem):
     src = source(orog=3500.0).assign_coords(lat=[-33.60, -33.56, -33.52], lon=[-70.10, -70.06, -70.02])
-    src["sfcWind"] = src["sfcWind"] * 1.3                                    # speed != |(u, v)| in the product
+    src["sfcWind"] = src["sfcWind"] * 1.3                                    # mean speed above |mean vector|
     tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
-    out, _ = downscale(src, tg)
-    assert np.allclose(np.hypot(out["uas"], out["vas"]), out["sfcWind"])
+    out, prov = downscale(src, tg)
+    assert np.allclose(np.hypot(out["uas"], out["vas"]), 5.0)              # components not rescaled
+    assert np.allclose(out["sfcWind"], 6.5)
+    assert not validate(out).errors and not [w for w in validate(out).warnings if w.variable == "sfcWind"]
+    assert "mean scalar speed" in {d.variable: d for d in prov.scaling}["sfcWind"].reason
+
+
+def test_cancelling_components_give_an_undefined_direction():
+    src = source(times=2)
+    src["uas"][:, :, 0], src["uas"][:, :, 1:] = 5.0, -5.0                    # west cells east, the rest west
+    src["vas"][:] = 0.0
+    src["sfcWind"][:] = 5.0
+    p = Target.from_points([-33.60], [-70.15], [3000.0])                    # halfway: the vector cancels
+    out, prov = downscale(src, p)
+    assert out["sfcWindDir"].isnull().all() and np.allclose(out["sfcWind"], 5.0)
+    assert np.allclose(out["uas"], 0.0)
+    assert {d.variable: d for d in prov.scaling}["sfcWindDir"].parameters["undefined_fraction"] == 1.0
+    assert any("undefined directions" in w.message for w in validate(out).warnings)
 
 
 def test_crawford_duchon_days_are_interval_starts():

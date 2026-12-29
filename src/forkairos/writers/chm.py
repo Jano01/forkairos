@@ -36,13 +36,23 @@ VARS = {
 REQUIRED = ("tas", "hurs", "pr", "sfcWind", "sfcWindDir", "rsds")
 
 
+UNDEFINED_DIRECTION = ("error", "persist")
+
+
 def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: float | None = None,
-          dtype: str = "float64") -> Path:
+          dtype: str = "float64", undefined_direction: str | float = "error") -> Path:
     """Write ``ds`` (dims time/lat/lon) as a CHM 1.5 forcing file.
 
     ``lapse_rate`` (K m-1): constant ``t_lapse_rate`` when the dataset has none.
     Without either, ``t_lapse_rate`` is omitted and CHM must use ``t_no_lapse``
     or another temperature module (noted in the provenance).
+
+    ``undefined_direction``: CHM needs a value of ``vw_dir`` everywhere, but a calm (or a
+    mean vector that cancels) has no direction (NaN in the intermediate format).
+    ``"error"`` (default) refuses; ``"persist"`` keeps, at each cell, the last defined
+    direction (the next one before the first); a number (degrees) puts that value. The cases
+    are counted in the provenance. With a null vector the direction does not move air, so
+    the choice matters only to CHM's wind modules.
     """
     rep = schema.validate(ds, require=REQUIRED)
     rep.raise_if_errors()
@@ -57,6 +67,23 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
     if step_s != 3600.0:
         provenance.notes.append(f"Time step {step_s:g} s: CHM takes it from the file (dt = {step_s:g} s); "
                                 f"p is mm per {step_s / 3600:g} h step")
+
+    if "sfcWindDir" in ds and bool(ds["sfcWindDir"].isnull().any()):
+        n = int(ds["sfcWindDir"].isnull().sum())
+        if undefined_direction == "error":
+            raise ValueError(f"{n} undefined wind directions (calm or null mean vector): CHM needs vw_dir "
+                             "everywhere; pass undefined_direction='persist' or a value in degrees")
+        if undefined_direction == "persist":
+            d = ds["sfcWindDir"].ffill("time").bfill("time")
+            if bool(d.isnull().any()):
+                raise ValueError("undefined_direction='persist': some cells have no defined direction at all")
+            how_ = "the last defined direction of the cell (the next one before the first)"
+        else:
+            d = ds["sfcWindDir"].fillna(float(undefined_direction))
+            how_ = f"{float(undefined_direction):g} degrees"
+        ds = ds.assign(sfcWindDir=d.assign_attrs(ds["sfcWindDir"].attrs))
+        provenance.notes.append(f"vw_dir: {n} undefined directions ({100 * n / d.size:.3g} %) set to {how_} "
+                                f"(undefined_direction={undefined_direction!r})")
 
     out = xr.Dataset()
     for canon, (name, std, units, factor, offset) in VARS.items():

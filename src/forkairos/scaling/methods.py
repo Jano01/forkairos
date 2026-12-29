@@ -348,17 +348,6 @@ def longwave_parameterized(tas_t, hurs_t, cloud, svf=1.0, constants="konzelmann"
 
 
 # --------------------------------------------------------------------- precipitation
-def wind_components_matching_speed(uas, vas, speed):
-    """Components rescaled so their magnitude equals ``speed`` (direction kept).
-
-    The scalar speed is interpolated on its own (interpolating components shrinks it where
-    directions differ); the components then carry the interpolated direction and that
-    speed, so speed = sqrt(uas^2 + vas^2) holds in the output."""
-    mag = np.hypot(uas, vas)
-    k = xr.where(mag > 1e-6, speed / mag.where(mag > 1e-6), 0.0)
-    return uas * k, vas * k
-
-
 def sky_view_factor(horizon, slope, aspect, azimuths):
     """Sky view factor of the tilted surface (isotropic sky), Dozier and Frew (1990):
 

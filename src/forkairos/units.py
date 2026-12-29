@@ -52,11 +52,29 @@ def to_canonical(da: xr.DataArray, units: str, interval_s: float | None = None) 
     raise ValueError(f"No conversion known for units {u!r}.")
 
 
-def wind_speed_direction(uas: xr.DataArray, vas: xr.DataArray) -> tuple[xr.DataArray, xr.DataArray]:
-    """Speed and meteorological direction (degrees, from which the wind blows)."""
-    speed = np.hypot(uas, vas)
+# below this magnitude of the (mean) wind vector its direction is undefined (NaN): m s-1, and
+# as a fraction of the mean scalar speed when one is given
+CALM_VECTOR_MS = 0.01
+CALM_VECTOR_FRACTION = 0.01
+
+
+def wind_direction(uas: xr.DataArray, vas: xr.DataArray, speed: xr.DataArray | None = None) -> xr.DataArray:
+    """Meteorological direction (degrees, from which the wind blows) of the vector (uas, vas).
+
+    Undefined (NaN) where the vector is practically null: below ``CALM_VECTOR_MS`` or, with
+    the mean scalar ``speed``, below ``CALM_VECTOR_FRACTION`` of it (components that cancel
+    when averaged). No direction is invented there."""
+    mag = np.hypot(uas, vas)
+    calm = mag < CALM_VECTOR_MS
+    if speed is not None:
+        calm = calm | (mag < CALM_VECTOR_FRACTION * speed)
     direction = (270.0 - np.degrees(np.arctan2(vas, uas))) % 360.0
-    return speed, direction
+    return direction.where(~calm)
+
+
+def wind_speed_direction(uas: xr.DataArray, vas: xr.DataArray) -> tuple[xr.DataArray, xr.DataArray]:
+    """Speed (magnitude of the vector) and meteorological direction (NaN when calm)."""
+    return np.hypot(uas, vas), wind_direction(uas, vas)
 
 
 def wind_components(speed: xr.DataArray, direction: xr.DataArray) -> tuple[xr.DataArray, xr.DataArray]:
