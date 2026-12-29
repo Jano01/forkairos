@@ -55,6 +55,9 @@ class ScalingOptions:
     precipitation_remap: str = "bilinear"   # or "conservative", "bilinear_conserving" (see scaling.remap)
     rlds_parameterization: str | None = None      # None = error if the product has no rlds; "crawford_duchon"
     clear_sky_emissivity: str = "konzelmann"      # or "gubler" (TopoSCALE/TopoPyScale); see methods.EMISSIVITY
+    rlds_method: str = "auto"               # product longwave: "auto" (rules: altitude + sky view, or sky
+                                            # view, or none), "sky_view" (no altitude correction) or
+                                            # "interpolation" (no correction at all)
     chunk_days: int = 31
     # extrapolation beyond the pressure levels (operational limits, not physically validated):
     max_extrapolation_m: float = 500.0      # farther than this beyond the nearest level ...
@@ -66,6 +69,7 @@ class ScalingOptions:
 
 
 EXTRAPOLATION_POLICIES = ("fallback", "warn", "error")
+RLDS_METHODS = ("auto", "sky_view", "interpolation")
 
 
 # ----------------------------------------------------------------------------- diagnostics
@@ -269,7 +273,19 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
         raise ValueError(f"clear_sky_emissivity must be one of {sorted(methods.EMISSIVITY)}")
     eps_params = {"clear_sky_emissivity": opts.clear_sky_emissivity,
                   "a_b_m": list(methods.EMISSIVITY[opts.clear_sky_emissivity])}
-    if "rlds" in present:
+    if opts.rlds_method not in RLDS_METHODS:
+        raise ValueError(f"rlds_method must be one of {RLDS_METHODS}")
+    if "rlds" in present and opts.rlds_method == "interpolation":
+        add("rlds", "interpolation", "chosen by the user (rlds_method='interpolation'): no altitude or terrain "
+                                     "correction of the product longwave")
+    elif "rlds" in present and opts.rlds_method == "sky_view":
+        if target.has_terrain:
+            add("rlds", "terrain", "chosen by the user (rlds_method='sky_view'): sky view factor of the tilted "
+                                   "surface, terrain emitting at air temperature; no altitude correction")
+        else:
+            add("rlds", "interpolation", "chosen by the user (rlds_method='sky_view'), but the target has no "
+                                         "terrain: only interpolated")
+    elif "rlds" in present:
         if relief:
             add("rlds", "elevation_emissivity",
                 f"needed: altitude changes T and humidity; clear-sky emissivity recomputed{svf_note}, cloud part kept",
@@ -419,7 +435,13 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
         return src, run.prov
     out = xr.concat([run.finish_part(part) for part in run.parts], dim="time", data_vars="minimal",
                     coords="minimal", compat="override", join="exact")
-    return out, run.close()
+    prov = run.close()
+    # the writers refuse an invalid dataset; say it here too, so that in-memory use is not silent
+    errors = schema.validate(out).errors
+    if errors:
+        prov.notes.append("WARNING: the scaled dataset does not pass validation, and no writer will accept it: "
+                          + "; ".join(map(str, errors)))
+    return out, prov
 
 
 def downscale_to_file(src: xr.Dataset, target: Target, path, opts: ScalingOptions | None = None,
@@ -566,6 +588,15 @@ class _Run:
                 prov.notes.append(f"WARNING: {100 * far:.2f} % of the target values lie more than "
                                   f"{opts.max_extrapolation_m:.0f} m beyond the pressure levels: {what} "
                                   f"(extrapolation_policy={opts.extrapolation_policy!r})")
+        l_dec = how.get("rlds")
+        if l_dec is not None and l_dec.parameters.get("negative_cloud_term_fraction", 0) > 0:
+            prov.notes.append(
+                f"rlds (elevation_emissivity): the product's all-sky emissivity is below the "
+                f"{opts.clear_sky_emissivity} clear-sky one in {100 * l_dec.parameters['negative_cloud_term_fraction']:.1f} % "
+                "of the values, so the 'cloud part' carried to the target is negative there (a bias of the "
+                "clear-sky formula, not cloud; as in TopoSCALE/TopoPyScale, it is not clipped). Minimum effective "
+                f"emissivity at the target {l_dec.parameters.get('effective_emissivity_min')}. Known limitation at "
+                "high, dry sites; rlds_method='sky_view' or 'interpolation' avoids the altitude correction")
         h_dec = how.get("hurs")
         if h_dec is not None and h_dec.parameters.get("below_1_percent_fraction", 0) > 0:
             prov.notes.append(f"WARNING: {100 * h_dec.parameters['below_1_percent_fraction']:.3f} % of the scaled "
@@ -699,6 +730,9 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
             out["rlds"] = methods.longwave_elevation(interp["rlds"], interp["tas"], interp["hurs"],
                                                      out["tas"], out["hurs"], svf, opts.clear_sky_emissivity, info)
             _acc(d.parameters, "emissivity_clipped_fraction", info["emissivity_clipped_fraction"], w)
+            _acc(d.parameters, "negative_cloud_term_fraction", info["negative_cloud_term_fraction"], w)
+            d.parameters["effective_emissivity_min"] = round(min(d.parameters.get("effective_emissivity_min", 1.0),
+                                                                 info["effective_emissivity_min"]), 3)
         elif d.method == "terrain":                       # sky view only: no altitude correction
             out["rlds"] = methods.longwave_sky_view(interp["rlds"], interp["tas"], svf)
         elif d.method == "crawford_duchon":

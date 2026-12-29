@@ -314,6 +314,8 @@ def longwave_elevation(rlds_s, tas_s, hurs_s, tas_t, hurs_t, svf=1.0, constants=
     raw = clear_sky_emissivity(tas_t, hurs_t, constants) + d_cloud
     if info is not None:
         info["emissivity_clipped_fraction"] = float(((raw > 1.0) | (raw < 0.0)).mean())
+        info["negative_cloud_term_fraction"] = float((d_cloud < 0).mean())
+        info["effective_emissivity_min"] = float(raw.clip(0.0, 1.0).min())
     eps_t = raw.clip(0.0, 1.0)
     sky = eps_t * SIGMA * tas_t ** 4
     return svf * sky + (1.0 - svf) * SIGMA * tas_t ** 4
