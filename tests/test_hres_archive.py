@@ -64,7 +64,8 @@ def test_runs_steps_and_estimate(cfg):
     e = H.estimate(H.Config(name="d", bbox=[-70.5, -34.0, -69.5, -33.0], root=".", resolution="0p1",
                             max_step=144, variables=list(E.DEFAULT)), days=365)
     assert e["cells"] == 11 * 11 and e["steps_per_run"] == {0: 49, 12: 49}
-    assert e["fields"] == 2 * 49 * 8 * 365 and e["traffic_GB"] > 300 and e["storage_MB_upper"] < 200
+    assert e["fields"] == 2 * 49 * 8 * 365 and 500 < e["traffic_GB"] < 600 and e["storage_after_crop_MB"] < 200
+    assert e["download_MB_per_run"] == {0: 764.4, 12: 764.4} and e["storage_before_crop_GB"] == e["traffic_GB"]
     with pytest.raises(KeyError):
         H.Config(name="x", bbox=[0, 0, 1, 1], root=".", variables=["huss"]).check()
     with pytest.raises(ValueError):

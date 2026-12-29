@@ -56,10 +56,12 @@ STEPS_06_18 = tuple(range(0, 145, 3))
 # GRIB short name, expected units; the archive stores what the GRIB says, nothing converted.
 FIELDS = {k: (v[0], v[1]) for k, v in eo.VARIABLES.items()}
 LATENCY_H = 8          # a run is looked for this many hours after its start time
-# Measured 29-dic-2026 (El Yeso, 0p25, 3 x 3 cells, 5 steps x 8 fields): run.nc of 43 kB, almost
-# all of it NetCDF/HDF5 structure; and 0.45 MB of transfer per field (byte range plus index files).
+# Measured 29-dic-2026 on the 00z run of 2026-12-28, 8 surface fields, El Yeso: transfer per field
+# (byte range of the global GRIB message plus the index files) 0.42-0.45 MB at 0p25 and 1.95 MB at
+# 0p1; run.nc of a small box ~43 kB, almost all of it NetCDF/HDF5 structure.
 RUN_OVERHEAD_KB = 45
-MB_FIELD_MEASURED = {"0p25": 0.45}
+MB_FIELD_MEASURED = {"0p25": 0.45, "0p1": 1.95}
+GLOBAL_CELLS = {"0p25": 1440 * 721, "0p1": 3600 * 1801}
 
 
 @dataclass
@@ -170,21 +172,33 @@ def verify(cfg: Config) -> list[str]:
 # --------------------------------------------------------------------------- estimate
 
 def estimate(cfg: Config, days: int = 365) -> dict:
-    """Storage (float32 before compression, an upper bound) and traffic of ``days`` of archive."""
+    """What ``days`` of archive cost: transfer, and storage before and after the spatial cut.
+
+    - ``download_MB_per_run``: the byte ranges of one run (measured MB per field, index included);
+    - ``storage_before_crop_GB``: the downloaded GRIB messages kept whole (global fields as
+      published: about the transfer); ``global_float32_GB``: the same fields decoded, uncompressed;
+    - ``storage_after_crop_MB``: what the archive keeps (float32 values of the box before NetCDF
+      compression, plus ~45 kB of file structure per run): an upper bound."""
     step = eo.RESOLUTIONS[cfg.resolution]
     n, w, s, e = cfg.area()
     cells = (round((n - s) / step) + 1) * (round((e - w) / step) + 1)
     per_run = {h: len(cfg.steps(h)) for h in cfg.runs}
-    fields = sum(per_run.values()) * len(cfg.variables) * days
+    nvar = len(cfg.variables)
+    fields = sum(per_run.values()) * nvar * days
     runs = len(cfg.runs) * days
+    mb_field = MB_FIELD_MEASURED.get(cfg.resolution, eo.MB_FIELD[cfg.resolution]["sfc"])
     store = fields * cells * 4 / 2**20 + runs * RUN_OVERHEAD_KB / 1024
-    traffic = fields * MB_FIELD_MEASURED.get(cfg.resolution, eo.MB_FIELD[cfg.resolution]["sfc"])
-    return {"cells": cells, "runs_per_day": len(cfg.runs), "steps_per_run": per_run,
-            "variables": len(cfg.variables), "days": days, "fields": fields,
-            "storage_MB_upper": round(store, 1), "traffic_GB": round(traffic / 1024, 1),
-            "note": "storage: float32 values in the box before compression plus ~45 kB of file structure "
-                    "per run (an upper bound); traffic: each field is a byte range of the global GRIB "
-                    "file plus its index, so it does not shrink with the box"}
+    traffic = fields * mb_field
+    return {"resolution": cfg.resolution, "cells": cells, "runs": sorted(cfg.runs), "runs_per_day": len(cfg.runs),
+            "max_step_h": cfg.max_step, "steps_per_run": per_run, "variables": list(cfg.variables), "days": days,
+            "fields": fields, "download_MB_per_run": {h: round(k * nvar * mb_field, 1) for h, k in per_run.items()},
+            "traffic_GB": round(traffic / 1024, 1),
+            "storage_before_crop_GB": round(traffic / 1024, 1),
+            "global_float32_GB": round(fields * GLOBAL_CELLS[cfg.resolution] * 4 / 2**30, 1),
+            "storage_after_crop_MB": round(store, 1), "storage_MB_upper": round(store, 1),
+            "note": "transfer: each field is a byte range of the global GRIB file plus its index (measured MB per "
+                    "field), so it does not shrink with the box; storage after the cut: float32 values of the box "
+                    "before compression plus ~45 kB of file structure per run (an upper bound)"}
 
 
 # --------------------------------------------------------------------------- download

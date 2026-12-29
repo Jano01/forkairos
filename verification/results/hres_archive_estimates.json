@@ -1,0 +1,154 @@
+{
+ "date": "2026-12-29",
+ "variables": [
+  "tas",
+  "tdps",
+  "pr",
+  "rsds",
+  "rlds",
+  "uas",
+  "vas",
+  "ps"
+ ],
+ "days": 365,
+ "rows": [
+  {
+   "domain": "El Yeso",
+   "resolution": "0p25",
+   "cells": 9,
+   "runs": [
+    0,
+    12
+   ],
+   "max_step_h": 144,
+   "steps_per_run": {
+    "0": 49,
+    "12": 49
+   },
+   "download_MB_per_run": {
+    "0": 176.4,
+    "12": 176.4
+   },
+   "traffic_GB": 125.8,
+   "storage_before_crop_GB": 125.8,
+   "global_float32_GB": 1106.8,
+   "storage_after_crop_MB": 41.9
+  },
+  {
+   "domain": "El Yeso",
+   "resolution": "0p1",
+   "cells": 30,
+   "runs": [
+    0,
+    12
+   ],
+   "max_step_h": 144,
+   "steps_per_run": {
+    "0": 49,
+    "12": 49
+   },
+   "download_MB_per_run": {
+    "0": 764.4,
+    "12": 764.4
+   },
+   "traffic_GB": 544.9,
+   "storage_before_crop_GB": 544.9,
+   "global_float32_GB": 6911.7,
+   "storage_after_crop_MB": 64.8
+  },
+  {
+   "domain": "El Yeso",
+   "resolution": "0p1",
+   "cells": 30,
+   "runs": [
+    0,
+    12
+   ],
+   "max_step_h": 360,
+   "steps_per_run": {
+    "0": 85,
+    "12": 85
+   },
+   "download_MB_per_run": {
+    "0": 1326.0,
+    "12": 1326.0
+   },
+   "traffic_GB": 945.3,
+   "storage_before_crop_GB": 945.3,
+   "global_float32_GB": 11989.7,
+   "storage_after_crop_MB": 88.9
+  },
+  {
+   "domain": "El Yeso",
+   "resolution": "0p1",
+   "cells": 30,
+   "runs": [
+    0,
+    6,
+    12,
+    18
+   ],
+   "max_step_h": 144,
+   "steps_per_run": {
+    "0": 49,
+    "6": 49,
+    "12": 49,
+    "18": 49
+   },
+   "download_MB_per_run": {
+    "0": 764.4,
+    "6": 764.4,
+    "12": 764.4,
+    "18": 764.4
+   },
+   "traffic_GB": 1089.9,
+   "storage_before_crop_GB": 1089.9,
+   "global_float32_GB": 13823.4,
+   "storage_after_crop_MB": 129.7
+  },
+  {
+   "domain": "Chile central 30-38S",
+   "resolution": "0p1",
+   "cells": 3321,
+   "runs": [
+    0,
+    12
+   ],
+   "max_step_h": 144,
+   "steps_per_run": {
+    "0": 49,
+    "12": 49
+   },
+   "download_MB_per_run": {
+    "0": 764.4,
+    "12": 764.4
+   },
+   "traffic_GB": 544.9,
+   "storage_before_crop_GB": 544.9,
+   "global_float32_GB": 6911.7,
+   "storage_after_crop_MB": 3657.3
+  }
+ ],
+ "measured_2026_12_28_00z_steps_0_6_8_fields": {
+  "0p1": {
+   "fields": 24,
+   "requests": 26,
+   "MB": 46.73,
+   "MB_per_field": 1.947
+  },
+  "0p25": {
+   "fields": 24,
+   "requests": 25,
+   "MB": 10.13,
+   "MB_per_field": 0.422
+  }
+ },
+ "mirror_history_checked_2026_12_29": {
+  "google": "first prefix 2023-07-12 (12z), 0p4-beta layout until 2024-01-31",
+  "aws": "first prefix 2023-01-18, 0p4-beta layout until 2024-01-31",
+  "0p25": "from 2024-02-01 on both (forkairos uses complete files from 2024-03-06)",
+  "0p1": "from 2026-10-21",
+  "lead_times": "00/12z: 0-144 h every 3 h, 150-360 h every 6 h; 06/18z: 0-144 h every 3 h",
+  "guarantee": "none: present today, retention not stated by the mirrors"
+ }
+}
