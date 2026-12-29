@@ -542,7 +542,14 @@ with tab_stats:
                                      format="%.4f", key="musa_lapse_value",
                                      help="Se usa con «Constante», y con «Automático» si no hay niveles ni "
                                           "gradiente del producto.")
-            rlds_param = None
+            rlds_param, rlds_method = None, "auto"
+            if "rlds" in ds:
+                rlds_method = st.radio(
+                    "Onda larga del producto", list(core.MUSA_RLDS), format_func=core.MUSA_RLDS.get,
+                    horizontal=True, key="musa_rlds",
+                    help="«Altura y cielo visible» puede dar valores muy bajos en celdas altas y muy secas "
+                         "(limitación conocida, ver el manual); entonces la escritura se detiene y "
+                         "«Solo cielo visible» es la alternativa sin corrección por altura.")
             if "rlds" not in ds:
                 st.warning("El producto no trae onda larga incidente (MuSA la necesita).")
                 if st.checkbox("Parametrizarla con la nubosidad diaria estimada desde la radiación solar "
@@ -553,7 +560,7 @@ with tab_stats:
                 try:
                     with st.spinner("Escalando y escribiendo…"):
                         res = core.export_musa(path, dem_file, res_m, mlapse, mvalue, rlds_param,
-                                               freq="MS" if freq_label == "mes" else "D")
+                                               freq="MS" if freq_label == "mes" else "D", rlds_method=rlds_method)
                     st.session_state.musa_export = (str(job_dir), res)
                 except Exception as exc:
                     st.error(f"{type(exc).__name__}: {exc}")

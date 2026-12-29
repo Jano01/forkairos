@@ -876,6 +876,10 @@ MUSA_LAPSE = {
 }
 
 
+MUSA_RLDS = {"auto": "Altura y cielo visible (TopoSCALE)", "sky_view": "Solo cielo visible",
+             "interpolation": "Sin corrección"}
+
+
 def musa_lapse_options(ds: xr.Dataset) -> list[str]:
     """Lapse-rate choices for scaling the temperature, the recommended one first."""
     out = ["auto"]
@@ -916,7 +920,8 @@ def musa_grid(result: str | Path, dem_path: str | Path, resolution_m: float,
 
 def export_musa(result: str | Path, dem_path: str | Path | None = None, resolution_m: float = 500.0,
                 lapse: str = "auto", lapse_value: float = 0.0065, rlds_parameterization: str | None = None,
-                freq: str = "MS", out_dir: str | Path | None = None) -> dict:
+                freq: str = "MS", out_dir: str | Path | None = None, rlds_method: str = "auto",
+                chunk_days: int = 31) -> dict:
     """Scale a result of the app to a DEM grid and write it as MuSA forcing (FSM2).
 
     The grid is the basin's box (:func:`musa_grid`) at ``resolution_m``; the DEM is the
@@ -927,8 +932,16 @@ def export_musa(result: str | Path, dem_path: str | Path | None = None, resoluti
     ``<out>/DEM/DEM.nc``, ``<out>/mask/mask.nc`` (1 where the cell centre is in the
     basin, NaN elsewhere; MuSA's ``nc_maks_path``) and ``<out>/forcing.json`` (provenance); ``out`` defaults to
     ``<job>/musa``. Returns the paths, the dates and step MuSA's config needs, and the notes.
+
+    The scaling is written chunk by chunk to ``<out>/scaled/scaled.nc`` (intermediate format,
+    :func:`forkairos.scaling.downscale_to_file`) and the MuSA files are written from it one
+    period at a time, so the whole scaled grid is never in memory. ``rlds_method`` is
+    :class:`~forkairos.scaling.ScalingOptions`'s ("sky_view" or "interpolation" switch the
+    altitude correction of the product longwave off). The memory is set by ``chunk_days``
+    (about 1 GB for 31 days of 2852 cells at 500 m, Rio Toro), not by the length of the period.
     """
-    from forkairos.scaling import ScalingOptions, Target, downscale
+    from forkairos import io
+    from forkairos.scaling import ScalingOptions, Target, downscale_to_file
     from forkairos.writers import musa
 
     result = Path(result)
@@ -946,11 +959,18 @@ def export_musa(result: str | Path, dem_path: str | Path | None = None, resoluti
                              horizon_buffer_m=grid["horizon_buffer_m"])
     opts = ScalingOptions(model="fsm2", rlds_parameterization=rlds_parameterization,
                           lapse_rate=float(lapse_value) if lapse == "constant" else lapse,
-                          fixed_lapse_rate=float(lapse_value))
+                          fixed_lapse_rate=float(lapse_value), rlds_method=rlds_method,
+                          chunk_days=int(chunk_days))
     prov = _provenance(record, result)
     prov.add_input(path=dem_path)
-    scaled, prov = downscale(ds, target, opts, provenance=prov)
     out = Path(out_dir) if out_dir else result.parent / "musa"
+    scaled_path, prov = downscale_to_file(ds, target, out / "scaled" / "scaled.nc", opts, provenance=prov)
+    with io.open_intermediate(scaled_path) as scaled:
+        return _write_musa(scaled, prov, result, grid, out, freq)
+
+
+def _write_musa(scaled: xr.Dataset, prov, result: Path, grid: dict, out: Path, freq: str) -> dict:
+    from forkairos.writers import musa
     dem_file = out / "DEM" / "DEM.nc"
     # mask: cells whose centre is in the basin (MuSA simulates only those)
     basin = gpd.read_file(result.parent / "basin.gpkg").to_crs(grid["crs"]).geometry.union_all()

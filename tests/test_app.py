@@ -455,6 +455,20 @@ def test_export_musa_from_an_app_result(basin, tmp_path, monkeypatch):
 
     out = core.export_musa(j["result"], resolution_m=2000.0, freq="D")
     files = sorted(out["forcing_dir"].glob("*.nc"))
+    # written chunk by chunk through the scaled file: the same forcing as scaling in memory
+    from forkairos.provenance import Provenance
+    from forkairos.scaling import ScalingOptions, Target, downscale
+    from forkairos.writers import musa
+    tg = Target.from_dem(str(j["dem_file"]), grid["bounds"], 2000.0, horizon_buffer_m=grid["horizon_buffer_m"])
+    whole, _ = downscale(ds, tg, ScalingOptions(model="fsm2", fixed_lapse_rate=0.0065))
+    ref = musa.write(whole, tmp_path / "ref", Provenance(product="ref"), freq="D")
+    assert (out["forcing_dir"].parent / "scaled" / "scaled.nc").exists()
+    for a_, b_ in zip(files, ref):
+        with xr.open_dataset(a_) as fa, xr.open_dataset(b_) as fb:
+            assert set(fa.data_vars) == set(fb.data_vars)
+            for v in fa.data_vars:
+                np.testing.assert_allclose(fa[v].values, fb[v].values, rtol=1e-6)
+            np.testing.assert_array_equal(fa["time"].values, fb["time"].values)
     assert [f.name for f in files] == ["forcing_2020-07-01.nc", "forcing_2020-07-02.nc"]
     with xr.open_dataset(files[0]) as f0:
         assert {"SW", "LW", "PRECC", "TEMP", "RH", "UA", "PRESS"} <= set(f0.data_vars)
