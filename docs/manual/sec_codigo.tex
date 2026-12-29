@@ -1,0 +1,172 @@
+% ======================================================================
+\chapter{El código}
+\label{cap:codigo}
+
+\section{Organización del paquete}
+
+\begin{lstlisting}[style=sh]
+src/forkairos/
+  __init__.py        Domain, Provenance, ScalingDecision, finalize, validate
+  vocabulary.py      vocabulario canonico: nombre, unidad, standard_name, cell_methods
+  units.py           conversion a unidades canonicas; viento; presion de vapor y rocio
+  schema.py          finalize (atributos canonicos) y validate (Report con errores y avisos)
+  provenance.py      Provenance (insumos, md5 y sha256, versiones, decisiones, notas) -> .json
+  io.py              write_intermediate: valida y escribe el NetCDF intermedio y su .json
+  domain.py          Domain: cuenca o caja, margen en km calculado en UTM, redondeo hacia afuera
+  dem.py             cop30, cop90, nasadem, alos -> GeoTIFF proyectado; DemResult.target()
+  regrid.py          a otra grilla regular (CR2MET): P conservativa en la esfera, resto bilineal
+  adapters/
+    base.py          Fetched; select_domain; derivadas; recorte de negativos; orden de dims
+    local.py         NetCDF propio + especificacion YAML (products/*.yaml)
+    era5.py          ERA5 por el CDS: plan, download, from_files
+    era5_arco.py     ERA5 por la copia ARCO de Google (HTTPS + numcodecs)
+    ecmwf_open.py    HRES por ECMWF Open Data (rangos de bytes + ecCodes)
+    open_meteo.py    Open-Meteo, un adaptador para todos los modelos
+  scaling/
+    __init__.py      ScalingOptions, diagnostics, plan, downscale
+    target.py        Target.from_dem (pendiente, orientacion, horizonte, cielo visible), from_points
+    methods.py       las ecuaciones del capitulo de escalamiento
+    solar.py         geometria solar e irradiancia en el tope de la atmosfera
+    remap.py         solapamiento exacto de celdas; remapeos conservativos
+  writers/
+    musa.py          write, write_mask
+    chm.py           write
+  products/
+    hres_mbcn_courard.yaml
+  app/
+    core.py          logica de la app, sin Streamlit (probada)
+    ui.py            interfaz Streamlit
+    runner.py        un trabajo en un proceso aparte
+    window.py        ventana en modo aplicacion (solo biblioteca estandar)
+tests/               pruebas con pytest (una por modulo)
+docs/                EVALUACION_v2.md (diagnostico, plan, avance, decisiones), img/, manual/
+\end{lstlisting}
+
+El flujo de datos es siempre el mismo:
+\begin{center}
+producto $\xrightarrow{\text{adaptador}}$ formato intermedio $\xrightarrow{\text{(escalamiento)}}$
+destino $\xrightarrow{\text{escritor}}$ modelo,
+\end{center}
+con la procedencia acompañando cada paso. Un adaptador no escala; el escalamiento no sabe de qué
+producto viene; un escritor no corrige nada. Esa separación es la que permite comparar productos con
+el mismo escalamiento y cambiar de modelo sin volver a descargar.
+
+\section{La API en un ejemplo completo}
+
+\begin{lstlisting}[style=py]
+from forkairos import Domain, dem
+from forkairos.adapters import era5_arco
+from forkairos.scaling import ScalingOptions, plan, downscale
+from forkairos.io import write_intermediate
+from forkairos.writers import musa
+
+# 1. Dominio: la cuenca con 5 km de margen
+domain = Domain("cuenca.gpkg", buffer_km=5, name="El Yeso")
+
+# 2. Forzante en formato intermedio (con niveles para TopoSCALE)
+f = era5_arco.fetch(domain, "2020-07-01", "2020-07-31",
+                    pressure_levels=[700, 600, 500], cache_dir=".cache_era5_arco")
+write_intermediate(f.ds, "era5_yeso_2020-07.nc", f.provenance)
+
+# 3. Destino: DEM de 30 m llevado a 200 m, con terreno
+target = dem.fetch(domain, "cop30", out="dem_cop30.tif").target(resolution=200)
+
+# 4. Ver el plan antes de aplicarlo, luego escalar
+opts = ScalingOptions(model="fsm2")
+decisions, diag = plan(f.ds, target, opts)
+for d in decisions:
+    print(d.variable, d.method, d.reason)
+scaled, prov = downscale(f.ds, target, opts, provenance=f.provenance)
+
+# 5. Escribir para MuSA
+musa.write(scaled, "musa/forcing", prov, freq="MS", dem_path="musa/DEM/DEM.nc")
+\end{lstlisting}
+
+Otros puntos de entrada:
+\begin{lstlisting}[style=py]
+from forkairos.adapters import era5, ecmwf_open, open_meteo, local
+era5.fetch(domain, "2020-07-01", "2020-07-31", pressure_levels=[700, 600, 500])
+ecmwf_open.fetch(domain, "2026-11-01", "2026-11-30", resolution="0p1")
+open_meteo.fetch(domain, "2020-07-01", "2020-07-31", model="era5")
+local.fetch("/datos/hres_mbcn.nc", "hres_mbcn_courard", domain, "2020-04-01", "2021-03-31")
+
+from forkairos.scaling import Target
+pts = Target.from_points(lat=[lat1, lat2], lon=[lon1, lon2],     # p. ej. estaciones
+                         elevation=[z1, z2], names=["estacion_1", "estacion_2"])
+
+from forkairos.regrid import regrid
+on_cr2met = regrid(f.ds, "cr2met")
+
+from forkairos import validate
+validate(f.ds, require=("tas", "pr")).raise_if_errors()
+\end{lstlisting}
+
+\section{Pruebas}
+
+\begin{lstlisting}[style=sh]
+pytest -m "not network"         # todo lo que no baja datos
+pytest -m network               # pruebas con red (opcionales)
+pytest tests/test_scaling.py -q
+\end{lstlisting}
+Al 29-dic-2026 pasan 190 pruebas, se omite 1 y se excluyen 4 con red \mC. Marcadores: \code{network} (bajan
+datos) y \code{credentials} (necesitan credenciales). Las pruebas de los adaptadores no usan red: usan
+respuestas grabadas o servidores simulados (\code{FakeCDS}, almacenes y archivos GRIB sintéticos,
+teselas de DEM sintéticas). Lo que cubren, por archivo:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Archivo & Qué comprueba \\
+\midrule
+\code{test_units.py}, \code{test_schema.py} & conversiones, acumulados, derivadas, validación, recorte de negativos \\
+\code{test_domain.py} & margen en UTM, redondeo hacia afuera, cajas \\
+\code{test_provenance.py} & la procedencia completa y su escritura \\
+\code{test_adapter_*.py} & recorte, nombres, unidades, convención de tiempo, caché, colas, rechazos del plan, desacumulación \\
+\code{test_pressure_levels.py} & niveles, humedad en $\ln e$, extrapolación, humedad bajo la superficie \\
+\code{test_scaling.py} & reglas del plan, cada método, gradiente desde niveles, cielo visible inclinado, directa por subintervalos, viento coherente, días de Crawford--Duchon, opciones \\
+\code{test_remap.py}, \code{test_regrid.py} & solapamiento, conservación de masa, grilla de CR2MET \\
+\code{test_dem.py} & teselas, reproyección de un plano sintético, mar, vacíos, token \\
+\code{test_writers.py} & MuSA y CHM: nombres, unidades, carpetas, máscara, precipitación por paso \\
+\code{test_app.py} & lógica de la app, trabajos, avance, cancelar y reanudar, exportaciones, y la interfaz con \code{streamlit.testing} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Convenciones de desarrollo}
+
+\begin{itemize}
+  \item \textbf{Idiomas} (FK-4): código, API y mensajes de error en inglés; documentos de método y la
+        interfaz de la app en español.
+  \item \textbf{Umbrales} (FK-5): todo umbral de ``hace falta'' es configurable y su valor de partida
+        queda informado.
+  \item \textbf{Independencia} (FK-1): el núcleo no depende de SPTC ni de SnowDA7; los escritores de
+        CHM y MuSA viven en \fk{}. SPTC y SnowDA7 lo instalan en una versión fijada.
+  \item \textbf{Comprobar antes de suponer}: cada formato de archivo, unidad o convención de un modelo o
+        producto se comprobó leyendo su código, su documentación o sus archivos, y el comentario del
+        código dice dónde y cuándo.
+  \item \textbf{Fallar con el motivo}: un dato que no se puede entregar bien detiene la corrida con el
+        motivo (falta onda larga, período fuera del archivo, nivel inexistente, carpeta de MuSA no
+        vacía), en vez de entregar algo silenciosamente distinto.
+  \item \textbf{Un cambio, un commit}, con su prueba; la rama \code{v2} en
+        \url{https://github.com/Jano01/forkairos}; \code{main} queda como la v0.1 (FK-2).
+\end{itemize}
+
+\section{Cómo agregar\ldots}
+
+\paragraph{\ldots un producto.} Un módulo en \code{adapters/} con una función \code{fetch(domain, start,
+end, variables, ...)} que devuelva \code{base.Fetched}. Pasos: (1) bajar solo lo del dominio, con
+caché cuyo nombre dependa de la caja y las variables; (2) recortar con \code{base.select_domain};
+(3) renombrar y convertir con \code{units.to_canonical}, declarando la unidad real y, para acumulados,
+el intervalo; (4) entregar \code{orog} (sin ella no hay escalamiento); (5) \code{base.complete_derived},
+\code{base.clip_small_negatives}, \code{base.order_dims} y \code{schema.finalize}; (6) anotar en la
+procedencia la fuente, los parámetros de la petición y todo supuesto; (7) pruebas sin red. Si el
+producto es un archivo, basta una especificación YAML en \code{products/}.
+
+\paragraph{\ldots un método de escalamiento.} La ecuación en \code{scaling/methods.py} (pura, sobre
+\code{xarray}); la regla en \code{plan} con su motivo; su aplicación en \code{downscale}; una opción en
+\code{ScalingOptions} si hay que elegirla; y una prueba con un caso de solución conocida.
+
+\paragraph{\ldots un modelo de destino.} Un módulo en \code{writers/} que valide con
+\code{schema.validate(require=...)}, traduzca nombres y unidades a lo que el modelo lee (comprobado en
+su código) y escriba la procedencia. Si el modelo escala por su cuenta, agregarlo a
+\code{MODELS_THAT_SCALE} para que el plan no escale.

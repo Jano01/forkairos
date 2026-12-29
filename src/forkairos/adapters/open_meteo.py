@@ -38,7 +38,7 @@ from forkairos import schema
 from forkairos.adapters import base
 from forkairos.domain import Domain
 from forkairos.provenance import Provenance
-from forkairos.units import to_canonical
+from forkairos.units import relative_humidity_mixed_to_water, to_canonical
 
 ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST = "https://api.open-meteo.com/v1/forecast"
@@ -128,7 +128,8 @@ class _Client:
 def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: list[str] | None = None,
           cache_dir: str | Path | None = ".cache_openmeteo", batch: int = 25, session=None,
           pressure_levels: list[int] | None = None) -> base.Fetched:
-    """Download ``model`` on its grid nodes over ``domain``, hourly, ``start``..``end`` (inclusive days).
+    """Download ``model`` on its grid nodes over ``domain``, hourly, the days ``start``..``end``
+    (stamps ``start 01:00 .. end+1 00:00``, see ``base.period_bounds``).
 
     ``pressure_levels`` (hPa, e.g. ``[700, 600, 500]``) adds ``ta``, ``hur`` and ``zg``
     on those levels, for TopoSCALE-type scaling. Only forecast models have them:
@@ -174,7 +175,8 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
             "hourly": ",".join(hourly),
             "models": model,
             "start_date": pd.Timestamp(start).strftime("%Y-%m-%d"),
-            "end_date": pd.Timestamp(end).strftime("%Y-%m-%d"),
+            # one more day: the last interval of the period ends at end+1 00:00 (stamped there)
+            "end_date": (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
             "timezone": "GMT",
             "timeformat": "unixtime",
             "wind_speed_unit": "ms",
@@ -233,11 +235,15 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
                                       {"standard_name": "air_pressure", "units": "Pa"}))
         dims = ("time", "plev", "lat", "lon")
         out["ta"] = (dims, plev_arrays["ta"] + 273.15)
-        out["hur"] = (dims, plev_arrays["hur"])
+        # [H] Open-Meteo passes the model's relative humidity; for ECMWF it is relative to the
+        # IFS mixed phase. The same conversion is applied to every model (not checked for GFS).
+        out["hur"] = relative_humidity_mixed_to_water(xr.DataArray(plev_arrays["hur"], dims=dims),
+                                                      xr.DataArray(plev_arrays["ta"] + 273.15, dims=dims))
         out["zg"] = (dims, plev_arrays["zg"])
         prov.notes.append(f"Pressure levels {levels} hPa (ta, hur, zg); levels below the model terrain "
-                          "are extrapolated by the model")
+                          "are extrapolated by the model; hur converted from mixed phase to over water (assumed IFS convention)")
 
+    out = base.select_period(out, start, end)
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
     out = base.order_dims(out)

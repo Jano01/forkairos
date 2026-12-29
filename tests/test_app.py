@@ -383,7 +383,8 @@ def test_availability_from_metadata_and_fallback(tmp_path):
     arco = {"metadata": {".zattrs": {"valid_time_start": "1940-01-01", "valid_time_stop": "2026-09-30",
                                      "valid_time_stop_era5t": "2026-12-18"}}}
     a = core.availability(P["era5_arco"], fetch_json=lambda url: arco)
-    assert (a["start"], a["end"], a["live"]) == (dt.date(1940, 1, 1), dt.date(2026, 12, 18), True)
+    # last whole day: its last interval ends at 2026-12-18 00:00, the last stamp in the store
+    assert (a["start"], a["end"], a["live"]) == (dt.date(1940, 1, 1), dt.date(2026, 12, 17), True)
     assert "2026-09-30" in a["note"]
     om = {"data_end_time": pd.Timestamp("2026-12-19").timestamp(),
           "last_run_initialisation_time": pd.Timestamp("2026-12-24 06:00").timestamp()}
@@ -399,7 +400,8 @@ def test_availability_from_metadata_and_fallback(tmp_path):
     xr.Dataset(coords={"time": pd.date_range("2017-04-01", "2021-03-31", freq="D")}).to_netcdf(path)
     spec = next(k for k in P if k.startswith("local:"))
     a = core.availability(P[spec], str(path))
-    assert (a["start"], a["end"]) == (dt.date(2017, 4, 1), dt.date(2021, 3, 31))
+    # the last stamp, 2021-03-31 00:00, closes the day 2021-03-30
+    assert (a["start"], a["end"]) == (dt.date(2017, 4, 1), dt.date(2021, 3, 30))
 
 
 def test_progress_ignores_a_pause():

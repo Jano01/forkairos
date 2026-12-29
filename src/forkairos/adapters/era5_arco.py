@@ -117,15 +117,20 @@ def plan(domain: Domain, start: str, end: str, variables: list[str] | None = Non
     tag = era5._area_tag(area)
     vtag = era5._vars_tag(variables)
     reqs = []
-    for day in _days(start, end):
+    days = _days(start, end)
+    # whole days, plus the stamp end+1 00:00 that closes the last interval of the period
+    spans = [(day, 24) for day in days] + [(days[-1] + pd.Timedelta(days=1), 1)]
+    for day, n in spans:
         d = day.strftime("%Y-%m-%d")
-        reqs.append(Request(variables, {"day": d, "area": area, "arrays": [VARIABLES[v][0] for v in variables]},
-                            cache / f"arco_{d}_{tag}_{vtag}.nc", "arco-single"))
+        sfx = "" if n == 24 else "_00h"
+        reqs.append(Request(variables, {"day": d, "hours": n, "area": area,
+                                        "arrays": [VARIABLES[v][0] for v in variables]},
+                            cache / f"arco_{d}{sfx}_{tag}_{vtag}.nc", "arco-single"))
         if levels:
             lvtag = "-".join(str(x) for x in levels)
-            reqs.append(Request(list(era5.PLEV_VARIABLES), {"day": d, "area": area, "levels": levels,
+            reqs.append(Request(list(era5.PLEV_VARIABLES), {"day": d, "hours": n, "area": area, "levels": levels,
                                                             "arrays": list(PLEV_ARRAYS.values())},
-                                cache / f"arcoplev_{lvtag}_{d}_{tag}.nc", "arco-plev"))
+                                cache / f"arcoplev_{lvtag}_{d}{sfx}_{tag}.nc", "arco-plev"))
     reqs.append(Request(["orog"], {"area": area, "arrays": [OROG_ARRAY]},
                         cache / f"arco_orog_{tag}.nc", "arco-orog"))
     return reqs
@@ -138,9 +143,9 @@ def traffic_gb(requests: list[Request]) -> float:
         if r.target.exists():
             continue
         if r.dataset == "arco-single":
-            mb += 24 * len(r.body["arrays"]) * MB_SINGLE
+            mb += r.body.get("hours", 24) * len(r.body["arrays"]) * MB_SINGLE
         elif r.dataset == "arco-plev":
-            mb += 24 * len(r.body["arrays"]) * MB_PLEV
+            mb += r.body.get("hours", 24) * len(r.body["arrays"]) * MB_PLEV
         else:
             mb += MB_SINGLE
     return mb / 1024
@@ -230,12 +235,13 @@ def underground_humidity(ds: xr.Dataset) -> tuple[xr.Dataset, float]:
     Deriving it from the specific humidity there, with the extrapolated (warmer)
     temperature, gives air that is far too dry (58 against 89 % at 700 hPa in El Yeso,
     1-7 jul 2020). ARCO has no lowest model level, so the 2 m humidity of the cell
-    (``tas``, ``tdps``, IFS saturation) stands for it. Returns the dataset and the
+    (``tas``, ``tdps``; relative to liquid water, the convention of ``hur``) stands for it.
+    Returns the dataset and the
     fraction of level values replaced."""
     if not {"hur", "zg", "orog", "tas", "tdps"} <= set(ds.variables):
         return ds, 0.0
     below = ds["zg"] < ds["orog"]
-    near = relative_humidity_ifs_dewpoint(ds["tas"], ds["tdps"])
+    near = 100.0 * _es_water(ds["tdps"]) / _es_water(ds["tas"])   # over water, as hur after from_files
     hur = ds["hur"].where(~below, near).transpose(*ds["hur"].dims)
     hur.attrs = ds["hur"].attrs
     ds = ds.assign(hur=hur)
@@ -245,8 +251,9 @@ def underground_humidity(ds: xr.Dataset) -> tuple[xr.Dataset, float]:
 def _write_day(r: Request, getter: Getter, pool: ThreadPoolExecutor, attrs: dict) -> None:
     rows, cols, lat, lon = box_index(r.body["area"])
     day = pd.Timestamp(r.body["day"])
-    hours = [hour_index(day) + h for h in range(24)]
-    times = pd.date_range(day, periods=24, freq="h")
+    n = int(r.body.get("hours", 24))
+    hours = [hour_index(day) + h for h in range(n)]
+    times = pd.date_range(day, periods=n, freq="h")
     coords = {"valid_time": times, "latitude": lat, "longitude": lon}
     if r.dataset == "arco-single":
         tasks = [(a, h) for a in r.body["arrays"] for h in hours]
@@ -254,13 +261,13 @@ def _write_day(r: Request, getter: Getter, pool: ThreadPoolExecutor, attrs: dict
         out = xr.Dataset(coords=coords)
         for i, (v, a) in enumerate(zip(r.variables, r.body["arrays"])):
             out[VARIABLES[v][1]] = (("valid_time", "latitude", "longitude"),
-                                    np.stack(fields[24 * i:24 * (i + 1)]))
+                                    np.stack(fields[n * i:n * (i + 1)]))
     else:  # pressure levels
         levels = r.body["levels"]
         li = np.array([LEVELS.index(x) for x in levels])
         tasks = [(a, h) for a in r.body["arrays"] for h in hours]
         fields = list(pool.map(lambda ah: _field(getter, ah[0], ah[1], rows, cols, li), tasks))
-        arr = {short: np.stack(fields[24 * i:24 * (i + 1)]) for i, short in enumerate(PLEV_ARRAYS)}
+        arr = {short: np.stack(fields[n * i:n * (i + 1)]) for i, short in enumerate(PLEV_ARRAYS)}
         p = np.asarray(levels, dtype="f8")[None, :, None, None] * 100.0
         dims = ("valid_time", "pressure_level", "latitude", "longitude")
         out = xr.Dataset({"t": (dims, arr["t"]), "z": (dims, arr["z"]),
@@ -303,9 +310,11 @@ def download(requests: list[Request], getter: Getter | None = None, workers: int
     missing = {a for r in todo for a in r.body["arrays"]} - {k.split("/")[0] for k in meta if "/" in k}
     if missing:
         raise KeyError(f"Not in the ARCO-ERA5 store: {sorted(missing)}")
-    last = max((pd.Timestamp(r.body["day"]) for r in todo if "day" in r.body), default=None)
+    last = max((pd.Timestamp(r.body["day"]) + pd.Timedelta(hours=int(r.body.get("hours", 24)) - 1)
+                for r in todo if "day" in r.body), default=None)
     if last is not None and stop_t and last > pd.Timestamp(stop_t):
-        raise ValueError(f"ARCO-ERA5 reaches {stop_t} (ERA5T); asked up to {last.date()}")
+        raise ValueError(f"ARCO-ERA5 reaches {stop_t} (ERA5T); the period needs stamps up to {last} "
+                         "(a day's last interval ends at 00:00 of the next day)")
     file_attrs = {"source": STORE, "arco_last_updated": str(attrs.get("last_updated", "")),
                   "arco_valid_time_stop": str(stop or ""), "arco_valid_time_stop_era5t": str(stop_t or "")}
     t0, n = time.time(), len(todo)

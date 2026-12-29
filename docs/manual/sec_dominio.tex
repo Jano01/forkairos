@@ -1,0 +1,106 @@
+% ======================================================================
+\chapter{Dominio y destino}
+\label{cap:dominio}
+
+\section{Dominio}
+
+\code{Domain} es el área para la que se piden forzantes (\code{domain.py}). Se construye desde un
+archivo vectorial en cualquier CRS (GeoPackage, GeoJSON, shapefile, KML) o desde una caja:
+\begin{lstlisting}[style=py]
+from forkairos import Domain
+d1 = Domain("cuenca.gpkg", buffer_km=5)
+d2 = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
+\end{lstlisting}
+La caja de descarga es el área con un margen de \code{buffer_km} kilómetros, calculado en la zona
+UTM del área (un CRS métrico), expresada en WGS84 y redondeada \emph{hacia afuera} a $10^{-4}$
+grados, así siempre contiene el área original. La zona UTM se elige por el centro del área: para
+áreas que cruzan varias zonas o que están a más de $\sim$80° de latitud, el margen en metros se
+deforma y conviene dar la caja directamente \mH.
+
+\paragraph{Recorte del producto.} \code{adapters.base.select_domain} conserva las celdas cuya
+\emph{extensión} se solapa con la caja, no solo las que tienen el centro adentro, más una celda de
+borde (\code{pad_cells = 1}). El solapamiento garantiza al menos una celda aun para un dominio más
+chico que una celda, y el borde da a la interpolación horizontal los vecinos que necesita.
+
+\paragraph{Cuánto margen.} Para escalar con terreno, el margen debe cubrir el trazado del horizonte
+(5~km por defecto) y dejar celdas del producto alrededor del destino. Para CHM, que interpola entre
+los centros de celda, conviene que la cuenca quede completa dentro del rectángulo de los centros: la
+aplicación lo comprueba (\code{core.chm_coverage}) y avisa si no.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\textwidth]{domain_cells.png}
+\caption{Lo que trae una descarga: la cuenca de El Yeso (negro), el dominio con 5~km de margen
+(naranjo) y las celdas de 0,25° de ERA5 con la altura del modelo (azul), sobre el relieve de Copernicus
+GLO-90. La altura del modelo difiere en cientos de metros de la del terreno: es lo que el escalamiento
+corrige. Figura del README, hecha con \code{docs/img/make_figures.py}.}
+\label{fig:dominio}
+\end{figure}
+
+\section{Destino}
+
+El destino (\code{scaling.Target}) es donde se quiere el forzante. Hay dos tipos.
+
+\subsection{Grilla desde un DEM}
+
+\code{Target.from_dem(dem, bounds, resolution)} arma una grilla regular en el CRS proyectado del
+DEM, alineada a \code{bounds} (un número entero de celdas de \code{resolution} metros). El DEM se
+promedia a la resolución pedida (remuestreo \code{average} de \code{rasterio}) sobre la grilla más un
+margen de $n_b = \lceil b/\Delta x\rceil$ celdas, con $b$ el margen del horizonte (5~km por
+defecto). El interior no puede tener vacíos. Sobre esa grilla se calculan:
+
+\paragraph{Pendiente y orientación.} Con diferencias centradas (\code{numpy.gradient}) y el eje $y$
+positivo hacia el norte,
+\begin{equation}
+  \beta = \arctan\sqrt{\left(\frac{\partial z}{\partial x}\right)^2+\left(\frac{\partial z}{\partial y}\right)^2},\qquad
+  \alpha = \operatorname{atan2}\!\left(-\frac{\partial z}{\partial x},\,-\frac{\partial z}{\partial y}\right) \bmod 2\pi ,
+  \label{eq:pendiente}
+\end{equation}
+donde $\alpha$ es el acimut hacia el que mira la ladera, medido desde el norte en sentido horario
+(0 norte, $\pi/2$ este).
+
+\paragraph{Horizonte.} Para cada celda interior y cada uno de $N_\phi = 16$ acimutes
+$\phi_k = 2\pi k/N_\phi$, se recorre el DEM hacia afuera en pasos de una celda hasta el margen, se
+interpola la altura con interpolación bilineal y se guarda el mayor ángulo de elevación:
+\begin{equation}
+  h(\phi_k) = \max\Big(0,\ \max_{s=1\ldots n_b} \arctan\frac{z(\mathbf{x}+s\,\Delta x\,\hat{\mathbf{e}}_{\phi_k})-z(\mathbf{x})}{s\,\Delta x}\Big).
+  \label{eq:horizonte}
+\end{equation}
+Fuera del DEM no hay obstrucción. Con 16 acimutes (22,5° entre ellos) un desfiladero angosto puede
+quedar entre dos direcciones trazadas: el horizonte del sol, interpolado entre acimutes, y el cielo
+visible serían entonces algo optimistas. No se ha medido la sensibilidad frente a 32 o 72 acimutes
+en los Andes \mP{} (argumento \code{n_azimuth} de \code{Target.from_dem}).
+
+\paragraph{Factor de cielo visible.} Desde el 29-dic-2026 es el de la \textbf{superficie inclinada}
+con cielo isótropo \citep{dozier1990}: con $H(\phi)$ el ángulo cenital del horizonte en la dirección
+$\phi$, limitado también por el propio plano de la ladera,
+\begin{gather}
+  V = \frac{1}{2\pi}\int_0^{2\pi}\Big[\cos\beta\,\sin^2 H + \sin\beta\cos(\phi-\alpha)\,
+      \big(H - \sin H\cos H\big)\Big]\,\mathrm{d}\phi, \label{eq:svf}\\
+  H(\phi) = \min\!\Big(\tfrac{\pi}{2} - h(\phi),\ \operatorname{atan2}\big(\cos\beta,\,
+      -\sin\beta\cos(\phi-\alpha)\big)\Big), \nonumber
+\end{gather}
+evaluada como media sobre los $N_\phi$ acimutes. Da 1 en terreno plano abierto, $(1+\cos\beta)/2$ en
+una ladera sin obstáculos y $\overline{\cos^2 h}$ en terreno plano con horizonte $h$ (comprobado en
+\code{tests/test_scaling.py}). Antes se usaba la última expresión en todas las celdas, lo que
+sobreestimaba el cielo visible de las laderas.
+
+\paragraph{Soporte espacial.} Cada valor del destino representa la \textbf{media de la celda} del
+DEM promediado a \code{resolution}: la altura es la media del DEM fino en la celda, y la pendiente,
+la orientación y el horizonte son los de esa superficie suavizada, no los de la ladera fina. Los
+flujos de onda corta y larga son por unidad de \textbf{superficie inclinada} de esa celda, que es lo
+que esperan los modelos de nieve forzados por píxel; para comparar con un piranómetro horizontal hay
+que deshacer la corrección. Con puntos, el valor es el del punto a la altura dada, sin terreno.
+
+Las coordenadas \code{lat} y \code{lon} de cada celda se calculan con \code{pyproj}. Los atributos
+del destino (DEM, resolución, CRS, margen, número de acimutes) quedan en la procedencia.
+
+Cuando el DEM viene de \code{forkairos.dem}, \code{DemResult.target(resolution)} arma el destino
+directamente, ajustando la caja a la resolución (capítulo~\ref{cap:dem}).
+
+\subsection{Puntos}
+
+\code{Target.from_points(lat, lon, elevation, names)} define estaciones u otros puntos con su altura.
+No tiene terreno, así que la onda corta solo se interpola, y la precipitación usa siempre
+interpolación bilineal (conservar masa exige celdas con área). Es el puente para comparar cualquier
+producto con estaciones, tarea que \fk{} deja a los proyectos que lo usan.

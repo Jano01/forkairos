@@ -68,7 +68,8 @@ def test_chm_round_trip_real_hres(tmp_path):
     f = local.fetch(HRES, "hres_mbcn_courard", start="2020-07-01", end="2020-07-03")
     out = chm.write(f.ds, tmp_path / "chm.nc", f.provenance)
     b = xr.open_dataset(out)
-    a = xr.open_dataset(HRES).sel(datetime=slice("2020-07-01", "2020-07-03T23:00"))
+    # the days 1-3 July are the stamps 1-Jul 01:00 .. 4-Jul 00:00 (fluxes end at their stamp)
+    a = xr.open_dataset(HRES).sel(datetime=slice("2020-07-01T01:00", "2020-07-04T00:00"))
     for v in CHM_VARS:
         ref = a[v].values
         if v == "Qsi":                  # tiny negatives set to 0 by the adapter (recorded)
@@ -93,7 +94,7 @@ def _scaled(dem, times=72):
 def test_musa_files_read_like_musa(tmp_path, north_plane_dem):
     ds, prov = _scaled(north_plane_dem)
     files = musa.write(ds, tmp_path / "Forcing", prov, freq="D", dem_path=tmp_path / "DEM" / "DEM.nc")
-    assert len(files) == 4          # 72 h starting at 01:00 spans 4 calendar days
+    assert len(files) == 3          # 72 h stamped from 01:00 are the intervals of 3 days
     # emulate MuSA internal_fns.nc_array_forcing
     found = sorted(glob.glob(os.path.join(tmp_path / "Forcing", "*.nc")))
     assert [Path(f).name for f in found] == [f.name for f in files]
@@ -114,7 +115,7 @@ def test_musa_files_read_like_musa(tmp_path, north_plane_dem):
     np.testing.assert_allclose(dem["DEM"].values, ds["orog"].values)
     rec = json.loads((tmp_path / "Forcing.json").read_text(encoding="utf-8"))
     assert rec["config"]["writer"]["date_ini"] == "2020-07-01 01:00"
-    assert len(rec["config"]["writer"]["files"]) == 4
+    assert len(rec["config"]["writer"]["files"]) == 3
 
 
 def test_musa_monthly_default(tmp_path, north_plane_dem):

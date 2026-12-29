@@ -540,10 +540,12 @@ with tab_stats:
                                           "gradiente del producto.")
             rlds_param = None
             if "rlds" not in ds:
-                st.warning("El producto no trae onda larga incidente: se parametriza con la nubosidad estimada "
-                           "desde la radiación solar (Crawford y Duchon 1999).")
-                rlds_param = "crawford_duchon"
-            if st.button("Escribir forzante MuSA", type="primary", disabled=grid is None):
+                st.warning("El producto no trae onda larga incidente (MuSA la necesita).")
+                if st.checkbox("Parametrizarla con la nubosidad diaria estimada desde la radiación solar "
+                               "(adaptación de Crawford y Duchon 1999; ver el manual)", key="musa_cd"):
+                    rlds_param = "crawford_duchon"
+            if st.button("Escribir forzante MuSA", type="primary",
+                         disabled=grid is None or ("rlds" not in ds and rlds_param is None)):
                 try:
                     with st.spinner("Escalando y escribiendo…"):
                         res = core.export_musa(path, dem_file, res_m, mlapse, mvalue, rlds_param,

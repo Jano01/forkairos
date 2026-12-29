@@ -1,0 +1,145 @@
+% forkairos v0.2: documentacion tecnica y manual de uso
+% Compilar: latexmk -pdf forkairos_manual.tex   (o pdflatex dos veces)
+\documentclass[11pt,a4paper,oneside]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot,es-noshorthands,es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{icomma}
+% siunitx no se usa: la version de MiKTeX instalada falla con este nucleo
+\usepackage{booktabs,tabularx,longtable,array,multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage[round,authoryear]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+\usepackage{doi}
+
+\graphicspath{{../img/}}
+
+% ---------------------------------------------------------------- estilo
+\definecolor{codebg}{RGB}{246,246,246}
+\definecolor{codekw}{RGB}{0,70,140}
+\definecolor{codecm}{RGB}{110,110,110}
+\definecolor{codestr}{RGB}{150,60,0}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codebg},
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecm}\itshape,
+  stringstyle=\color{codestr},
+  frame=single, rulecolor=\color{black!15},
+  breaklines=true, breakatwhitespace=true,
+  columns=fullflexible, keepspaces=true,
+  showstringspaces=false,
+  xleftmargin=2pt, xrightmargin=2pt,
+  aboveskip=0.8em, belowskip=0.8em
+}
+\lstdefinestyle{py}{language=Python}
+\lstdefinestyle{sh}{language=bash, keywordstyle=\color{black}}
+
+% \code{...}: texto literal en monoespaciado, con cortes de linea permitidos tras _ / - ( ,
+\ExplSyntaxOn
+\tl_new:N \l__fk_code_tl
+\tl_const:Nx \c__fk_slash_tl { \tl_to_str:n { / } }
+\tl_const:Nx \c__fk_dash_tl { \tl_to_str:n { - } }
+\tl_const:Nx \c__fk_paren_tl { \tl_to_str:n { ( } }
+\tl_const:Nx \c__fk_comma_tl { \tl_to_str:n { , } }
+\cs_new_protected:Npn \__fk_code:n #1
+  {
+    \tl_set:Nx \l__fk_code_tl { \tl_to_str:n {#1} }
+    \tl_replace_all:Nox \l__fk_code_tl { \c_underscore_str } { \exp_not:N \textunderscore \exp_not:N \allowbreak }
+    \tl_replace_all:Nox \l__fk_code_tl { \c__fk_slash_tl } { / \exp_not:N \allowbreak }
+    \tl_replace_all:Nox \l__fk_code_tl { \c__fk_dash_tl } { - \exp_not:N \allowbreak }
+    \tl_replace_all:Nox \l__fk_code_tl { \c__fk_paren_tl } { ( \exp_not:N \allowbreak }
+    \tl_replace_all:Nox \l__fk_code_tl { \c__fk_comma_tl } { , \exp_not:N \allowbreak }
+    \texttt { \l__fk_code_tl }
+  }
+\cs_generate_variant:Nn \tl_replace_all:Nnn { Nox }
+\DeclareRobustCommand{\code}[1]{ \__fk_code:n {#1} }
+\ExplSyntaxOff
+\pdfstringdefDisableCommands{\def\code#1{#1}}
+\newcommand{\fk}{\textsf{forkairos}}
+\newcommand{\marca}[1]{\textsf{\small[#1]}}
+\newcommand{\mC}{\marca{C}}
+\newcommand{\mH}{\marca{H}}
+\newcommand{\mP}{\marca{P}}
+\newcommand{\mT}{\marca{T}}
+\newcommand{\dd}{\,\mathrm{d}}
+
+\setlist{itemsep=2pt, topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{2.5em}
+\renewcommand{\arraystretch}{1.15}
+\addto\captionsspanish{\renewcommand{\bibname}{Referencias}}
+
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\fk{} v0.2}
+% longtable pierde las marcas de la página donde empieza: el encabezado usa una macro propia,
+% fijada por cada capítulo (que siempre empieza en página nueva)
+\makeatletter
+\newcommand{\fkchap}{}
+\newcommand{\fkprefix}{}
+\renewcommand{\chaptermark}[1]{\markboth{#1}{}%
+  \xdef\fkprefix{\@chapapp\ \thechapter. }%
+  \gdef\fkchap{\fkprefix#1}}
+\makeatother
+\fancyhead[R]{\small\fkchap}
+\fancyfoot[C]{\thepage}
+
+\title{\Huge\fk{} v0.2\\[0.6em]
+  \Large Forzantes meteorológicos de reanálisis, pronósticos y archivos locales,\\
+  en un formato que sigue las convenciones CF, escalados al terreno solo cuando hace falta\\[1.2em]
+  \large Documentación técnica, métodos y manual de uso}
+\author{Cristóbal Sardá\\[0.3em]
+  \small Rama \code{v2} de \url{https://github.com/Jano01/forkairos}, commit \code{8a86d98}\\
+  \small Redacción asistida por Claude Code (Anthropic)}
+\date{29 de diciembre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\fk{} es un paquete de Python que descarga o lee forzantes meteorológicos de varios productos en
+grilla regular (reanálisis, pronósticos o archivos locales ya corregidos), los lleva a un único formato intermedio
+con unidades explícitas y metadatos CF, los comprueba, los escala a una grilla o a puntos de destino
+\emph{solo para las variables y en los casos en que hace falta y se puede}, y los escribe en el
+formato de los modelos de nieve FSM2/MuSA y CHM 1.5. Cada salida lleva al lado un registro de
+procedencia en JSON con el producto, las sumas de control, la versión, la configuración y la
+decisión de escalamiento de cada variable con su motivo. Este documento describe la arquitectura,
+los supuestos, los métodos y sus ecuaciones, las fuentes de datos y sus particularidades, la
+aplicación de escritorio, la instalación, el código y las pruebas, y propone flujos de trabajo según
+el objetivo. Recoge también las limitaciones conocidas y lo que queda pendiente.
+\end{abstract}
+
+\gdef\fkchap{\contentsname}
+\tableofcontents
+
+\input{sec_intro}
+\input{sec_instalacion}
+\input{sec_formato}
+\input{sec_dominio}
+\input{sec_adaptadores}
+\input{sec_dem}
+\input{sec_escalamiento}
+\input{sec_escritores}
+\input{sec_app}
+\input{sec_codigo}
+\input{sec_flujos}
+\input{sec_limites}
+\input{sec_referencias}
+
+\appendix
+\input{sec_apendices}
+
+\end{document}

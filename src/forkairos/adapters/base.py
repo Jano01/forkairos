@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
 from forkairos import units, vocabulary
@@ -49,6 +50,38 @@ def normalise_lon(ds: xr.Dataset) -> xr.Dataset:
     if "lat" in ds.dims:
         ds = ds.sortby("lat")
     return ds
+
+
+def period_bounds(start: str | None, end: str | None) -> tuple[pd.Timestamp | None, pd.Timestamp | None, bool]:
+    """Time-stamp window of the period asked for.
+
+    Fluxes are labelled at the **end** of their interval, so a day ``D`` given as a
+    date (``"YYYY-MM-DD"``) is the physical period ``[D 00:00, D+1 00:00)``: its stamps
+    are ``D 00:00 < t <= D+1 00:00`` (hourly: ``D 01:00 .. D+1 00:00``; 3-hourly:
+    ``D 03:00 .. D+1 00:00``). Every adapter selects this window, so the same dates give
+    the same 24 hours whatever the product. Full time stamps are taken as stamps,
+    inclusive. Returns ``(lower, upper, lower_inclusive)``.
+    """
+    lower = upper = None
+    inclusive = True
+    if start:
+        lower = pd.Timestamp(start)
+        inclusive = len(str(start)) > 10
+    if end:
+        upper = pd.Timestamp(end) + (pd.Timedelta(days=1) if len(str(end)) <= 10 else pd.Timedelta(0))
+    return lower, upper, inclusive
+
+
+def select_period(ds: xr.Dataset, start: str | None, end: str | None) -> xr.Dataset:
+    """Keep the time stamps of :func:`period_bounds` (dates: ``start 00:00 < t <= end+1 00:00``)."""
+    lower, upper, inclusive = period_bounds(start, end)
+    t = pd.DatetimeIndex(ds["time"].values)
+    keep = np.ones(t.size, dtype=bool)
+    if lower is not None:
+        keep &= (t >= lower) if inclusive else (t > lower)
+    if upper is not None:
+        keep &= t <= upper
+    return ds.isel(time=np.where(keep)[0])
 
 
 def select_domain(ds: xr.Dataset, domain: Domain, pad_cells: int = 1) -> xr.Dataset:

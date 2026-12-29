@@ -4,11 +4,14 @@ For each variable, :func:`plan` answers two questions and records the answer
 (:class:`~forkairos.provenance.ScalingDecision`):
 
 **Is it needed?** Not when the target model scales by itself (CHM), when the
-product is already about as fine as the target (``ratio_min``), when the
 target barely differs in altitude from the product cells (``relief_min_m``,
-on the 90th percentile of |z_target - z_source|), or when there is no reliable
-terrain dependence (precipitation by default, SnowDA7 H-29; wind without a
-wind model).
+on the 90th percentile of |z_target - z_source|; 50 m is ~0.3 K at 6.5 K/km),
+for shortwave when the terrain is almost flat and open (``slope_min_deg``), or
+when there is no reliable terrain dependence (precipitation by default, SnowDA7
+H-29; wind without a wind model). The altitude difference decides the vertical
+corrections whatever the resolution ratio: a 1 km product on a 750 m target can
+still differ by hundreds of metres. ``ratio_min`` (off by default) can add a
+minimum resolution ratio.
 
 **Is it possible?** It depends on the inputs: pressure levels (TopoSCALE,
 Fiddes and Gruber 2014), a product lapse rate or a fixed one for temperature; terrain (slope, aspect, horizon, sky view) for
@@ -42,11 +45,11 @@ MODELS_THAT_SCALE = {"chm": "CHM interpolates the forcing and applies its own la
 @dataclass
 class ScalingOptions:
     model: str = "generic"                  # "generic", "fsm2"; "chm" -> nothing is scaled
-    ratio_min: float = 2.0                  # source spacing / target spacing below which only interpolate
+    ratio_min: float = 0.0                  # optional: source / target spacing below which only interpolate
     relief_min_m: float = 50.0              # p90 |z_t - z_s| below which altitude corrections are skipped
     slope_min_deg: float = 5.0              # median slope below which shortwave terrain correction is skipped
     lapse_rate: str | float = "auto"        # "auto" (pressure levels > product > fixed), "pressure_levels",
-                                            # "product", "local", or K/m
+                                            # "levels_anchored", "product", "local", or K/m
     fixed_lapse_rate: float = 0.0065        # K m-1, used by "auto" when the product gives none
     precipitation_gradient: float | None = None   # fraction per 100 m; None = no gradient (default)
     precipitation_remap: str = "bilinear"   # or "conservative", "bilinear_conserving" (see scaling.remap)
@@ -91,6 +94,14 @@ def diagnostics(src: xr.Dataset, target: Target) -> dict:
     if target.has_terrain:
         out["slope_median_deg"] = round(float(np.degrees(np.median(target.ds["slope"]))), 1)
         out["horizon_max_deg"] = round(float(np.degrees(target.ds["horizon"].max())), 1)
+    if "zg" in src and src.sizes.get("plev", 0) >= 2:
+        # where the target sits against the levels (time mean of their heights)
+        zg = _to_target(src["zg"].mean("time"), target)
+        z_t = target.ds["elevation"]
+        lo, hi = zg.min("plev"), zg.max("plev")
+        out["levels_below_fraction"] = round(float((z_t < lo).mean()), 4)
+        out["levels_above_fraction"] = round(float((z_t > hi).mean()), 4)
+        out["levels_extrapolation_max_m"] = round(float(np.maximum(lo - z_t, z_t - hi).clip(min=0).max()), 1)
     return out
 
 
@@ -111,16 +122,23 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
 
     fine = diag["spacing_ratio"] >= opts.ratio_min
     relief = fine and diag["dz_p90_m"] >= opts.relief_min_m
-    why_flat = (f"not needed: product spacing only {diag['spacing_ratio']} x the target"
+    why_flat = (f"not needed: product spacing only {diag['spacing_ratio']} x the target (ratio_min)"
                 if not fine else
-                f"not needed: p90 |dz| = {diag['dz_p90_m']} m < {opts.relief_min_m} m")
+                f"not needed: p90 |dz| = {diag['dz_p90_m']} m < {opts.relief_min_m} m "
+                f"(~{0.0065 * diag['dz_p90_m']:.2f} K at 6.5 K/km)")
 
     # temperature
     if "tas" in present:
         if relief:
             gamma, why = _lapse_choice(src, opts)
-            if gamma == "pressure_levels":
-                add("tas", "pressure_levels", f"needed: p90 |dz| = {diag['dz_p90_m']} m; {why}",
+            if gamma in ("pressure_levels", "levels_anchored"):
+                cover = ""
+                if "levels_below_fraction" in diag:
+                    cover = (f"; target cells below the lowest level {100 * diag['levels_below_fraction']:.0f} %, "
+                             f"above the highest {100 * diag['levels_above_fraction']:.0f} % "
+                             f"(up to {diag['levels_extrapolation_max_m']:.0f} m beyond; extrapolated with "
+                             "the gradient of the two nearest levels, clipped to the lapse-rate bounds)")
+                add("tas", gamma, f"needed: p90 |dz| = {diag['dz_p90_m']} m; {why}{cover}",
                     levels_hPa=[float(p) / 100 for p in src["plev"].values])
             else:
                 add("tas", "lapse_rate", f"needed: p90 |dz| = {diag['dz_p90_m']} m; {why}", lapse_rate=gamma)
@@ -137,9 +155,10 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
     # humidity
     if "hurs" in present:
         if relief and "hur" in src and "zg" in src and \
-                any(d.method == "pressure_levels" for d in decisions):
-            add("hurs", "pressure_levels", "needed: relative humidity changes with altitude; "
-                                           "taken from the pressure levels at the target altitude")
+                any(d.method in ("pressure_levels", "levels_anchored") for d in decisions):
+            add("hurs", "pressure_levels", "needed: relative humidity changes with altitude; vapour pressure "
+                                           "of the levels interpolated (as its log) to the target altitude, "
+                                           "over the target temperature")
         elif relief:
             add("hurs", "constant_specific_humidity",
                 "needed: relative humidity changes with temperature; specific humidity kept")
@@ -159,7 +178,9 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
         else:
             add("rsds", "terrain", f"needed: median slope {diag['slope_median_deg']} deg, "
                                    f"horizons up to {diag['horizon_max_deg']} deg; "
-                                   "Erbs diffuse split, incidence angle, horizon shading, sky view factor")
+                                   "Erbs diffuse split; incidence and horizon shading integrated over "
+                                   "sub-intervals; sky view factor of the tilted surface; per unit of "
+                                   "tilted surface")
     # longwave
     svf_note = " and sky view factor" if target.has_terrain else ""
     if opts.clear_sky_emissivity not in methods.EMISSIVITY:
@@ -195,7 +216,9 @@ def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) ->
     # wind and clouds
     for v in ("sfcWind", "sfcWindDir", "uas", "vas"):
         if v in present:
-            add(v, "interpolation", "not possible without a wind model (WindNinja/WindMapper)")
+            add(v, "interpolation", "not possible without a wind model (WindNinja/WindMapper)"
+                + ("; speed interpolated as a scalar, components rescaled to it (direction from the "
+                   "interpolated components)" if v in ("uas", "vas") and "sfcWind" in present else ""))
     if "clt" in present:
         add("clt", "interpolation", "no altitude dependence assumed")
     return decisions, diag
@@ -228,7 +251,14 @@ def _lapse_choice(src: xr.Dataset, opts: ScalingOptions) -> tuple[str | float, s
         if not has_levels:
             raise ValueError("lapse_rate='pressure_levels' needs ta and zg on at least two levels")
         return "pressure_levels", ("possible: free-atmosphere temperature from pressure levels at the target "
-                                   "altitude (TopoSCALE); misses surface inversions and the boundary layer")
+                                   "altitude (vertical interpolation as in TopoSCALE); misses surface "
+                                   "inversions and the boundary layer")
+    if choice == "levels_anchored":
+        if not has_levels:
+            raise ValueError("lapse_rate='levels_anchored' needs ta and zg on at least two levels")
+        return "levels_anchored", ("possible: product 2 m temperature plus the difference the pressure levels "
+                                   "give between the target and the cell altitude (keeps the surface signal "
+                                   "of tas, the levels give the vertical gradient)")
     if choice == "product":
         if "tas_lapse_rate" not in src:
             raise ValueError("lapse_rate='product' but the product gives no tas_lapse_rate")
@@ -260,7 +290,11 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
 
     how = {d.variable: d for d in decisions}
     times = pd.DatetimeIndex(src["time"].values)
-    day_index = (times - times[0]).days // opts.chunk_days
+    step = times[1] - times[0] if len(times) > 1 else pd.Timedelta(hours=1)
+    # chunks of whole days of intervals (a flux stamped D+1 00:00 belongs to day D), so
+    # daily quantities (the Crawford-Duchon cloud fraction) never see a split day
+    starts = (times - step).floor("D")
+    day_index = (starts - starts[0]).days // opts.chunk_days
     how["_n_time"] = len(times)
     precip = [v for v in ("pr", "prsn") if v in how and how[v].method != "none"]
     if precip and target.kind == "grid":
@@ -281,6 +315,17 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
         m = d.parameters.pop("_mass", None)
         if m is not None and m[1] > 0:
             d.parameters["mass_ratio"] = round(m[0] / m[1], 6)   # target / source, before any gradient
+            if len(m) > 2:
+                d.parameters["mass_ratio_after_gradient"] = round(m[2] / m[1], 6)
+        for k in [k for k in d.parameters if k.startswith("_max_")]:
+            d.parameters[k[5:]] = round(d.parameters.pop(k), 1)
+    t_dec = how.get("tas")
+    if t_dec is not None and t_dec.method in ("pressure_levels", "levels_anchored"):
+        ex = t_dec.parameters.get("extrapolated_fraction", 0.0)
+        if ex > 0.1:
+            prov.notes.append(f"WARNING: {100 * ex:.0f} % of the target temperatures were extrapolated beyond "
+                              "the pressure levels asked for (see the tas decision); ask for levels that "
+                              "bracket the target altitudes")
 
     out = out.assign_coords({c: target.ds[c] for c in target.ds.coords if c != "azimuth"})
     out["orog"] = target.ds["elevation"]
@@ -294,18 +339,30 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
     return out, prov
 
 
+def _acc(params: dict, key: str, value: float, weight: float) -> None:
+    """Accumulate a time-weighted fraction over the chunks."""
+    params[key] = round(params.get(key, 0.0) + value * weight, 6)
+
+
 def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> xr.Dataset:
     t = target.ds
     sdims = target.spatial_dims
     z_t = t["elevation"]
     z_s = _to_target(src["orog"], target)
-    dz = z_t - z_s
     out = xr.Dataset()
+    w = src.sizes["time"] / how["_n_time"]              # weight of this chunk in the fractions
     interp = {v: _to_target(src[v], target) for v in src.data_vars if v not in ("orog",)}
-    if "tas" in how and how["tas"].method == "pressure_levels":
-        ta_t, outside = methods.interpolate_in_height(interp["ta"], interp["zg"], z_t)
-        how["tas"].parameters["extrapolated_fraction"] = round(
-            how["tas"].parameters.get("extrapolated_fraction", 0.0) + float(outside.sum()) / (how["_n_time"] * z_t.size), 6)
+    levels_t = None
+    if "tas" in how and how["tas"].method in ("pressure_levels", "levels_anchored"):
+        levels_t = methods.levels_at_height(interp["ta"], interp["zg"], z_t,
+                                            gradient_bounds=methods.TEMPERATURE_GRADIENT_BOUNDS)
+        p = how["tas"].parameters
+        below, above = float(levels_t["below"].mean()), float(levels_t["above"].mean())
+        _acc(p, "extrapolated_fraction", below + above, w)
+        _acc(p, "extrapolated_below_fraction", below, w)
+        _acc(p, "extrapolated_above_fraction", above, w)
+        p["_max_extrapolation_max_m"] = max(p.get("_max_extrapolation_max_m", 0.0),
+                                            float(levels_t["distance"].max()))
 
     # temperature
     if "tas" in interp:
@@ -320,7 +377,11 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
                 g = float(gamma)
             out["tas"] = methods.lapse_temperature(interp["tas"], z_s, z_t, g)
         elif d.method == "pressure_levels":
-            out["tas"] = ta_t
+            out["tas"] = levels_t["value"]
+        elif d.method == "levels_anchored":
+            at_cell = methods.levels_at_height(interp["ta"], interp["zg"], z_s,
+                                               gradient_bounds=methods.TEMPERATURE_GRADIENT_BOUNDS)["value"]
+            out["tas"] = interp["tas"] + (levels_t["value"] - at_cell)
         else:
             out["tas"] = interp["tas"]
     # pressure
@@ -332,10 +393,11 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
             if "tas" in out else methods.pressure_standard_atmosphere(z_t)
     else:
         out["ps"] = interp["ps"]
-    # humidity
+    # humidity (relative to liquid water throughout)
     if "hurs" in interp:
         if how["hurs"].method == "pressure_levels":
-            out["hurs"] = methods.interpolate_in_height(interp["hur"], interp["zg"], z_t)[0].clip(0.0, 100.0)
+            out["hurs"], r = methods.humidity_from_levels(interp["hur"], interp["ta"], interp["zg"], z_t, out["tas"])
+            _acc(how["hurs"].parameters, "extrapolated_fraction", float((r["below"] | r["above"]).mean()), w)
         elif how["hurs"].method == "constant_specific_humidity":
             ps_s = interp["ps"] if "ps" in interp else methods.pressure_standard_atmosphere(z_s)
             out["hurs"] = methods.humidity_constant_q(interp["hurs"], interp["tas"], ps_s, out["tas"], out["ps"])
@@ -344,23 +406,23 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
         out["tdps"] = dewpoint_from_relative_humidity(out["tas"], out["hurs"])
 
     # solar geometry, only if a radiation method needs it
-    needs_sun = how.get("rsds") and how["rsds"].method == "terrain" or \
+    times = pd.DatetimeIndex(src["time"].values)
+    step = float((times[1] - times[0]).total_seconds()) if len(times) > 1 else 3600.0
+    needs_toa = how.get("rsds") and how["rsds"].method == "terrain" or \
         how.get("rlds") and how["rlds"].method == "crawford_duchon"
-    if needs_sun:
-        times = pd.DatetimeIndex(src["time"].values)
-        step = float((times[1] - times[0]).total_seconds()) if len(times) > 1 else 3600.0
+    if needs_toa:
         shape = tuple(t.sizes[dm] for dm in sdims)
-        cosz, zen, az = solar.interval_mean_position(times, t["lat"].values.ravel(), t["lon"].values.ravel(), step)
-        mk = lambda a: xr.DataArray(a.reshape((len(times),) + shape), dims=("time",) + sdims,
-                                    coords={"time": src["time"]})
-        toa = mk(solar.toa_horizontal(times, cosz))
-        zen, az = mk(zen), mk(az)
+        cosz, _, _ = solar.interval_mean_position(times, t["lat"].values.ravel(), t["lon"].values.ravel(), step)
+        toa = xr.DataArray(solar.toa_horizontal(times, cosz).reshape((len(times),) + shape),
+                           dims=("time",) + sdims, coords={"time": src["time"]})
 
     if "rsds" in interp:
         if how["rsds"].method == "terrain":
-            h_sun = methods.horizon_toward(t["horizon"], az)
-            out["rsds"] = methods.shortwave_terrain(interp["rsds"], toa, zen, az, t["slope"], t["aspect"],
-                                                    h_sun, t["svf"])
+            beam, low = methods.interval_beam_factor(times, t["lat"].values, t["lon"].values, step,
+                                                     t["slope"], t["aspect"], t["horizon"])
+            beam, low = beam.assign_coords(time=src["time"]), low.assign_coords(time=src["time"])
+            out["rsds"], capped = methods.shortwave_terrain_interval(interp["rsds"], toa, beam, low, t["svf"])
+            _acc(how["rsds"].parameters, "beam_ratio_capped_fraction", capped, w)
         else:
             out["rsds"] = interp["rsds"]
 
@@ -368,10 +430,13 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
     d = how.get("rlds")
     if d is not None:
         if d.method == "elevation_emissivity":
+            info = {}
             out["rlds"] = methods.longwave_elevation(interp["rlds"], interp["tas"], interp["hurs"],
-                                                     out["tas"], out["hurs"], svf, opts.clear_sky_emissivity)
+                                                     out["tas"], out["hurs"], svf, opts.clear_sky_emissivity, info)
+            _acc(d.parameters, "emissivity_clipped_fraction", info["emissivity_clipped_fraction"], w)
         elif d.method == "crawford_duchon":
-            cloud = methods.cloud_fraction_crawford_duchon(interp["rsds"], toa, z_t)
+            # the shortwave is the product's, interpolated: its clear-sky reference is at the cell altitude
+            cloud = methods.cloud_fraction_crawford_duchon(interp["rsds"], toa, z_s)
             out["rlds"] = methods.longwave_parameterized(out["tas"], out["hurs"], cloud, svf, opts.clear_sky_emissivity)
         elif d.method == "interpolation":
             out["rlds"] = interp["rlds"]
@@ -387,26 +452,37 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
                     vals = remap.conservative(src[v], ov)
                 else:
                     vals, fb = remap.bilinear_conserving(src[v], interp[v], ov)
-                    p = how[v].parameters
-                    p["fallback_fraction"] = round(p.get("fallback_fraction", 0.0)
-                                                   + fb * src.sizes["time"] / how["_n_time"], 6)
+                    _acc(how[v].parameters, "fallback_fraction", fb, w)
                 h = interp[v].copy(data=vals) if interp[v].dims == ("time", "y", "x") else \
                     xr.DataArray(vals, dims=("time", "y", "x"), coords={"time": src["time"]})
-            if "_mass" in how[v].parameters:
+            mass = how[v].parameters.get("_mass")
+            if mass is not None:
                 ov = how["_overlap"]
-                how[v].parameters["_mass"][0] += float(remap.mass(h.transpose("time", "y", "x").values, ov).sum())
-                how[v].parameters["_mass"][1] += float(remap.source_mass(src[v], ov).sum())
+                mass[0] += float(remap.mass(h.transpose("time", "y", "x").values, ov).sum())
+                mass[1] += float(remap.source_mass(src[v], ov).sum())
             if how[v].method == "gradient":
-                h = h * methods.precipitation_factor(z_s, z_t, how[v].parameters["fraction_per_100m"])
+                bounds = (0.5, 1.5)
+                raw = 1.0 + how[v].parameters["fraction_per_100m"] * (z_t - z_s) / 100.0
+                _acc(how[v].parameters, "factor_clipped_fraction",
+                     float(((raw < bounds[0]) | (raw > bounds[1])).mean()), w)
+                h = h * methods.precipitation_factor(z_s, z_t, how[v].parameters["fraction_per_100m"], bounds)
+                if mass is not None:
+                    if len(mass) == 2:
+                        mass.append(0.0)
+                    mass[2] += float(remap.mass(h.transpose("time", "y", "x").values, how["_overlap"]).sum())
             out[v] = h
 
     if "uas" in interp and "vas" in interp:
-        out["uas"], out["vas"] = interp["uas"], interp["vas"]
         _, out["sfcWindDir"] = wind_speed_direction(interp["uas"], interp["vas"])
+        if "sfcWind" in interp:
+            out["uas"], out["vas"] = methods.wind_components_matching_speed(interp["uas"], interp["vas"],
+                                                                            interp["sfcWind"])
+        else:
+            out["uas"], out["vas"] = interp["uas"], interp["vas"]
     elif "sfcWindDir" in interp:
         out["sfcWindDir"] = interp["sfcWindDir"]
     if "sfcWind" in interp:
-        out["sfcWind"] = interp["sfcWind"]   # speed interpolated directly: components would shrink it
+        out["sfcWind"] = interp["sfcWind"]   # speed interpolated as a scalar: components would shrink it
     if "clt" in interp:
         out["clt"] = interp["clt"]
 

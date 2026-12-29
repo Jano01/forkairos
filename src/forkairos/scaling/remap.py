@@ -12,11 +12,11 @@ the target CRS, exact polygon intersections):
     piecewise constant (blocky at the source cell edges).
 
 ``bilinear_conserving``
-    Bilinear values rescaled by a factor per source cell, so that the area
-    mean of the result over every source cell equals the source value. Smooth
-    inside each cell and conserves the mass exactly over the target domain
-    (a target cell straddling several source cells takes their area-weighted
-    factor). Where a source cell has precipitation but its bilinear mean is
+    Bilinear values rescaled by a factor per source cell (source value over
+    the bilinear mean on that cell). A target cell straddling several source
+    cells takes their area-weighted factor, so the mean over each source cell
+    is only approximately kept; the mass over the covered target is conserved
+    exactly. Where a source cell has precipitation but its bilinear mean is
     zero, the cells it touches fall back to ``conservative``.
 """
 from __future__ import annotations
@@ -114,8 +114,10 @@ def bilinear_conserving(da: xr.DataArray, bilinear: xr.DataArray, ov: Overlap) -
 
 
 def mass(values: np.ndarray, ov: Overlap) -> np.ndarray:
-    """Area integral over the target of a (time, n_y, n_x) field, per time step."""
-    return values.reshape(values.shape[0], -1) @ ov.target_area
+    """Area integral of a (time, n_y, n_x) field over the part of the target the source
+    covers, per time step (the same area :func:`source_mass` integrates over)."""
+    covered = np.asarray(ov.areas.sum(axis=1)).ravel()
+    return values.reshape(values.shape[0], -1) @ covered
 
 
 def source_mass(da: xr.DataArray, ov: Overlap) -> np.ndarray:

@@ -128,3 +128,33 @@ def test_small_negative_flux_is_noise_large_is_error(tmp_path):
     assert float(f.ds["rsds"][0, 0, 0]) == 0.0
     assert any("rsds: 1 values" in n for n in f.provenance.notes)
     assert any(i.variable == "rsds" for i in validate(f.ds).errors)
+
+
+def test_start_labelled_accumulations_move_one_step_later(tmp_path):
+    """A start-labelled flux stamped 00:00 covers 00-01: it must end up stamped 01:00."""
+    path = chm14_file(tmp_path / "f.nc")
+    raw = xr.open_dataset(path)
+    spec = {**local.LocalSpec.load("hres_mbcn_courard").__dict__}
+    spec["accumulation_label"] = "start"
+    spec = local.LocalSpec(**spec)
+    f = local.fetch(path, spec, start="2020-07-01", end="2020-07-01")
+    t = pd.DatetimeIndex(f.ds["time"].values)
+    assert t[0] == pd.Timestamp("2020-07-01 01:00") and t[-1] == pd.Timestamp("2020-07-02 00:00")
+    # precipitation stamped 01:00 is the raw value stamped 00:00 (mm/h -> kg m-2 s-1)
+    raw_p = raw["p"].sel(datetime="2020-07-01 00:00").values / 3600.0
+    np.testing.assert_allclose(f.ds["pr"].sel(time="2020-07-01 01:00").values, raw_p.astype("float64"),
+                               rtol=1e-6)
+    # an instantaneous variable is not moved
+    np.testing.assert_allclose(f.ds["tas"].sel(time="2020-07-01 01:00").values,
+                               raw["t"].sel(datetime="2020-07-01 01:00").values + 273.15, rtol=1e-6)
+
+
+def test_dates_select_whole_days_of_intervals(tmp_path):
+    f = local.fetch(chm14_file(tmp_path / "f.nc"), "hres_mbcn_courard", start="2020-07-01", end="2020-07-01")
+    t = pd.DatetimeIndex(f.ds["time"].values)
+    assert len(t) == 24 and t[0] == pd.Timestamp("2020-07-01 01:00") and t[-1] == pd.Timestamp("2020-07-02 00:00")
+
+
+def test_unit_mismatch_with_the_spec_is_noted(tmp_path):
+    f = local.fetch(chm14_file(tmp_path / "f.nc"), "hres_mbcn_courard")
+    assert any("press" in n and "'hPa'" in n and "'Pa'" in n for n in f.provenance.notes)

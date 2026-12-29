@@ -87,7 +87,8 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
     path      : the product file.
     spec      : specification (path, built-in name, dict or :class:`LocalSpec`).
     domain    : crop to this domain (all cells if None).
-    start/end : time window, inclusive (``"YYYY-MM-DD"`` or full time stamps).
+    start/end : period; dates are whole days of intervals (see ``base.period_bounds``),
+                full time stamps are inclusive stamps.
     variables : canonical variables to keep (all in the spec if None); ``orog`` always.
     """
     spec = spec if isinstance(spec, LocalSpec) else LocalSpec.load(spec)
@@ -107,14 +108,17 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
         ds = ds.rename({spec.dims["lat"]: "lat", spec.dims["lon"]: "lon"})
     ds = base.normalise_lon(ds)
 
-    if start or end:
-        stop = pd.Timestamp(end) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1) \
-            if end and len(end) <= 10 else end
-        ds = ds.sel(time=slice(start, stop))
-        if ds.sizes["time"] == 0:
-            raise ValueError(f"No time steps between {start} and {end} in {path.name}")
     if domain is not None:
         ds = base.select_domain(ds, domain, pad_cells=pad_cells)
+    # The period is selected after the accumulated variables are on end-of-interval
+    # stamps (below), so a start-labelled file loses no interval at the edges.
+    if start or end:
+        lo, hi, _ = base.period_bounds(start, end)
+        step = pd.Timedelta(ds["time"].values[1] - ds["time"].values[0]) if ds.sizes["time"] > 1 else pd.Timedelta(0)
+        lead = step if spec.accumulation_label == "start" else pd.Timedelta(0)
+        ds = ds.sel(time=slice(lo - lead if lo is not None else None, hi))
+        if ds.sizes["time"] == 0:
+            raise ValueError(f"No time steps between {start} and {end} in {path.name}")
 
     out = xr.Dataset(coords={"time": ds["time"], "lat": ds["lat"], "lon": ds["lon"]})
     prov = Provenance(product=spec.product)
@@ -125,6 +129,10 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
 
     for name, vs in spec.variables.items():
         da = ds[vs.source].astype("float64")
+        declared = str(ds[vs.source].attrs.get("units", "")).strip()
+        if declared and declared != vs.units:
+            prov.notes.append(f"{name} ({vs.source}): the file says units {declared!r}; the specification "
+                              f"says {vs.units!r}, which is used" + ("" if vs.note else " (no reason given in the spec)"))
         interval = vs.interval_s
         if name in _ACCUMULATED and interval is None and vs.units in ("m", "mm", "kg m-2", "J m-2"):
             raise ValueError(f"{name}: units {vs.units!r} are accumulated; set interval_s in the spec")
@@ -139,10 +147,15 @@ def fetch(path: str | Path, spec: str | Path | dict | LocalSpec, domain: Domain 
         out["orog"] = orog.interp_like(out[["lat", "lon"]], method="nearest")
 
     if spec.accumulation_label == "start":
+        # the value stamped t covers (t, t + step]: it moves to the stamp t + step
         for name in _ACCUMULATED & set(out.data_vars):
-            out[name] = out[name].shift(time=-1)
-        out = out.isel(time=slice(0, -1))
-        prov.notes.append("Accumulated variables shifted to end-of-interval time stamps")
+            out[name] = out[name].shift(time=1)
+        out = out.isel(time=slice(1, None))
+        prov.notes.append("Accumulated variables moved one step later, to end-of-interval time stamps")
+    if start or end:
+        out = base.select_period(out, start, end)
+        if out.sizes["time"] == 0:
+            raise ValueError(f"No time steps between {start} and {end} in {path.name}")
 
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)

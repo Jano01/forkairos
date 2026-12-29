@@ -77,7 +77,8 @@ def test_plan_requests_exact_days(domain, tmp_path):
     data = [r for r in reqs if r.variables == ["tas"]]
     assert [r.body["month"] for r in data] == [["01"], ["02"]]
     assert data[0].body["day"][0] == "15" and len(data[0].body["day"]) == 17
-    assert data[1].body["day"][-1] == "10" and len(data[1].body["day"]) == 10
+    # the last interval of 10-Feb ends at 11-Feb 00:00, stamped there: 11-Feb is asked for too
+    assert data[1].body["day"][-1] == "11" and len(data[1].body["day"]) == 11
 
 
 def test_plan_bundles_variables_per_month(domain, tmp_path):
@@ -85,7 +86,10 @@ def test_plan_bundles_variables_per_month(domain, tmp_path):
     reqs = era5.plan(domain, "2020-07-01", "2020-08-31", cache_dir=tmp_path, pressure_levels=[700, 500])
     single = [r for r in reqs if r.dataset == era5.DATASET and r.variables != ["orog"]]
     plev = [r for r in reqs if r.dataset == era5.DATASET_PLEV]
-    assert len(single) == 2 and len(plev) == 2 and len(reqs) == 5
+    # plus the closing stamp 1-Sep 00:00, asked alone (the period ends on a month's last day)
+    assert len(single) == 3 and len(plev) == 3 and len(reqs) == 7
+    assert single[-1].body["day"] == ["01"] and single[-1].body["time"] == ["00:00"]
+    assert single[-1].body["month"] == ["09"] and single[-1].target.name.split("_")[2] == "00h"
     assert single[0].variables == era5.DEFAULT
     assert single[0].body["variable"] == [era5.VARIABLES[v][0] for v in era5.DEFAULT]
     assert plev[0].body["variable"] == ["temperature", "relative_humidity", "geopotential"]

@@ -1,0 +1,570 @@
+% ======================================================================
+\chapter{Escalamiento al destino}
+\label{cap:escalamiento}
+
+El escalamiento lleva el forzante desde la grilla del producto hasta el destino (grilla de un DEM o
+puntos). Su principio de diseño, propuesto y aceptado al rehacer \fk{}, es que \textbf{cada variable
+se escala solo si hace falta y si se puede}, y que la decisión queda escrita con su motivo
+(\code{scaling/__init__.py}, \code{scaling/methods.py}).
+
+\section{Planificar y aplicar}
+
+\begin{lstlisting}[style=py]
+from forkairos.scaling import Target, ScalingOptions, plan, downscale
+decisions, diagnostics = plan(ds, target, ScalingOptions())   # que se haria y por que
+scaled, prov = downscale(ds, target, ScalingOptions(), provenance=fetched.provenance)
+\end{lstlisting}
+\code{plan} no toca los datos: devuelve una \code{ScalingDecision} por variable y los diagnósticos
+que usaron las reglas. \code{downscale} aplica el plan por bloques de \code{chunk_days} días (31 por
+defecto), alineados al día en que \emph{empieza} cada intervalo para no partir los promedios diarios,
+y deja las decisiones en la procedencia. Los bloques acotan la memoria del cálculo, pero el resultado
+se concatena entero antes de escribirse: para dominios grandes y períodos largos falta escribir bloque
+a bloque \mP. Si alguna variable queda en
+\code{missing} (por ejemplo, onda larga sin parametrización elegida), se detiene con el motivo.
+
+\subsection{Diagnósticos}
+
+Con $\Delta\varphi$ y $\Delta\lambda$ el espaciado del producto en grados, $\bar\varphi$ la latitud
+media y $R\,\pi/180 = 111\,195$~m por grado,
+\begin{equation}
+  \Delta_s = \sqrt{\left|\,111\,195\,\Delta\varphi \cdot 111\,195\,\Delta\lambda\cos\bar\varphi\,\right|},
+  \qquad r = \frac{\Delta_s}{\Delta_t},
+  \label{eq:cociente}
+\end{equation}
+donde $\Delta_t$ es el espaciado del destino. Con $z_s$ la altura del producto interpolada al destino
+y $z_t$ la del destino, se calculan la mediana, el percentil 90 y el máximo de $|z_t - z_s|$. Si el
+destino tiene terreno, también la pendiente mediana y el horizonte máximo.
+
+\subsection{Reglas: ¿hace falta?, ¿se puede?}
+
+\begin{description}
+  \item[¿Hace falta?] No, si se cumple alguna de estas:
+  \begin{enumerate}
+    \item el modelo de destino escala por su cuenta: con \code{model="chm"} no se escala nada, porque
+          CHM interpola el forzante y aplica sus propios gradientes, su radiación sobre terreno y su
+          modelo de viento; escalar antes aplicaría la corrección dos veces. Hoy es todo o nada; lo
+          coherente con el resto del diseño sería decidir por variable, dejando a CHM lo que corrige
+          y escalando antes lo que no (por ejemplo, la humedad desde niveles) \mP;
+    \item el producto ya es casi tan fino como el destino: $r <$ \code{ratio_min}. Desde el
+          29-dic-2026 el valor por defecto es 0, es decir, la regla queda desactivada: las
+          correcciones verticales dependen de $\Delta z$, no del cociente de resolución, y un producto
+          fino sobre un valle abrupto igual puede necesitarlas (antes era 2);
+    \item el destino casi no difiere en altura de las celdas del producto:
+          $P_{90}(|z_t-z_s|) <$ \code{relief_min_m} (50~m por defecto, que el motivo traduce a
+          $\sim$0,3~K con 6,5~K/km);
+    \item la variable no tiene una dependencia del terreno conocida y fiable: la precipitación por
+          defecto (no hay gradiente fiable en los Andes, hallazgo H-29 de SnowDA7) y el viento sin un
+          modelo de viento;
+    \item para la onda corta, el terreno es casi plano y abierto: pendiente mediana y horizonte máximo
+          bajo \code{slope_min_deg} (5° por defecto).
+  \end{enumerate}
+  \item[¿Se puede?] Depende de los insumos: niveles de presión, gradiente del producto o uno fijo para
+        la temperatura; terreno (pendiente, orientación, horizonte, cielo visible) para la onda corta;
+        la onda larga del producto, o una parametrización explícita que elige el usuario.
+\end{description}
+Lo que no se escala se interpola horizontalmente (bilineal, con el vecino más cercano en los bordes).
+Los umbrales son configurables y sus valores de partida quedan informados (decisión FK-5). Son
+\textbf{globales}: el mismo $P_{90}(|\Delta z|)$ decide temperatura, presión, humedad y onda larga.
+Umbrales por variable, expresados en la unidad de la variable (por ejemplo 0,5~K o 1\,\% de
+presión), serían más finos \mP. Tampoco hay todavía un estado de transformación por variable en el
+conjunto de datos (``ya escalada'', ``solo interpolada''): la procedencia lo dice, pero un paso
+posterior que lea solo el NetCDF no lo sabe \mP.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Método por variable según la regla y los insumos. ``Relieve'' significa
+$r\ge$ \code{ratio_min} (siempre, con el 0 por defecto) y $P_{90}(|\Delta z|)\ge 50$~m.}
+\label{tab:decisiones}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright}p{3.3cm}X@{}}
+\toprule
+Variable & Método (\code{method}) & Cuándo \\
+\midrule
+\code{tas} & \code{pressure_levels} & relieve y niveles (\code{ta}, \code{zg}, al menos 2) con
+  \code{lapse_rate} = \code{auto}, \code{pressure_levels} o \code{levels_anchored} \\
+ & \code{lapse_rate} & relieve; gradiente del producto, fijo o regresión local \\
+ & \code{interpolation} & sin relieve \\
+\code{ps} & \code{hypsometric} & relieve y \code{ps} en el producto \\
+ & \code{standard_atmosphere} & el producto no trae presión \\
+\code{hurs} & \code{pressure_levels} & relieve, \code{hur} y \code{zg}, y temperatura desde niveles \\
+ & \code{constant_specific_humidity} & relieve, sin niveles \\
+\code{tdps} & \code{derived} & siempre que haya humedad: se recalcula de \code{tas} y \code{hurs} \\
+\code{rsds} & \code{terrain} & $r\ge$ \code{ratio_min}, destino con terreno y terreno no plano \\
+ & \code{interpolation} & en otro caso, con el motivo \\
+\code{rlds} & \code{elevation_emissivity} & relieve y onda larga en el producto \\
+ & \code{crawford_duchon} & sin onda larga en el producto y elegida por el usuario \\
+ & \code{missing} & sin onda larga y sin parametrización: error \\
+\code{pr}, \code{prsn} & \code{interpolation} & por defecto, con el remapeo elegido \\
+ & \code{gradient} & solo si el usuario da \code{precipitation_gradient} y hay relieve \\
+\code{sfcWind}, \code{uas}, \code{vas} & \code{interpolation} & siempre; las componentes se
+  reescalan a la velocidad interpolada \\
+\code{clt} & \code{interpolation} & siempre \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Interpolación horizontal}
+
+Toda variable se interpola primero a los puntos del destino con interpolación bilineal en
+$(\varphi,\lambda)$ (\code{xarray.interp}); donde el punto cae fuera de los centros de celda, se usa
+el vecino más cercano. En adelante, el subíndice $s$ indica el valor del producto interpolado al
+destino (a la altura $z_s$ de la celda) y $t$ el valor en el destino (a la altura $z_t$).
+
+\section{Temperatura}
+
+\subsection{Gradiente térmico}
+
+\begin{equation}
+  T_t = T_s - \Gamma\,(z_t - z_s),
+  \label{eq:lapse}
+\end{equation}
+con $\Gamma$ en \ensuremath{\mathrm{K\,m^{-1}}}, positivo cuando enfría con la altura. $\Gamma$ puede ser:
+\begin{itemize}
+  \item fijo (\code{fixed_lapse_rate}, 0,0065~\ensuremath{\mathrm{K\,m^{-1}}} por defecto);
+  \item el del producto (\code{tas_lapse_rate}; en HRES-MBCn, la constante 0,0063);
+  \item una regresión local entre las celdas del producto en cada paso, por mínimos cuadrados,
+        recortada a $[-0{,}005,\ 0{,}0098]$~\ensuremath{\mathrm{K\,m^{-1}}}:
+        \begin{equation}
+          \Gamma(t) = -\frac{\sum_c (T_c - \bar T)(z_c - \bar z)}{\sum_c (z_c - \bar z)^2}.
+          \label{eq:lapselocal}
+        \end{equation}
+        Si las celdas casi no difieren en altura (varianza bajo 1~m$^2$), la regresión no está
+        definida y se detiene con un error en vez de dar un gradiente arbitrario.
+\end{itemize}
+
+\subsection{TopoSCALE: desde los niveles de presión}
+
+Con niveles de presión, la temperatura del destino se interpola linealmente en altura entre los dos
+niveles que rodean $z_t$ \citep{fiddes2014}. Ordenados los niveles de abajo hacia arriba
+($z_{g,1} < z_{g,2} < \cdots$), con $k$ tal que $z_{g,k}\le z_t < z_{g,k+1}$,
+\begin{equation}
+  T_t = T_k + \frac{z_t - z_{g,k}}{z_{g,k+1}-z_{g,k}}\,(T_{k+1}-T_k).
+  \label{eq:toposcale}
+\end{equation}
+Fuera del rango de los niveles se extrapola con el gradiente de los dos niveles más cercanos,
+recortado a $-0{,}0098 \le \mathrm{d}T/\mathrm{d}z \le 0{,}005$~\ensuremath{\mathrm{K\,m^{-1}}} (entre
+la adiabática seca y una inversión moderada), para que dos niveles muy juntos no den un gradiente
+desbocado. La procedencia guarda la fracción extrapolada, ponderada por tiempo y celdas
+(\code{extrapolated_fraction}), separada bajo el nivel más bajo y sobre el más alto
+(\code{extrapolated_below_fraction}, \code{extrapolated_above_fraction}), y la mayor distancia de
+extrapolación (\code{extrapolation_max_m}); si la fracción pasa del 10\,\%, se agrega una nota de
+advertencia. En la exportación HRES de El Yeso con 700/600/500~hPa (apéndice~\ref{ap:procedencia})
+se extrapoló el 36\,\%: para cumbres sobre $\sim$5500~m hay que pedir 400~hPa. Con
+\code{lapse_rate="auto"} el orden es: niveles de presión, luego el gradiente del producto, luego el
+fijo. Un gradiente pedido explícitamente manda.
+
+\paragraph{Limitación.} Es temperatura de \textbf{atmósfera libre}: no representa inversiones de
+superficie ni la capa límite (enfriamiento nocturno, calentamiento de laderas). En los Andes el nivel
+de 850~hPa queda bajo el terreno ($\sim$1500~m): se puede pedir, pero no aporta.
+
+\subsection{Niveles anclados a la superficie}
+
+Para conservar la señal de superficie del producto (enfriamiento nocturno, calentamiento diurno) y
+tomar de los niveles solo la variación con la altura, \code{lapse_rate="levels_anchored"} suma a la
+temperatura a 2~m del producto la diferencia que dan los niveles entre las dos alturas:
+\begin{equation}
+  T_t = T_s + T_{\mathrm{niv}}(z_t) - T_{\mathrm{niv}}(z_s),
+  \label{eq:anclada}
+\end{equation}
+con $T_{\mathrm{niv}}$ la interpolación de la ec.~\eqref{eq:toposcale}. Equivale a un gradiente que
+cambia en cada paso y en cada celda. Es una variante propia, no parte de TopoSCALE, y no está validada
+contra estaciones \mP.
+
+\paragraph{Resultado con datos reales} \mC. IFS 0,25° vía Open-Meteo, 22--24 dic 2026, niveles
+850/700/600/500, cabecera de El Yeso a 200~m (destino de 3085--5484~m, dentro de los niveles): frente
+al gradiente fijo de 6,5~K/km, TopoSCALE da una temperatura 1,5~K más cálida en promedio (p5--p95:
+$-0{,}9$ a $+5{,}1$~K), con un gradiente efectivo de 6,7~K/km, y una humedad 17 puntos más baja.
+\mH{} La cola cálida y la humedad baja son lo esperable de la atmósfera libre frente a una superficie
+que se enfría de noche; sin estaciones no se puede decir cuál acierta. La humedad de esta
+comparación se interpolaba aún como humedad relativa, antes del paso a $\ln e$.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{scaled_200m.png}
+\caption{ERA5 (CDS, niveles 700/600/500~hPa) escalado a 200~m en una caja de 10~$\times$~10~km de la
+cabecera de El Yeso, media de julio de 2020: altura del terreno (Copernicus GLO-30), temperatura a
+2~m con TopoSCALE y onda corta sobre terreno. Sin escalar, ERA5 da $-11{,}9$~°C en toda la caja, a la
+altura de sus celdas (3598~m). Línea negra: la cuenca.}
+\label{fig:escalado}
+\end{figure}
+
+\section{Presión}
+
+Con relieve, ecuación hipsométrica con la media de las dos temperaturas:
+\begin{equation}
+  p_t = p_s\,\exp\!\left(-\frac{g_0\,(z_t-z_s)}{R_d\,\bar T}\right),\qquad
+  \bar T = \tfrac12(T_s + T_t),
+  \label{eq:hipsometrica}
+\end{equation}
+con $R_d = 287{,}05$~\ensuremath{\mathrm{J\,kg^{-1}\,K^{-1}}}. Se usa la temperatura del aire, no la
+virtual: con $q = 3$~g/kg la diferencia es de $\sim$0,5~K y cambia $p_t$ en $\sim$0,02\,\% por cada
+1000~m de desnivel (cálculo propio), despreciable aquí. Si el producto no trae presión, atmósfera
+estándar de la OACI (troposfera):
+\begin{equation}
+  p_t = 101\,325\,\left(1 - 2{,}25577\times10^{-5}\,z_t\right)^{5{,}25588}\ \text{Pa}.
+  \label{eq:isa}
+\end{equation}
+
+\section{Humedad}
+
+Sin niveles, se conserva la humedad específica: la presión de vapor escala con la presión total y se
+recalcula la relativa con la temperatura del destino,
+\begin{equation}
+  e_s^{\ast} = \frac{\mathrm{HR}_s}{100}\,e_s(T_s),\qquad
+  e_t = e_s^{\ast}\,\frac{p_t}{p_s},\qquad
+  \mathrm{HR}_t = \min\!\left(100,\ 100\,\frac{e_t}{e_s(T_t)}\right),
+  \label{eq:qconst}
+\end{equation}
+con $e_s$ de la ec.~\eqref{eq:magnus}. Con niveles y temperatura desde niveles se interpola la
+\textbf{presión de vapor}, no la humedad relativa: en cada nivel
+$e_k = \mathrm{HR}_k/100\cdot e_s(T_k)$, con la humedad del nivel ya expresada sobre agua
+(\S\ref{sec:humedadagua}), y
+\begin{equation}
+  \ln e_t = \ln e_k + \frac{z_t - z_{g,k}}{z_{g,k+1}-z_{g,k}}\,\big(\ln e_{k+1}-\ln e_k\big),\qquad
+  \mathrm{HR}_t = \min\!\Big(100,\ \max\!\Big(0,\ 100\,\frac{e_t}{e_s(T_t)}\Big)\Big),
+  \label{eq:lne}
+\end{equation}
+con la misma extrapolación y el mismo registro que la temperatura. El vapor cae casi
+exponencialmente con la altura, y la humedad relativa del destino queda referida a su propia
+temperatura, sea cual sea el método que dio $T_t$. Antes se interpolaba la humedad relativa
+directamente, lo que mezcla humedades referidas a temperaturas distintas. El punto de rocío se
+recalcula con la ec.~\eqref{eq:td}.
+
+\section{Onda corta sobre terreno}
+
+\subsection{Geometría solar}
+
+Se sigue la serie de Fourier de \citet{spencer1971}, en la formulación de \citet{iqbal1983}. Con el
+día del año $n$ y la hora UTC $h$, el ángulo del día es $\Gamma_d = 2\pi\,(n - 1 + (h-12)/24)/365$, y
+\begin{align}
+  \delta &= 0{,}006918 - 0{,}399912\cos\Gamma_d + 0{,}070257\sin\Gamma_d - 0{,}006758\cos2\Gamma_d \nonumber\\
+         &\quad + 0{,}000907\sin2\Gamma_d - 0{,}002697\cos3\Gamma_d + 0{,}00148\sin3\Gamma_d, \label{eq:declinacion}\\
+  E_t &= 229{,}18\,(0{,}000075 + 0{,}001868\cos\Gamma_d - 0{,}032077\sin\Gamma_d \nonumber\\
+      &\quad - 0{,}014615\cos2\Gamma_d - 0{,}040849\sin2\Gamma_d)\ \text{min}, \\
+  E_0 &= 1{,}000110 + 0{,}034221\cos\Gamma_d + 0{,}001280\sin\Gamma_d \nonumber\\
+      &\quad + 0{,}000719\cos2\Gamma_d + 0{,}000077\sin2\Gamma_d .
+\end{align}
+El tiempo solar verdadero en minutos es $t_s = 60h + E_t + 4\lambda$ (con $\lambda$ en grados), el
+ángulo horario $\omega = (t_s/4 - 180)^\circ$, y
+\begin{align}
+  \cos\theta_z &= \sin\varphi\sin\delta + \cos\varphi\cos\delta\cos\omega, \label{eq:zenit}\\
+  \cos\phi_0 &= \frac{\sin\delta - \sin\varphi\cos\theta_z}{\cos\varphi\sin\theta_z},\qquad
+  \phi_\odot = \begin{cases}\phi_0 & \omega\le0\\ 2\pi-\phi_0 & \omega>0\end{cases}
+  \label{eq:acimut}
+\end{align}
+con el acimut medido desde el norte en sentido horario. La precisión ($\sim$0,01 rad) basta para un
+forzante horario.
+
+Como los flujos son medias del intervalo que termina en la etiqueta (\S\ref{sec:tiempo}), la
+geometría se evalúa en los centros $t_k$ de $N=6$ subintervalos del paso $\Delta t$. La irradiancia
+media en el tope de la atmósfera sobre un plano horizontal es
+\begin{equation}
+  S_{\mathrm{TOA}} = S_0\,E_0\,\frac1N\sum_{k=1}^{N}\max(0,\cos\theta_{z,k}),\qquad S_0 = 1361\ \mathrm{W\,m^{-2}},
+  \label{eq:toa}
+\end{equation}
+con $S_0$ de \citet{kopp2011}.
+
+\subsection{Separación directa y difusa}
+
+El índice de claridad es $k_t = R_s / S_{\mathrm{TOA}}$ (cero si $S_{\mathrm{TOA}}\le 1$~\ensuremath{\mathrm{W\,m^{-2}}}),
+recortado a $[0,1]$. La fracción difusa sigue a \citet{erbs1982}:
+\begin{equation}
+  f_d = \begin{cases}
+    1 - 0{,}09\,k_t & k_t \le 0{,}22\\
+    0{,}9511 - 0{,}1604\,k_t + 4{,}388\,k_t^2 - 16{,}638\,k_t^3 + 12{,}336\,k_t^4 & 0{,}22 < k_t \le 0{,}80\\
+    0{,}165 & k_t > 0{,}80
+  \end{cases}
+  \label{eq:erbs}
+\end{equation}
+La directa horizontal es $B_h = (1-f_d)\,R_s\,(1-\ell)$, donde $\ell$ es la parte de
+$\sum_k\cos\theta_{z,k}$ que cae en subintervalos con el sol bajo 2° de elevación: esa parte se toma
+como difusa, porque la razón de incidencia es inestable con el sol rasante. La difusa es
+$D_h = R_s - B_h$.
+
+\subsection{Corrección por terreno}
+
+Con pendiente $\beta$ y orientación $\alpha$ (ec.~\eqref{eq:pendiente}), en cada subintervalo
+\begin{equation}
+  \cos\theta_{i,k} = \cos\beta\cos\theta_{z,k} + \sin\beta\sin\theta_{z,k}\cos(\phi_{\odot,k} - \alpha),
+  \label{eq:incidencia}
+\end{equation}
+y, sumando solo los subintervalos con el sol sobre 2°, el factor de la directa del intervalo es
+\begin{equation}
+  F_b = \frac{\sum_k \max(0,\cos\theta_{i,k})\;
+        \mathbb{1}\!\left[\tfrac{\pi}{2}-\theta_{z,k} > h(\phi_{\odot,k})\right]}{\sum_k \cos\theta_{z,k}},
+  \qquad
+  R_{s,t} = B_h\,\min(5,\ F_b) + D_h\,V,
+  \label{eq:swterreno}
+\end{equation}
+donde $h(\phi_{\odot,k})$ es el horizonte en la dirección del sol, interpolado linealmente entre los 16
+acimutes trazados, y $V$ el factor de cielo visible (ec.~\eqref{eq:svf}). Supone que la directa se
+reparte en el intervalo en proporción a $\cos\theta_z$. Evaluar incidencia y sombra en cada
+subintervalo, y no en el punto medio, importa con forzantes trihorarios en valles hondos: una ladera
+puede quedar en sombra al comienzo del intervalo y al sol al final. El tope de 5 evita valores
+enormes con el sol rasante; la fracción de valores en que actuó queda en la procedencia
+(\code{beam_ratio_capped_fraction}). $R_{s,t}$ es por unidad de \textbf{superficie inclinada}
+(\S\ref{cap:dominio}, soporte espacial). La difusa se supone isótropa, y se desprecia la radiación
+reflejada por el terreno (aproximación declarada).
+
+\paragraph{Resultado con datos reales} \mC. HRES-MBCn, julio de 2020, cabecera a 200~m: onda corta
+media de 149~\ensuremath{\mathrm{W\,m^{-2}}} en laderas norte, 96 en terreno plano y 56 en laderas sur.
+Calculado antes del cielo visible inclinado y de los subintervalos (29-dic-2026); falta repetirlo.
+
+\section{Onda larga}
+
+\subsection{Emisividad de cielo despejado}
+
+Ambas fórmulas usadas tienen la forma de \citet{konzelmann1994}, con $e$ en Pa y $T$ en K:
+\begin{equation}
+  \varepsilon_{cs} = a + b\,\left(\frac{e}{T}\right)^{1/m},\qquad e = \frac{\mathrm{HR}}{100}\,e_s(T).
+  \label{eq:emisividad}
+\end{equation}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Constantes de la emisividad de cielo despejado (\code{ScalingOptions.clear_sky_emissivity}).}
+\label{tab:emisividad}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Opción & Fuente & $a$ & $b$ & $m$ \\
+\midrule
+\code{konzelmann} (defecto) & \citet{konzelmann1994}, Groenlandia & 0,23 & 0,484 & 8 \\
+\code{gubler} & \citet{gubler2012}, Alpes; TopoSCALE, TopoPyScale & 0,23 & 0,43 & 5,7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Por decisión del autor (22-dic-2026) la constante queda configurable, con Konzelmann por defecto para
+no cambiar las corridas hechas: sin estaciones de onda larga en los Andes no hay base local para
+preferir una. Medido con HRES-MBCn, julio de 2020, cabecera a 200~m y onda larga parametrizada
+\mC: con Gubler la emisividad de cielo despejado baja de 0,694 a 0,636 en promedio y la onda larga
+media de 224,8 a 214,9~\ensuremath{\mathrm{W\,m^{-2}}} ($-4{,}4$\,\%). El apéndice C3 de \citet{fiddes2014} calcula la
+presión de vapor en hPa, lo que no calza con esas constantes; se sigue a TopoPyScale, en Pa.
+
+\subsection{Ajuste por altura de la onda larga del producto}
+
+Al estilo TopoSCALE, se conserva la parte nubosa de la emisividad y se recalcula la de cielo
+despejado y la temperatura en el destino:
+\begin{align}
+  \varepsilon_s &= \frac{L_s}{\sigma T_s^4},\qquad
+  \Delta\varepsilon_c = \varepsilon_s - \varepsilon_{cs}(T_s,\mathrm{HR}_s), \label{eq:lwnube}\\
+  \varepsilon_t &= \min\!\big(1,\max(0,\ \varepsilon_{cs}(T_t,\mathrm{HR}_t)+\Delta\varepsilon_c)\big), \label{eq:lwclip}\\
+  L_t &= V\,\varepsilon_t\,\sigma T_t^4 + (1-V)\,\sigma T_t^4, \label{eq:lwterreno}
+\end{align}
+con $\sigma = 5{,}670374\times10^{-8}$~\ensuremath{\mathrm{W\,m^{-2}\,K^{-4}}}. El segundo término de la
+ec.~\eqref{eq:lwterreno} es la emisión del terreno visible, como cuerpo negro a la temperatura del
+aire. TopoPyScale usa en cambio $0{,}5\,(1+\cos\beta)(1-V)\,0{,}99\,\sigma T_{\mathrm{terr}}^4$ con
+$T_{\mathrm{terr}}=273{,}15$~K por defecto, y el artículo de 2014 solo multiplica por $V$. Que el
+terreno emita como cuerpo negro a la temperatura del aire es un supuesto \mH: la nieve de noche está
+más fría que el aire y una ladera soleada, más caliente.
+
+La emisividad efectiva de la ec.~\eqref{eq:lwclip} se mide contra la temperatura del aire local y
+puede pasar de 1 con una inversión (aire más cálido arriba, que emite hacia abajo); el recorte quita
+entonces onda larga. La fracción de valores recortados queda en la procedencia
+(\code{emissivity_clipped_fraction}).
+
+\subsection{Parametrización cuando el producto no trae onda larga}
+
+Solo si el usuario la elige (\code{rlds_parameterization="crawford_duchon"}; en la aplicación, con
+una casilla explícita). Es una parametrización \textbf{inspirada en} \citet{crawford1999}, no la
+original: ellos estiman la nubosidad durante el día desde la razón solar instantánea; aquí la razón
+es de medias diarias, la referencia de cielo despejado es la de FAO-56 \citep[ec.~37]{allen1998} y la
+emisividad de cielo despejado se elige aparte (tabla~\ref{tab:emisividad}). La nubosidad diaria se
+aplica a todos los pasos del día:
+\begin{align}
+  S_{cs} &= (0{,}75 + 2\times10^{-5}\,z_s)\,\overline{S_{\mathrm{TOA}}}^{\,\text{día}},\qquad
+  c = \min\!\left(1,\max\!\left(0,\ 1 - \frac{\overline{R_s}^{\,\text{día}}}{S_{cs}}\right)\right), \label{eq:nubosidad}\\
+  L_t &= V\,\big[c + (1-c)\,\varepsilon_{cs}(T_t,\mathrm{HR}_t)\big]\,\sigma T_t^4 + (1-V)\,\sigma T_t^4 .
+  \label{eq:crawford}
+\end{align}
+La referencia de cielo despejado usa $z_s$, la altura de la celda del producto, porque la onda corta
+que entra en la razón es la del producto interpolada, aún sin corregir por terreno: con $z_t$ la
+altura se leería como nubosidad. Los días son los del \textbf{comienzo} de cada intervalo (el flujo
+con etiqueta D+1 00:00 pertenece al día D), y los bloques de \code{downscale} se alinean a esos días.
+Los días casi sin sol ($S_{cs}$ diaria bajo $0{,}75\times20 = 15$~\ensuremath{\mathrm{W\,m^{-2}}}) toman el
+valor interpolado de sus vecinos.
+
+\section{Precipitación}
+
+\subsection{Sin gradiente por defecto}
+
+La precipitación no se escala con la altura por defecto: en los Andes no hay un gradiente fiable
+(H-29 de SnowDA7). Si el usuario lo pide (\code{precipitation_gradient}, fracción por cada 100~m), se
+multiplica por
+\begin{equation}
+  f = \min\!\Big(1{,}5,\ \max\!\Big(0{,}5,\ 1 + f_{100}\,\frac{z_t - z_s}{100}\Big)\Big),
+  \label{eq:pgrad}
+\end{equation}
+como el \code{p_lapse} de CHM. La fracción de valores en que actuaron los topes de 0,5 y 1,5 queda en
+la procedencia (\code{factor_clipped_fraction}), junto con la razón de masa después del gradiente
+(\code{mass_ratio_after_gradient}): el gradiente cambia la masa a propósito, y conviene ver cuánto.
+
+\subsection{Remapeo y conservación de la masa}
+
+La interpolación bilineal no conserva exactamente la integral de un flujo. \code{scaling/remap.py}
+construye la matriz de áreas de solapamiento exactas $A_{ts}$ entre cada celda $s$ del producto
+(bordes densificados y proyectados al CRS del destino) y cada celda $t$ del destino, con
+$a_t = \sum_s A_{ts}$ el área cubierta de $t$ y $c_s = \sum_t A_{ts}$ el área de $s$ dentro del
+destino. Sobre esa matriz hay tres métodos (\code{precipitation_remap}):
+\begin{description}
+  \item[\code{bilinear} (por defecto)] la interpolación horizontal, suave.
+  \item[\code{conservative}] promedio ponderado por área, constante por tramos:
+    \begin{equation}
+      P_t = \frac{1}{a_t}\sum_s A_{ts}\,P_s .
+      \label{eq:conservativo}
+    \end{equation}
+  \item[\code{bilinear_conserving}] la bilineal $b_t$ reescalada por un factor por celda del producto
+    (su valor sobre la media bilineal en ella); una celda del destino que cae sobre varias toma la media
+    de sus factores ponderada por área:
+    \begin{equation}
+      \bar b_s = \frac{1}{c_s}\sum_t A_{ts}\,b_t,\qquad
+      \kappa_s = \frac{P_s}{\bar b_s},\qquad
+      P_t = b_t\,\frac{1}{a_t}\sum_s A_{ts}\,\kappa_s .
+      \label{eq:bilconserv}
+    \end{equation}
+    La masa sobre el área cubierta se conserva exacta
+    ($\sum_t a_t P_t = \sum_s \kappa_s \sum_t A_{ts} b_t = \sum_s c_s P_s$), pero la media sobre cada
+    celda del producto solo aproximadamente, porque las celdas de borde mezclan factores. Donde una
+    celda tiene precipitación pero su media bilineal es cero, las celdas que toca vuelven al método
+    conservativo, y la fracción queda en la procedencia.
+\end{description}
+En toda grilla de destino se registra la razón de masa (destino sobre producto, antes de cualquier
+gradiente, ambas integradas sobre la parte del destino que el producto cubre) y las celdas que quedan
+parcialmente fuera del producto:
+\begin{equation}
+  \text{\code{mass_ratio}} = \frac{\sum_t a_t\,P_t}{\sum_s c_s\,P_s}.
+  \label{eq:masa}
+\end{equation}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Métodos de remapeo con datos reales: HRES-MBCn, julio de 2020, cabecera de El Yeso a 200~m \mC.}
+\label{tab:remapeo}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Método & P en el destino & Razón de masa & Rango por celda & Salto máx. entre vecinas \\
+\midrule
+Producto (referencia) & 159,21 mm & 1 & & \\
+\code{bilinear} & 158,89 mm & 0,9980 & 141--180 mm & 1,2 mm \\
+\code{conservative} & 159,21 mm & 1,0000 & 146--180 mm & 34,1 mm \\
+\code{bilinear_conserving} & 159,21 mm & 1,0000 & 137--197 mm & 16,6 mm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Decisión de diseño} \mP. La bilineal queda por defecto: pierde 0,2\,\% y es suave; los
+métodos conservativos introducen saltos artificiales de 10--20\,\% en los bordes de las celdas del
+producto, que pasarían al equivalente en agua de nieve. Como la pérdida queda medida en la
+procedencia, si en otro producto o dominio la razón se aleja de 1, el registro lo muestra.
+
+\section{Viento y nubosidad}
+
+Solo se interpolan: sin un modelo de viento (WindNinja, WindMapper) no hay método fiable. MicroMet
+\citep{liston2006} ofrece una corrección por curvatura y pendiente que podría agregarse como opción.
+La velocidad se interpola directamente (interpolar las componentes la reduciría donde las direcciones
+difieren); las componentes interpoladas dan la dirección y se reescalan a esa velocidad,
+\begin{equation}
+  (u_t, v_t) = \frac{W_t}{\sqrt{u_b^2+v_b^2}}\,(u_b, v_b),
+  \label{eq:vientoescala}
+\end{equation}
+con $(u_b,v_b)$ las componentes bilineales y $W_t$ la velocidad interpolada, de modo que en la salida
+$W_t = \sqrt{u_t^2+v_t^2}$ (el validador lo comprueba). La nubosidad se interpola sin dependencia de la altura.
+
+\section{Gradiente térmico desde los niveles, para CHM}
+
+Para exportar a CHM, que aplica su propio gradiente (\code{t_lapse_rate}), se puede calcular uno por
+hora y celda desde los niveles (\code{methods.lapse_rate_from_levels}): entre los dos niveles más
+bajos \textbf{sobre} la superficie de la celda (los enterrados, que ECMWF extrapola, se saltan),
+\begin{equation}
+  \Gamma = -\frac{T_{k+1}-T_k}{z_{g,k+1}-z_{g,k}},\qquad z_{g,k} > z_{\mathrm{orog}},
+  \label{eq:lapseniveles}
+\end{equation}
+recortado a $[-0{,}005,\ 0{,}0098]$~\ensuremath{\mathrm{K\,m^{-1}}}; si no hay dos niveles sobre la superficie, 0,0065.
+Es gradiente de atmósfera libre. Con ERA5 de ARCO en El Yeso, 1--2 jul 2020, dio una media de
+0,0057~\ensuremath{\mathrm{K\,m^{-1}}} (0,0020--0,0086), sin recortes ni valores de respaldo \mC.
+
+\section{Remuestreo a otra grilla regular}
+
+\code{forkairos.regrid} lleva un resultado en \code{(lat, lon)} a otra grilla regular, por ejemplo
+la de CR2MET v2.5 (0,05°, centros en x,x25 y x,x75; \citealp{boisier2023}). \textbf{No agrega
+información}: sirve para comparar productos en la misma grilla, para preparar una corrección de sesgo
+contra CR2MET (fuera de \fk{}) o para dar a CHM más puntos de forzante. La precipitación se remapea de
+forma conservativa con el solapamiento exacto sobre la esfera, que en grillas regulares es separable
+en bandas de latitud y de longitud:
+\begin{equation}
+  W^{\varphi}_{ia} = \sin\varphi^{+}_{ia} - \sin\varphi^{-}_{ia},\qquad
+  W^{\lambda}_{jb} = \lambda^{+}_{jb} - \lambda^{-}_{jb},\qquad
+  P_{ij} = \frac{\sum_{a,b} W^{\varphi}_{ia}W^{\lambda}_{jb}\,P_{ab}}{\sum_{a} W^{\varphi}_{ia}\sum_{b}W^{\lambda}_{jb}},
+  \label{eq:regrid}
+\end{equation}
+con $\varphi^{\pm}_{ia}$ y $\lambda^{\pm}_{jb}$ los extremos del solapamiento entre la celda de destino
+$(i,j)$ y la de origen $(a,b)$. El resto, incluida \code{orog}, va bilineal, así temperatura y altura
+quedan coherentes para un modelo que escala por altura. Viento y punto de rocío se recalculan. Solo se
+cubren las celdas de destino que caen completas dentro del dominio de origen.
+
+\section{Opciones}
+
+\begin{longtable}{@{}ll>{\raggedright\arraybackslash}p{7.2cm}@{}}
+\caption{\code{ScalingOptions}: campos y valores por defecto.}\label{tab:opciones}\\
+\toprule
+Campo & Por defecto & Significado \\
+\midrule
+\endfirsthead
+\toprule
+Campo & Por defecto & Significado \\
+\midrule
+\endhead
+\code{model} & \code{"generic"} & \code{"generic"}, \code{"fsm2"}; \code{"chm"} no escala nada \\
+\code{ratio_min} & 0,0 & cociente de resolución bajo el que solo se interpola (0: desactivado) \\
+\code{relief_min_m} & 50 & $P_{90}(|\Delta z|)$ bajo el que no se corrige por altura \\
+\code{slope_min_deg} & 5 & pendiente y horizonte bajo los que no se corrige la onda corta \\
+\code{lapse_rate} & \code{"auto"} & \code{auto}, \code{pressure_levels}, \code{levels_anchored}, \code{product}, \code{local} o K/m \\
+\code{fixed_lapse_rate} & 0,0065 & K/m, usado por \code{auto} si no hay otro \\
+\code{precipitation_gradient} & \code{None} & fracción por 100 m; \code{None}: sin gradiente \\
+\code{precipitation_remap} & \code{"bilinear"} & \code{bilinear}, \code{conservative}, \code{bilinear_conserving} \\
+\code{rlds_parameterization} & \code{None} & \code{None} (error si falta) o \code{"crawford_duchon"} \\
+\code{clear_sky_emissivity} & \code{"konzelmann"} & \code{konzelmann} o \code{gubler} \\
+\code{chunk_days} & 31 & días por bloque al aplicar (el resultado se junta en memoria) \\
+\bottomrule
+\end{longtable}
+
+\section{Lo que el escalamiento no resuelve}
+
+En las nevadas de verano, el forzante HRES-MBCn pone la cota de nieve $\sim$1000~m más alta que
+Sentinel-2 y faltan eventos completos (H-32 de SnowDA7). Un escalamiento por elevación
+\emph{reparte} la temperatura de la celda con un gradiente; no corrige una celda demasiado cálida
+durante la tormenta ni crea precipitación que el producto no tiene. Eso es sesgo del producto, que se
+trata con corrección contra estaciones o con perturbación en la asimilación, y conviene decirlo así
+para no atribuirle al escalamiento más de lo que hace.
+
+\section{Qué se reproduce y qué se adapta}
+\label{sec:modular}
+
+El escalamiento es un \textbf{esquema modular}: cada variable usa un método publicado o una
+adaptación declarada, y se puede cambiar por separado. No es una implementación de TopoSCALE, aunque
+toma de él varias piezas. La tabla~\ref{tab:modular} dice qué se reproduce tal cual y qué se cambió.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Procedencia de cada método del escalamiento.}
+\label{tab:modular}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright}p{4.2cm}X@{}}
+\toprule
+Pieza & Fuente & Reproducido o adaptado \\
+\midrule
+Temperatura desde niveles & \citet{fiddes2014} & reproducida; extrapolación con gradiente acotado, propia \\
+Niveles anclados & propia & variante, ec.~\eqref{eq:anclada} \\
+Humedad desde niveles & \citet{fiddes2014} interpola HR & adaptada: interpola $\ln e$, sobre agua \\
+Presión & hipsométrica estándar & reproducida, con temperatura seca \\
+Geometría solar & \citet{spencer1971}, \citet{iqbal1983} & reproducida \\
+Directa y difusa & \citet{erbs1982} & reproducida; sol bajo 2° a difusa, propio \\
+Onda corta en ladera & corrección de incidencia y sombra estándar & adaptada a subintervalos \\
+Cielo visible & \citet{dozier1990} & reproducido, cielo isótropo \\
+Onda larga con altura & \citet{fiddes2014} & adaptada: emisión del terreno a $T$ del aire \\
+Onda larga sin producto & \citet{crawford1999}, \citet{allen1998} & adaptada: nubosidad diaria \\
+Precipitación & \code{p_lapse} de CHM & reproducida, opcional \\
+Remapeo conservativo & áreas de solapamiento exactas & propio, ecs.~\eqref{eq:conservativo}--\eqref{eq:bilconserv} \\
+Viento & interpolación & propio, ec.~\eqref{eq:vientoescala} \\
+\bottomrule
+\end{tabularx}
+\end{table}

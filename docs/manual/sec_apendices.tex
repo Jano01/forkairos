@@ -1,0 +1,178 @@
+% ======================================================================
+\chapter{Símbolos y constantes}
+\label{ap:simbolos}
+
+\begin{longtable}{@{}l>{\raggedright}p{8.6cm}>{\raggedright\arraybackslash}p{4.2cm}@{}}
+\caption{Símbolos usados en las ecuaciones.}\\
+\toprule
+Símbolo & Significado & Unidad o valor \\
+\midrule
+\endfirsthead
+\toprule
+Símbolo & Significado & Unidad o valor \\
+\midrule
+\endhead
+$T$, $T_s$, $T_t$ & temperatura del aire; en el producto; en el destino & K \\
+$T_d$ & temperatura de punto de rocío & K \\
+$z_s$, $z_t$ & altura del producto interpolada al destino; altura del destino & m \\
+$z_g$ & altura geopotencial de un nivel de presión & m \\
+$\Gamma$ & gradiente térmico (positivo si enfría con la altura) & \ensuremath{\mathrm{K\,m^{-1}}} \\
+$p$, $p_s$, $p_t$ & presión superficial & Pa \\
+$e$, $e_s$ & presión de vapor; de saturación & Pa \\
+$q$ & humedad específica & \ensuremath{\mathrm{kg\,kg^{-1}}} \\
+$\mathrm{HR}$ & humedad relativa & \% \\
+$R_s$ & onda corta descendente en el producto & \ensuremath{\mathrm{W\,m^{-2}}} \\
+$S_{\mathrm{TOA}}$ & irradiancia media en el tope de la atmósfera, plano horizontal & \ensuremath{\mathrm{W\,m^{-2}}} \\
+$k_t$ & índice de claridad & -- \\
+$f_d$ & fracción difusa & -- \\
+$B_h$, $D_h$ & directa y difusa sobre un plano horizontal & \ensuremath{\mathrm{W\,m^{-2}}} \\
+$\theta_z$, $\phi_\odot$ & cenit y acimut solar (desde el norte, horario) & rad \\
+$\theta_i$ & ángulo de incidencia sobre la ladera & rad \\
+$\delta$, $\omega$ & declinación; ángulo horario & rad \\
+$E_0$, $E_t$ & factor de excentricidad; ecuación del tiempo & --; min \\
+$\beta$, $\alpha$ & pendiente; orientación (desde el norte, horario) & rad \\
+$h(\phi)$ & ángulo del horizonte en la dirección $\phi$ & rad \\
+$V$ & factor de cielo visible & 0--1 \\
+$L$ & onda larga descendente & \ensuremath{\mathrm{W\,m^{-2}}} \\
+$\varepsilon$, $\varepsilon_{cs}$ & emisividad atmosférica; de cielo despejado & -- \\
+$c$ & fracción de nubosidad (Crawford--Duchon) & 0--1 \\
+$P$ & precipitación & \ensuremath{\mathrm{kg\,m^{-2}\,s^{-1}}} \\
+$A_{ts}$ & área de solapamiento entre la celda $t$ del destino y $s$ del producto & m² \\
+$r$ & cociente de resolución producto/destino & -- \\
+\midrule
+$g_0$ & gravedad estándar & 9,80665~\ensuremath{\mathrm{m\,s^{-2}}} \\
+$R_d$ & constante de los gases del aire seco & 287,05~\ensuremath{\mathrm{J\,kg^{-1}\,K^{-1}}} \\
+$\varepsilon_{v}$ & $R_d/R_v$ & 0,621981 \\
+$\sigma$ & constante de Stefan--Boltzmann & $5{,}670374\times10^{-8}$~\ensuremath{\mathrm{W\,m^{-2}\,K^{-4}}} \\
+$S_0$ & constante solar \citep{kopp2011} & 1361~\ensuremath{\mathrm{W\,m^{-2}}} \\
+$\rho_w$ & densidad del agua (de m de agua a \ensuremath{\mathrm{kg\,m^{-2}}}) & 1000~\ensuremath{\mathrm{kg\,m^{-3}}} \\
+$T_0$ & cero Celsius & 273,15~K \\
+\bottomrule
+\end{longtable}
+
+% ======================================================================
+\chapter{Conversiones de unidades}
+\label{ap:unidades}
+
+\code{units.to_canonical(da, units, interval_s)} convierte con una tabla explícita, no con una
+biblioteca de unidades, para que cada adaptador declare lo que supone. Una unidad desconocida es un
+error.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Unidades de entrada reconocidas.}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{5.2cm}>{\raggedright}p{3.2cm}X@{}}
+\toprule
+Unidad de entrada & Conversión & Uso \\
+\midrule
+\code{K} / \code{degC}, \code{C}, \texttt{°C} & $\times1$ / $+273{,}15$ & temperatura \\
+\code{Pa} / \code{hPa} / \code{kPa} & $\times1$ / $\times100$ / $\times1000$ & presión \\
+\code{m s-1}, \code{m/s} / \code{km h-1}, \code{km/h} & $\times1$ / $\div3{,}6$ & viento \\
+\code{W m-2} & $\times1$ & radiación media \\
+\code{kg m-2 s-1}, \code{mm s-1} & $\times1$ & precipitación como flujo \\
+\code{mm h-1}, \code{mm/h}, \code{mm/hr} / \code{mm d-1}, \code{mm/day} & $\div3600$ / $\div86\,400$ & tasas de precipitación \\
+\texttt{\%}, \code{1}, \code{0-1} & $\times1$ & humedad, nubosidad \\
+\code{K m-1}, \code{C/m}, \code{degC m-1} / \code{K km-1} & $\times1$ / $\times10^{-3}$ & gradiente térmico \\
+\code{degree}, \code{degrees}, \texttt{°}; \code{m} & $\times1$ & dirección; altura \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Acumulados: necesitan \code{interval_s}, la duración del intervalo $\Delta t$ (ec.~\ref{eq:acumulado})}} \\
+\code{m}, \code{m of water equivalent} & $\times\rho_w/\Delta t$ & precipitación, nieve (ERA5, HRES) \\
+\code{mm}, \code{kg m-2} & $\div\Delta t$ & precipitación \\
+\code{J m-2} & $\div\Delta t$ & radiación acumulada \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+La nubosidad se guarda como fracción (unidad \code{1}). Un producto que la entregue en porcentaje
+(Open-Meteo) la divide por 100 en su adaptador, antes de esta tabla.
+
+% ======================================================================
+\chapter{Ejemplo de procedencia}
+\label{ap:procedencia}
+
+Extracto de la procedencia de la exportación a MuSA del trabajo HRES 0,1° de El Yeso (20--21 dic 2026),
+tal como la escribe \fk{}. Se acortaron las rutas y la lista de insumos, y se omitieron las decisiones
+de viento (todas \code{interpolation}). Es \textbf{anterior} a los cambios del 29-dic-2026: hoy el
+registro trae además \code{format_version}, \code{forkairos_git} (commit, archivos cambiados y
+SHA-256 del diff), \code{platform}, \code{dependencies} con las versiones, \code{sha256} junto a cada
+\code{md5}, \code{ratio_min} 0, y en \code{tas} y \code{hurs} las fracciones extrapoladas bajo y
+sobre los niveles y la distancia máxima, con una nota de advertencia si se extrapola más del 10\,\%.
+
+\begin{lstlisting}[style=sh]
+{
+ "forkairos_version": "0.2.0.dev0",
+ "forkairos_commit": "d1c64afa25ec824b5a33b585410dc2d1c97101a8+dirty",
+ "created_utc": "2026-12-29T13:01:54+00:00",
+ "python": "3.12.7",
+ "product": "ECMWF IFS HRES forecast (ECMWF Open Data, CC BY 4.0)",
+ "inputs": [
+  {"path": ".../.cache_ecmwf_open/
+            eod_0p1_2026-12-20_-0033.40_-0070.30_-0033.80_-0069.80_0c09d897.nc",
+   "md5": "12d4d35f1bbf781363f0b9971aff699b"},
+  ...
+ ],
+ "config": {
+  "adapter": "ecmwf_open", "resolution": "0p1",
+  "start": "2026-12-20", "end": "2026-12-21",
+  "runs_utc": [0, 12], "steps_h": [3, 6, 9, 12],
+  "mirror": "https://storage.googleapis.com/ecmwf-open-data",
+  "scaling_options": {"model": "fsm2", "ratio_min": 2.0, "relief_min_m": 50.0,
+   "slope_min_deg": 5.0, "lapse_rate": "auto", "fixed_lapse_rate": 0.0065,
+   "precipitation_gradient": null, "precipitation_remap": "bilinear",
+   "rlds_parameterization": null, "clear_sky_emissivity": "konzelmann", "chunk_days": 31},
+  "scaling_diagnostics": {"source_spacing_m": 10148.2, "target_spacing_m": 500.0,
+   "spacing_ratio": 20.3, "dz_median_m": 465.5, "dz_p90_m": 943.3, "dz_max_m": 1430.7,
+   "slope_median_deg": 20.6, "horizon_max_deg": 50.9},
+  "target": {"kind": "grid", "crs": "EPSG:32719", "dem": ".../dem/dem_cop90.tif",
+   "resolution_m": 500.0, "horizon_buffer_m": 5000.0, "n_azimuth": 16},
+  "writer": {"format": "musa", "freq": "MS", "prefix": "forcing", "dtype": "float32",
+   "variables": {"rsds": "SW", "rlds": "LW", "pr": "PRECC", "tas": "TEMP",
+                 "hurs": "RH", "sfcWind": "UA", "ps": "PRESS"},
+   "press": "PRESS", "dem_path": ".../DEM/DEM.nc",
+   "date_ini": "2026-12-20 03:00", "date_end": "2026-12-22 00:00",
+   "files": [{"path": "forcing_2026-12-20.nc", "md5": "ea8eccfb9343ecd84bc65a80f15e24fd"}]}
+ },
+ "scaling": [
+  {"variable": "tas", "method": "pressure_levels",
+   "reason": "needed: p90 |dz| = 943.3 m; possible: free-atmosphere temperature from pressure
+              levels at the target altitude (TopoSCALE); misses surface inversions and the
+              boundary layer",
+   "parameters": {"levels_hPa": [700.0, 600.0, 500.0], "extrapolated_fraction": 0.359625}},
+  {"variable": "ps", "method": "hypsometric",
+   "reason": "needed: follows the altitude difference; possible: tas and ps available"},
+  {"variable": "hurs", "method": "pressure_levels",
+   "reason": "needed: relative humidity changes with altitude; taken from the pressure levels
+              at the target altitude"},
+  {"variable": "tdps", "method": "derived", "reason": "recomputed at the target from tas and hurs"},
+  {"variable": "rsds", "method": "terrain",
+   "reason": "needed: median slope 20.6 deg, horizons up to 50.9 deg; Erbs diffuse split,
+              incidence angle, horizon shading, sky view factor"},
+  {"variable": "rlds", "method": "elevation_emissivity",
+   "reason": "needed: altitude changes T and humidity; clear-sky emissivity recomputed and sky
+              view factor, cloud part kept",
+   "parameters": {"clear_sky_emissivity": "konzelmann", "a_b_m": [0.23, 0.484, 8.0]}},
+  {"variable": "pr", "method": "interpolation",
+   "reason": "no reliable altitude dependence by default (SnowDA7 H-29); bilinear ...",
+   "parameters": {"remap": "bilinear", "target_cells_partly_outside_source": 0,
+                  "mass_ratio": 1.000238}},
+  ...
+ ],
+ "notes": [
+  "HRES forecast, not a reanalysis: runs of 00 and 12 UTC, lead times 3-12 h, stitched",
+  "Time step 3 h: fluxes are means over the 3 hours ending at the time stamp
+   (accumulations differenced within each run)",
+  "Day D covers D 03:00 to D+1 00:00 UTC (first time 2026-12-20 03:00:00)",
+  "Model altitude (orog) from the run of 2026-12-20 00:00:00 (geopotential at step 0 / g0)",
+  "Pressure levels from ECMWF Open Data (ta, hur from r, zg from gh in gpm)",
+  "MuSA mask: 2490 of 2622 cells have their centre in the basin (nc_maks_path);
+   the forcing covers the whole box",
+  "MuSA config: date_ini/date_end must equal the writer's date_ini/date_end, and dt = 10800"
+ ]
+}
+\end{lstlisting}
+
+Con este registro se sabe qué se hizo sin volver a correr nada: qué archivos entraron (con sus sumas),
+con qué versión del código y de las dependencias, con qué opciones, qué decidió el escalamiento para
+cada variable y por qué, y qué debe ponerse en la configuración del modelo. Para reproducir la corrida
+hace falta además el código exacto: con un commit limpio basta; con \code{+dirty}, el registro solo
+permite reconocer el estado (por el SHA-256 del diff), no rehacerlo.

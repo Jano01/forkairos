@@ -82,10 +82,24 @@ def test_downscale_with_levels():
     out, prov = downscale(ds, points(z))
     expected = 275.0 - GAMMA * (np.array(z) - 3000.0)
     assert np.allclose(out["tas"].isel(time=0).values, expected)
-    assert np.allclose(out["hurs"].isel(time=0).values, np.minimum(50 + np.array(z) / 100, 100))
+    # humidity: the vapour pressure of the levels, interpolated as its log, over the target saturation
+    from forkairos.units import saturation_vapour_pressure as es
+    zl = np.array(list(LEVELS.values()))
+    tl = 275.0 - GAMMA * (zl - 3000.0)
+    le = np.log((50 + zl / 100) / 100 * es(tl))
+    zz = np.array(z)
+    k = np.clip(np.searchsorted(zl, zz, side="right") - 1, 0, len(zl) - 2)
+    le_t = le[k] + (zz - zl[k]) / (zl[k + 1] - zl[k]) * (le[k + 1] - le[k])
+    rh = np.minimum(100 * np.exp(le_t) / es(expected), 100)
+    assert np.allclose(out["hurs"].isel(time=0).values, rh)
+    assert out["hurs"].isel(time=0).values[0] == pytest.approx(80.0)        # on a level: unchanged
     assert "ta" not in out and "plev" not in out.dims
     d = {d.variable: d for d in prov.scaling}["tas"]
     assert d.parameters["extrapolated_fraction"] == pytest.approx(1 / 3)
+    assert d.parameters["extrapolated_above_fraction"] == pytest.approx(1 / 3)
+    assert d.parameters["extrapolated_below_fraction"] == 0.0
+    assert d.parameters["extrapolation_max_m"] == pytest.approx(700.0)
+    assert any("33 % of the target temperatures were extrapolated" in n for n in prov.notes)
     assert validate(out).ok
 
 

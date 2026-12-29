@@ -17,12 +17,54 @@ from pathlib import Path
 from typing import Any
 
 
-def md5(path: str | Path, chunk: int = 1 << 20) -> str:
-    h = hashlib.md5()
+def checksums(path: str | Path, chunk: int = 1 << 20) -> dict[str, str]:
+    """MD5 (kept for continuity) and SHA-256 of a file, in one pass."""
+    m, s = hashlib.md5(), hashlib.sha256()
     with open(path, "rb") as f:
         while block := f.read(chunk):
-            h.update(block)
-    return h.hexdigest()
+            m.update(block)
+            s.update(block)
+    return {"md5": m.hexdigest(), "sha256": s.hexdigest()}
+
+
+def md5(path: str | Path, chunk: int = 1 << 20) -> str:
+    return checksums(path, chunk)["md5"]
+
+
+# packages whose version can change a result; recorded when installed
+DEPENDENCIES = ("numpy", "pandas", "xarray", "scipy", "netCDF4", "h5netcdf", "rasterio", "pyproj", "shapely",
+                "geopandas", "numcodecs", "eccodes", "cdsapi", "requests", "pyyaml", "streamlit")
+
+
+def _dependencies() -> dict[str, str]:
+    from importlib import metadata
+    out = {}
+    for name in DEPENDENCIES:
+        try:
+            out[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            pass
+    return out
+
+
+def _git_state() -> dict[str, Any]:
+    """Commit of the forkairos source tree and, if it has local changes, which files and
+    a SHA-256 of the diff (the changes are not stored, but a run can be matched to them)."""
+    here = Path(__file__).resolve().parent
+    run = lambda *a: subprocess.run(["git", "-C", str(here), *a], capture_output=True, text=True, timeout=5)
+    try:
+        head = run("rev-parse", "HEAD")
+        if head.returncode != 0:
+            return {}
+        changed = [l[3:] for l in run("status", "--porcelain", "--", ".").stdout.splitlines() if l.strip()]
+        out: dict[str, Any] = {"commit": head.stdout.strip(), "dirty": bool(changed)}
+        if changed:
+            diff = run("diff", "HEAD", "--", ".").stdout
+            out["changed_files"] = changed
+            out["diff_sha256"] = hashlib.sha256(diff.encode("utf-8")).hexdigest()
+        return out
+    except (OSError, subprocess.SubprocessError):
+        return {}
 
 
 def _git_commit() -> str | None:
@@ -59,17 +101,23 @@ class Provenance:
 
     def add_input(self, path: str | Path | None = None, request: dict | None = None) -> None:
         if path is not None:
-            self.inputs.append({"path": str(path), "md5": md5(path)})
+            self.inputs.append({"path": str(path), **checksums(path)})
         if request is not None:
             self.inputs.append({"request": json.dumps(request, sort_keys=True, default=str)})
 
     def to_dict(self) -> dict[str, Any]:
         from forkairos import __version__
+        from forkairos.schema import FORMAT_VERSION
+        git = _git_state()
         return {
             "forkairos_version": __version__,
             "forkairos_commit": _git_commit(),
+            "forkairos_git": git,
+            "format_version": FORMAT_VERSION,
             "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "python": platform.python_version(),
+            "platform": platform.platform(),
+            "dependencies": _dependencies(),
             **asdict(self),
         }
 
@@ -78,7 +126,7 @@ class Provenance:
         output = Path(output)
         record = self.to_dict()
         if output.is_file():
-            record["output"] = {"path": str(output), "md5": md5(output)}
+            record["output"] = {"path": str(output), **checksums(output)}
         path = output.with_name(output.name + ".json")
         path.write_text(json.dumps(record, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
         return path

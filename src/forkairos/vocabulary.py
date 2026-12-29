@@ -50,7 +50,7 @@ _VARS = [
              "Near-surface dew point temperature", (173.0, 323.0),
              aliases=("dewpoint_2m",)),
     Variable("hurs", "relative_humidity", "%",
-             "Near-surface relative humidity", (0.0, 105.0),
+             "Near-surface relative humidity, over liquid water", (0.0, 105.0),
              aliases=("relative_humidity_2m",)),
     Variable("huss", "specific_humidity", "1",
              "Near-surface specific humidity", (0.0, 0.05)),
@@ -91,10 +91,11 @@ _VARS = [
     Variable("ta", "air_temperature", "K",
              "Air temperature on pressure levels", (173.0, 333.0)),
     Variable("hur", "relative_humidity", "%",
-             # Upper bound 160, not 105: ERA5 reports supersaturation over ice (up to ~123 %
-             # at 500-700 hPa over the Andes in July 2020, checked on the CDS file 23-dic-2026);
-             # the scaling clips the derived hurs to 100.
-             "Relative humidity on pressure levels", (0.0, 160.0)),
+             # Over liquid water, like hurs: the adapters convert ECMWF's mixed-phase values
+             # (units.relative_humidity_mixed_to_water). Upper bound 160, not 105: ERA5 reports
+             # supersaturation over ice (up to ~123 % at 500-700 hPa over the Andes in July 2020,
+             # checked on the CDS file 23-dic-2026); the scaling clips the derived hurs to 100.
+             "Relative humidity on pressure levels, over liquid water", (0.0, 160.0)),
     Variable("zg", "geopotential_height", "m",
              "Geopotential height of pressure levels", (-1000.0, 20000.0)),
     Variable("orog", "surface_altitude", "m",

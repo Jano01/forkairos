@@ -1,0 +1,139 @@
+% ======================================================================
+\chapter{Limitaciones, evaluación y pendientes}
+\label{cap:limites}
+
+\section{Lo que \fk{} no hace}
+
+\begin{itemize}
+  \item \textbf{No corrige sesgo.} Reparte en la vertical lo que el producto entrega. Una celda
+        demasiado cálida durante una tormenta, o una precipitación que falta, siguen ahí después del
+        escalamiento (H-32 de SnowDA7).
+  \item \textbf{No representa la capa límite.} TopoSCALE usa temperatura de atmósfera libre: sin
+        inversiones de superficie ni enfriamiento nocturno local.
+  \item \textbf{No escala viento ni precipitación por defecto.} No hay método fiable sin un modelo de
+        viento ni un gradiente de precipitación fiable en los Andes.
+  \item \textbf{No modela la radiación reflejada por el terreno} ni una difusa anisótropa.
+  \item \textbf{No desagrega en el tiempo.} HRES por Open Data entrega 3~h; no se pasa a 1~h.
+  \item \textbf{No lee ERA5-Land del CDS} ni CR2MET como forzante (CR2MET es diario).
+  \item \textbf{No reparte a mallas no estructuradas} (triángulos de CHM, unidades de respuesta): CHM lo
+        hace por su cuenta; para unidades, EASYMORE es una opción externa.
+\end{itemize}
+
+\section{Niveles de evaluación}
+
+Conviene separar cuatro niveles, y llamar \emph{verificación} a los tres primeros y
+\emph{validación} solo al cuarto:
+\begin{enumerate}
+  \item \textbf{Verificación del código}: pruebas automáticas con casos de solución conocida (cielo
+        visible de un plano, factor de la directa en terreno plano, conservación de masa, viento
+        coherente, convención de tiempo). Hecho: 190 pruebas \mC.
+  \item \textbf{Verificación entre implementaciones}: el mismo cálculo por dos caminos (ARCO frente al
+        CDS; \fk{} frente a TopoPyScale). Hecho en parte: ARCO--CDS sí, TopoPyScale no.
+  \item \textbf{Plausibilidad con datos reales}: que el resultado se comporte como se espera (laderas
+        norte más soleadas, masa conservada, gradientes en rangos conocidos). Hecho en El Yeso
+        (tabla~\ref{tab:validacion}).
+  \item \textbf{Validación contra observaciones independientes}: estaciones meteorológicas y de
+        nieve, y el efecto en la nieve simulada. \textbf{No hecho}.
+\end{enumerate}
+
+\section{Verificación hecha}
+
+\begin{longtable}{@{}>{\raggedright}p{4.3cm}>{\raggedright\arraybackslash}p{11.2cm}@{}}
+\caption{Comprobaciones con datos reales (todas en la cabecera de El Yeso salvo indicación) \mC.
+Las de TopoSCALE, onda corta y exportación son anteriores a los cambios de método del 29-dic-2026 y
+hay que repetirlas.}\label{tab:validacion}\\
+\toprule
+Qué & Resultado \\
+\midrule
+\endfirsthead
+\toprule
+Qué & Resultado \\
+\midrule
+\endhead
+ARCO frente al CDS, superficie & 10 campos y orografía iguales a la precisión de empaquetado (diferencia relativa $\le5\times10^{-4}$), incluida la hora de los acumulados \\
+ARCO frente al CDS, niveles & \code{ta}, \code{zg} iguales; \code{hurs} escalada: $-1{,}3$ puntos de media y p99 de 11 tras la corrección bajo la superficie \\
+HRES Open Data frente a ERA5 & radiación alineada en el mismo intervalo; diferencias según la topografía de cada modelo \\
+Conservación de la precipitación & bilineal 0,9980; conservativos 1,0000 (tabla~\ref{tab:remapeo}) \\
+TopoSCALE frente a gradiente fijo & $+1{,}5$~K de media; gradiente efectivo 6,7~K/km \\
+Onda corta sobre terreno & 149 / 96 / 56~\ensuremath{\mathrm{W\,m^{-2}}} en laderas norte / plano / sur \\
+Emisividad Gubler frente a Konzelmann & onda larga $-4{,}4$\,\% \\
+DEM entre productos & NASADEM y AW3D30 frente a GLO-30: 6,4~m de error medio absoluto \\
+Exportación a MuSA & 57~$\times$~46 celdas de 500~m, 2490 en la cuenca, 2,4~s \\
+Cadena con la app & DEM GLO-90, HRES 0,1°, TopoSCALE con niveles, radiación con terreno y escritura MuSA, por el runner de la app \\
+\bottomrule
+\end{longtable}
+
+\paragraph{Lo que falta validar.} No hay todavía una comparación sistemática con estaciones (las
+alturas de nieve de \citealp{caro2026} y las estaciones meteorológicas de las cuencas), ni la
+comparación cruzada con TopoPyScale \citep{filhol2023} en el mismo dominio. Son las dos que más pesan
+antes de usar el escalamiento en un artículo.
+
+\section{Diseño de experimentos propuesto}
+\label{sec:experimentos}
+
+Propuesta \mP{} ordenada a partir de la revisión externa del 29-dic-2026: agregar una pieza del
+escalamiento por vez, con el mismo producto, dominio, período y modelo de nieve, para atribuir a cada
+una su efecto.
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Experimento & Qué cambia respecto del anterior \\
+\midrule
+E0 & sin escalar: solo interpolación horizontal (referencia) \\
+E1 & temperatura con gradiente fijo de 6,5~K/km, presión hipsométrica, humedad con $q$ constante \\
+E2 & temperatura y humedad desde niveles de presión (atmósfera libre) \\
+E3 & niveles anclados a la superficie, ec.~\eqref{eq:anclada}, en vez de E2 \\
+E4 & + onda corta sobre terreno (incidencia, sombra, cielo visible) \\
+E5 & + onda larga ajustada por altura y cielo visible \\
+E6 & + remapeo de precipitación que conserva la masa (y, aparte, con gradiente) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Cada experimento se evalúa en el nivel 4: temperatura y humedad contra estaciones, y altura de nieve
+simulada con FSM2 (MuSA, sin asimilar) contra \citet{caro2026}, con sesgo, RMSE y fechas de inicio y
+fin de la nieve. La diferencia E2--E3 dice cuánto pesa la capa límite; E3--E4, la radiación.
+
+\section{Hipótesis abiertas}
+
+\begin{description}
+  \item[\mH{} Humedad muy baja en cumbres.] En la exportación a MuSA de HRES 0,1° en El Yeso, el
+    0,01\,\% de los valores de humedad relativa quedó bajo 1\,\%, en cumbres sobre 5000~m. La
+    procedencia de esa corrida dice que el 36\,\% de los valores de temperatura del destino se
+    extrapoló fuera de los niveles pedidos (700/600/500~hPa). Falta ver si la humedad baja viene de esa
+    extrapolación; pedir más niveles (400~hPa arriba, 850 o 925 abajo) acotaría la extrapolación.
+    Desde el 29-dic-2026 la humedad se interpola en $\ln e$ y el gradiente extrapolado se acota, lo que
+    puede cambiar el resultado: hay que repetir la exportación.
+  \item[\mH{} Corridas de 06 y 18 UTC.] Cuánto cambia una serie de HRES al incluir esas corridas
+    (plazos más cortos).
+  \item[\mH{} Rótulo de tiempo de HRES-MBCn.] Se supone que la precipitación del archivo de Courard es
+    del intervalo que termina en la etiqueta; no está documentado.
+  \item[\mH{} DEM elipsoidal del ejemplo.] El DEM de 200~m de un ejemplo anterior parece estar en alturas
+    elipsoidales (33--38~m sobre los cuatro productos); falta saber de dónde venía \mT.
+  \item[\mH{} Diferencias de humedad en niveles con el CDS.] Se atribuyen a que el CDS interpola la
+    humedad relativa y \fk{} la deriva de la específica.
+\end{description}
+
+\section{Pendientes}
+
+\begin{enumerate}
+  \item Mataquito de punta a punta (DEM, ERA5, CR2MET, exportación).
+  \item Correr CHM y MuSA con forzantes exportados por \fk{} (en el clúster, con confirmación previa).
+  \item Comparación cruzada con TopoPyScale (T, onda corta, onda larga).
+  \item Adaptador de ERA5-Land del CDS (cuidado: ERA5-Land acumula desde las 00 UTC).
+  \item Desagregación de 3~h a 1~h (opcional, para modelos que exijan paso horario).
+  \item Archivos de observación para MuSA desde las alturas de nieve de \citet{caro2026}.
+  \item Validación contra estaciones en las cuencas nuevas.
+  \item Revisar la cola de humedad baja (\mH{} arriba).
+  \item Considerar MSWX o MERRA-2 como fuentes adicionales (licencias y variables por confirmar \mT).
+  \item Repetir las pruebas con datos reales con los métodos del 29-dic-2026.
+  \item Escribir el resultado bloque a bloque, para no juntar todo en memoria (\code{chunk_days}).
+  \item Umbrales por variable y estado de transformación por variable; CHM por variable, no todo o nada.
+  \item Sensibilidad del horizonte y del cielo visible a 16, 32 y 72 acimutes.
+  \item Pasar los archivos por un verificador de CF y agregar \code{time_bounds}, \code{grid_mapping}
+        y \code{height}.
+  \item Guiones que reproduzcan cada figura y tabla de este manual desde los datos.
+  \item Separar este documento en un manual de usuario y una descripción de métodos.
+  \item Publicación: primero un artículo de software corto (JOSS), y la evaluación de métodos (los
+        experimentos E0--E6) después, en una revista como GMD. Idea de la revisión externa, por decidir
+        por el autor \mP.
+\end{enumerate}

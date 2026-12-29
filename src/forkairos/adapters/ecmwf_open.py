@@ -48,7 +48,7 @@ from forkairos import schema
 from forkairos.adapters import base
 from forkairos.domain import Domain
 from forkairos.provenance import Provenance
-from forkairos.units import to_canonical
+from forkairos.units import relative_humidity_mixed_to_water, to_canonical
 
 log = logging.getLogger(__name__)
 
@@ -419,6 +419,10 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
     ]
     if requests[0].body.get("levels"):
         prov.notes.append("Pressure levels from ECMWF Open Data (ta, hur from r, zg from gh in gpm)")
+        if "hur" in out and "ta" in out:
+            out["hur"] = relative_humidity_mixed_to_water(out["hur"], out["ta"])
+            prov.notes.append("hur converted from ECMWF's mixed-phase relative humidity to relative humidity "
+                              "over liquid water (same vapour pressure), the convention of hurs")
     out = base.clip_small_negatives(out, prov)
     out = base.complete_derived(out)
     out = base.order_dims(out)

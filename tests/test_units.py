@@ -58,3 +58,13 @@ def test_humidity_round_trip():
 def test_saturation_at_dewpoint_equal_temperature():
     t = da(280.0)
     assert float(units.relative_humidity_from_dewpoint(t, t)) == pytest.approx(100.0)
+
+
+def test_mixed_phase_relative_humidity_to_water():
+    from forkairos.units import ifs_saturation, relative_humidity_mixed_to_water
+    # above 0 C the mixed phase is water: unchanged
+    assert float(relative_humidity_mixed_to_water(np.array(70.0), np.array(283.15))) == pytest.approx(70.0)
+    # at -20 C saturation over ice is ~82 % of that over water (almost all ice in the IFS blend)
+    rh = float(relative_humidity_mixed_to_water(np.array(100.0), np.array(253.15)))
+    assert 80.0 < rh < 84.0
+    assert float(ifs_saturation(np.array(240.0), "mixed")) == pytest.approx(float(ifs_saturation(np.array(240.0), "ice")))

@@ -38,7 +38,9 @@ def test_conservative_conserves_mass(grid):
     assert np.allclose(remap.mass(out, ov), remap.source_mass(ds["pr"], ov), rtol=1e-10)
 
 
-def test_bilinear_conserving_conserves_mass_and_cell_means(grid):
+def test_bilinear_conserving_conserves_the_total_mass(grid):
+    """The integral over the target is kept; the mean of each source cell is not, in general:
+    a target cell straddling two source cells mixes their factors."""
     ds = src_field()
     ov = remap.overlap(ds, grid)
     bil = _to_target(ds["pr"], grid)

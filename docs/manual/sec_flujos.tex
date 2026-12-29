@@ -1,0 +1,136 @@
+% ======================================================================
+\chapter{Pasos sugeridos según el objetivo}
+\label{cap:flujos}
+
+Este capítulo propone recorridos \mP{}: no son los únicos posibles, y cada uno debe adaptarse a la
+pregunta. Todos empiezan igual: \textbf{definir qué se quiere comparar o simular, con qué período y en
+qué resolución}, porque eso decide el producto.
+
+\section{Elegir el producto}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Producto recomendado según el objetivo \mP.}
+\label{tab:elegir}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{4.3cm}>{\raggedright}p{3.6cm}X@{}}
+\toprule
+Objetivo & Producto & Por qué \\
+\midrule
+Simulación histórica larga (años o decenios) & ERA5 (ARCO) & Desde 1940, horario, con onda larga y niveles; sin cola. El costo es el tráfico \\
+Pocos meses con niveles, sin apuro & ERA5 (CDS) & Mismo dato, menos tráfico; la cola puede tardar horas por mes \\
+Temporadas recientes con más resolución & ECMWF HRES 0,1° (desde 21-oct-2026) o 0,25° (desde 6-mar-2024) & Pronóstico oficial a 9~km; no es reanálisis; paso de 3~h \\
+Pronóstico de los próximos días & ECMWF HRES u Open-Meteo (IFS, AIFS, GFS) & Lo único disponible hacia adelante \\
+Línea base de SPTC (2014--2023) & HRES-MBCn de Courard (\code{local}) & Ya corregido contra CR2MET; sin onda larga \\
+Prueba rápida de la cadena & Open-Meteo & Segundos; sin onda larga \\
+Corrección de sesgo o validación de P y T & CR2MET v2.5 (fuera de \fk{}) & Diario, 0,05°: referencia, no forzante horario \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Forzante MuSA para una cuenca nueva}
+\label{sec:flujo-musa}
+
+Es el caso de las cuencas nuevas elegidas por el autor el 29-dic-2026 por tener datos de altura de
+nieve \citep{caro2026}: Olivares antes junta Colorado (5706001), Maipo en San Alfonso (5704002), La
+Laguna salida embalse (4301002), Maule en Los Baños (7303000), Juncal en Juncal (5401003), Longaví en
+El Castillo (7350003), Derecho en Alcohuaz (4311001) y Renegado en Invernada (8130001), con los
+límites de CAMELS-CL.
+
+\begin{enumerate}
+  \item \textbf{Cuenca.} Extraer el polígono de CAMELS-CL v1.3 (por su código) a un GeoPackage, o
+        cargar el shapefile en la app y elegirla. Margen de 5~km (más si la cuenca es angosta y la
+        grilla del producto es gruesa: la cuenca debe quedar entre los centros de celda).
+  \item \textbf{Producto y período.} Elegir según la tabla~\ref{tab:elegir}. Para años de temporada
+        con datos de nieve (2010--2024), ERA5. Pedir niveles de presión que cubran el rango de alturas
+        de la cuenca: en los Andes centrales, 700, 600 y 500~hPa (850 queda bajo el terreno).
+  \item \textbf{DEM.} Copernicus GLO-30 (o GLO-90 en cuencas grandes como Maule en Los Baños o Maipo en
+        San Alfonso), descargado con el mismo trabajo.
+  \item \textbf{Descargar} y revisar en la app: mapa de celdas, series ponderadas por la cuenca,
+        validación del formato y procedencia.
+  \item \textbf{Resolución de MuSA.} 200--500~m. Calcular celdas por pasos de tiempo: una cuenca de
+        1000~km² a 250~m son 16\,000 celdas, y un año horario, 140 millones de valores por variable.
+  \item \textbf{Exportar a MuSA} desde la pestaña Análisis. Revisar la tabla de decisiones: con
+        relieve, \code{tas} debe salir de los niveles o del gradiente, y \code{rsds} sobre terreno.
+  \item \textbf{Configurar MuSA} con los valores que entrega la app (\code{date_ini}, \code{date_end},
+        \code{dt}, rutas) y guardar la procedencia (\code{forcing.json}) junto a la corrida.
+  \item \textbf{Observaciones.} Las alturas de nieve diarias de las estaciones del conjunto de datos de
+        \citet{caro2026} sirven para validar y, en su caso, asimilar; la preparación de esos archivos
+        de observación para MuSA está pendiente (fuera de \fk{} por ahora) \mT.
+\end{enumerate}
+\paragraph{Cuidados.} La Laguna, Maule y Maipo en San Alfonso tienen embalses grandes, lo que importa
+para el caudal pero no para el forzante. Maipo en San Alfonso incluye El Yeso, que por decisión del
+autor se trata por separado. La estación ``Laguna El Yeso'' del conjunto de datos está en Cachapoal,
+no en la cuenca de El Yeso; para El Yeso la estación clave es Laguna Negra.
+
+\section{Forzante para CHM}
+
+\begin{enumerate}
+  \item Descargar el producto con un margen que deje la cuenca entera entre los centros de celda (la
+        app avisa si no). \textbf{No escalar}: CHM lo hace.
+  \item Elegir el gradiente térmico para \code{Dist_tlapse}: desde los niveles (por hora y celda) si se
+        descargaron, si no constante (0,0065) o el del producto.
+  \item Si el producto no trae onda larga, configurar en CHM un módulo que la parametrice; si la trae,
+        recordar que \code{Longwave_from_obs} agrega su propia corrección por altura.
+  \item Con HRES (paso de 3~h), CHM toma \code{dt} = 3~h del archivo y la precipitación va en mm por
+        paso; revisar que el resto de la configuración de CHM acepte ese paso.
+  \item Opcional: remuestrear a la grilla de CR2MET para dar más puntos de forzante. No agrega
+        información.
+\end{enumerate}
+
+\section{Comparar productos en una cuenca}
+
+\begin{enumerate}
+  \item Descargar el mismo período y dominio con dos o más productos (por ejemplo ERA5 y HRES 0,25°,
+        que comparten grilla).
+  \item Llevar todos a la misma grilla con \code{regrid} (p. ej. CR2MET) o a los mismos puntos, sin
+        escalar, para comparar el dato del producto.
+  \item Luego escalar todos al mismo \code{Target} con las mismas \code{ScalingOptions}: las diferencias
+        restantes son del producto, no del método.
+  \item Comparar series ponderadas por la cuenca (app, pestaña Series) y valores mensuales. Recordar
+        que cada modelo tiene su topografía: comparar \code{orog} antes que la temperatura.
+\end{enumerate}
+
+\section{Preparar una corrección de sesgo contra CR2MET}
+
+\fk{} no corrige sesgo (decisión de diseño: si el forzante entra a una asimilación, la perturbación
+cubre parte de ese papel, y una corrección debe ser explícita y propia del estudio). Lo que sí hace:
+\begin{enumerate}
+  \item Remuestrear el producto horario a la grilla de CR2MET v2.5 (\code{regrid(ds, "cr2met")}):
+        precipitación conservativa, el resto bilineal.
+  \item Agregar a diario (temperatura máxima y mínima, precipitación diaria) con la convención de
+        intervalos del capítulo~\ref{cap:formato}.
+  \item Fuera de \fk{}: ajustar la corrección (p. ej. MBCn, \citealp{cannon2018}) y aplicarla al horario.
+  \item Volver a \fk{} con el resultado como producto \code{local}, con su especificación YAML.
+\end{enumerate}
+
+\section{Validar contra estaciones}
+
+\begin{enumerate}
+  \item Armar un \code{Target.from_points} con las coordenadas y alturas de las estaciones.
+  \item Escalar: temperatura, presión, humedad y onda larga se corrigen por altura; la onda corta solo
+        se interpola, porque un punto no tiene pendiente ni horizonte (o usar un DEM y tomar la celda
+        de la estación para incluir el terreno).
+  \item Comparar en el mismo paso y con la misma convención de tiempo: los flujos de \fk{} son medias
+        del intervalo que termina en la etiqueta.
+\end{enumerate}
+
+\section{Correr en el clúster}
+
+\begin{enumerate}
+  \item Instalar \fk{} en el entorno del clúster en una versión fijada (\S\ref{cap:instalacion}).
+  \item Descargar en el computador local o en un nodo con salida a internet (la copia ARCO y ECMWF Open
+        Data no necesitan credenciales; el CDS sí). Copiar los resultados intermedios y su procedencia.
+  \item Escalar y escribir en el clúster por bloques de tiempo (\code{chunk_days}) si la grilla es
+        grande; un archivo MuSA por mes.
+  \item Antes de lanzar corridas masivas, acordar el protocolo con quien administra el proyecto.
+\end{enumerate}
+
+\section{Pronóstico}
+
+\begin{enumerate}
+  \item ECMWF HRES por Open Data hasta la última corrida publicada (la app muestra la fecha) u
+        Open-Meteo para los días que vienen.
+  \item El mismo escalamiento y escritor que en un caso histórico.
+  \item Cambiar de producto entre histórico y pronóstico introduce un salto: conviene un período
+        común para comparar los dos.
+\end{enumerate}

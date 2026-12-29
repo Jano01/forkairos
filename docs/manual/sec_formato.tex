@@ -1,0 +1,219 @@
+% ======================================================================
+\chapter{El formato intermedio}
+\label{cap:formato}
+
+Todo adaptador devuelve un conjunto de datos en el formato intermedio, y todo paso de escalamiento y
+todo escritor lo aceptan. Es un \code{xarray.Dataset} que cumple las reglas de este capítulo
+(\code{vocabulary.py}, \code{schema.py}).
+
+\section{Estructura}
+
+\begin{itemize}
+  \item Dimensión \code{time} más una de tres disposiciones espaciales: \code{(lat, lon)} (grilla
+        geográfica regular), \code{(y, x)} (grilla proyectada, con coordenadas \code{lat} y \code{lon}
+        de dos dimensiones) o \code{point} (puntos).
+  \item Las variables de niveles de presión (\code{ta}, \code{hur}, \code{zg}) tienen además la
+        dimensión \code{plev}, en Pa.
+  \item Orden canónico de dimensiones: \code{time}, \code{plev}, espaciales.
+  \item Campo estático \code{orog}: altura de cada celda de origen, en m. \textbf{Es obligatorio}:
+        sin él no hay escalamiento por elevación posible, y \fk{} lo dice en vez de suponerla.
+  \item Atributos globales \code{Conventions = "CF-1.8"}, \code{forkairos_format = "1"} y
+        \code{product}.
+\end{itemize}
+
+\section{Vocabulario}
+
+Los nombres cortos siguen la convención de CMIP/CORDEX, así los archivos se leen con las herramientas
+climáticas habituales. Los nombres de la v0.1 (\code{temperature_2m}\ldots) se aceptan como alias.
+
+\begin{longtable}{@{}lp{5.2cm}lr@{}}
+\caption{Vocabulario canónico, unidades y rango aceptado por el validador.}
+\label{tab:vocabulario}\\
+\toprule
+Nombre & Magnitud & Unidad & Rango válido \\
+\midrule
+\endfirsthead
+\toprule
+Nombre & Magnitud & Unidad & Rango válido \\
+\midrule
+\endhead
+\code{tas} & Temperatura del aire cerca de la superficie & K & 183 a 333 \\
+\code{tdps} & Temperatura de punto de rocío & K & 173 a 323 \\
+\code{hurs} & Humedad relativa & \% & 0 a 105 \\
+\code{huss} & Humedad específica & 1 & 0 a 0,05 \\
+\code{pr} & Precipitación (líquida + sólida) & \ensuremath{\mathrm{kg\,m^{-2}\,s^{-1}}} & 0 a 0,1 \\
+\code{prsn} & Nevada & \ensuremath{\mathrm{kg\,m^{-2}\,s^{-1}}} & 0 a 0,1 \\
+\code{rsds} & Onda corta incidente & \ensuremath{\mathrm{W\,m^{-2}}} & 0 a 1500 \\
+\code{rlds} & Onda larga incidente & \ensuremath{\mathrm{W\,m^{-2}}} & 50 a 600 \\
+\code{uas}, \code{vas} & Componentes del viento (este, norte) & \ensuremath{\mathrm{m\,s^{-1}}} & $-75$ a 75 \\
+\code{sfcWind} & Velocidad del viento & \ensuremath{\mathrm{m\,s^{-1}}} & 0 a 75 \\
+\code{sfcWindDir} & Dirección desde la que sopla & grado & 0 a 360 \\
+\code{ps} & Presión superficial & Pa & 30\,000 a 110\,000 \\
+\code{clt} & Fracción de nubosidad & 1 & 0 a 1 \\
+\code{tas_lapse_rate} & Gradiente térmico del producto (positivo: enfría con la altura) & \ensuremath{\mathrm{K\,m^{-1}}} & $-0,05$ a 0,05 \\
+\code{ta} & Temperatura en niveles de presión & K & 173 a 333 \\
+\code{hur} & Humedad relativa en niveles de presión & \% & 0 a 160 \\
+\code{zg} & Altura geopotencial de los niveles & m & $-1000$ a 20\,000 \\
+\code{orog} & Altura de la celda de origen (estática) & m & $-500$ a 9000 \\
+\bottomrule
+\end{longtable}
+
+Los rangos son \textbf{operativos}, no límites físicos: están para atrapar unidades equivocadas y
+valores absurdos (una temperatura en °C tomada por K, una presión en hPa), no para juzgar si un valor
+es plausible en un lugar. Un valor dentro del rango puede estar mal, y uno extremo pero real podría
+caer fuera; por eso el informe dice ``fuera del rango aceptado''. El límite de 160\,\% para
+\code{hur} es deliberadamente amplio: la humedad relativa del CDS en niveles de presión, referida a la
+fase mixta del IFS, llega a 123\,\% sobre los Andes en julio de 2020 \mC. Los adaptadores la pasan a
+agua líquida (\S\ref{sec:humedadagua}), y el escalamiento recorta la \code{hurs} derivada a 100\,\%.
+
+Las variables que un forzante de modelo de nieve necesita como mínimo son
+\code{tas}, \code{hurs}, \code{pr}, \code{rsds}, \code{rlds}, \code{sfcWind} y \code{ps}
+(\code{vocabulary.SNOW_MODEL_CORE}).
+
+\section{Convención de tiempo y de acumulación}
+\label{sec:tiempo}
+
+Las magnitudes acumuladas (precipitación, nevada, radiación) se guardan como \textbf{flujo medio del
+intervalo que termina en la etiqueta de tiempo}, con \code{cell_methods = "time: mean"}:
+\begin{equation}
+  \bar F(t) = \frac{1}{\Delta t}\int_{t-\Delta t}^{t} F(\tau)\dd\tau .
+  \label{eq:flujo}
+\end{equation}
+Un flujo no depende del paso de tiempo, así que remuestrear o convertir unidades no puede mezclar en
+silencio cantidades por hora con cantidades por día. Un valor acumulado $A$ (en m de agua, mm o
+\ensuremath{\mathrm{J\,m^{-2}}}) sobre un intervalo $\Delta t$ se convierte con
+\begin{equation}
+  \bar F = \frac{\rho_w\,A}{\Delta t}\ \ \text{(precipitación en m)},\qquad
+  \bar F = \frac{A}{\Delta t}\ \ \text{(mm o \ensuremath{\mathrm{J\,m^{-2}}})},
+  \label{eq:acumulado}
+\end{equation}
+con $\rho_w = 1000~\ensuremath{\mathrm{kg\,m^{-3}}}$ (\code{units.to_canonical}).
+
+\paragraph{Qué período cubre una fecha.} Desde el 29-dic-2026, pedir \code{start}..\code{end} (dos
+fechas) significa el período físico $[\text{start 00:00},\ \text{end}+1\ \text{00:00})$. Con paso
+horario, las etiquetas van de start 01:00 a end+1 00:00; con paso trihorario, de start 03:00 a end+1
+00:00. Así un mismo rango cubre las mismas horas en todos los productos y el último flujo del día end
+no se pierde. Para CDS y ARCO esto agrega a la descarga la hora 00:00 del día siguiente (un pedido
+pequeño extra cuando el período termina el último día de un mes). Las fechas con hora explícita se
+toman como etiquetas inclusivas. Los archivos locales con acumulados etiquetados al
+\emph{comienzo} del intervalo se corren un paso hacia adelante (\code{accumulation_label="start"}). Las variables instantáneas
+(temperatura, humedad, viento, presión) llevan \code{cell_methods = "time: point"}. Los escritores
+convierten luego a lo que pida cada modelo.
+
+Las conversiones de unidades son una tabla explícita, no una biblioteca de unidades, para que cada
+adaptador declare lo que supone (apéndice~\ref{ap:unidades}).
+
+\section{Variables derivadas}
+
+Cuando un producto trae unas variables y no otras, \code{adapters.base.complete_derived} agrega las
+que se derivan exactamente:
+\begin{itemize}
+  \item \code{hurs} desde \code{tas} y \code{tdps}, y \code{tdps} desde \code{tas} y \code{hurs};
+  \item \code{sfcWind} y \code{sfcWindDir} desde \code{uas} y \code{vas}, y al revés.
+\end{itemize}
+La presión de vapor de saturación sobre agua sigue la forma de Magnus mejorada
+\citep{alduchov1996}, con $T_c$ en \ensuremath{\mathrm{^{\circ}C}}. Es una aproximación empírica,
+ajustada sobre agua entre $-40$ y 50~°C, con error relativo bajo 0,4\,\% en ese rango \mH; bajo
+$-40$~°C se extrapola:
+\begin{equation}
+  e_s(T) = 610{,}94\,\exp\!\left(\frac{17{,}625\,T_c}{T_c + 243{,}04}\right)\ \text{Pa}.
+  \label{eq:magnus}
+\end{equation}
+Así,
+\begin{align}
+  \mathrm{HR} &= 100\,\frac{e_s(T_d)}{e_s(T)} , \label{eq:hr}\\
+  T_d &= \frac{243{,}04\,\gamma}{17{,}625-\gamma},\qquad
+  \gamma = \ln\frac{\mathrm{HR}}{100} + \frac{17{,}625\,T_c}{T_c+243{,}04}. \label{eq:td}
+\end{align}
+Para el viento, con la dirección meteorológica (desde donde sopla):
+\begin{equation}
+  U = \sqrt{u^2+v^2},\qquad
+  \theta = \left(270^\circ - \operatorname{atan2}(v,u)\right) \bmod 360^\circ,\qquad
+  u = -U\sin\theta,\ v = -U\cos\theta .
+  \label{eq:viento}
+\end{equation}
+
+\section{Humedad relativa: sobre agua líquida}
+\label{sec:humedadagua}
+
+La humedad relativa canónica (\code{hurs}, \code{hur}) está referida a la saturación \textbf{sobre
+agua líquida} a toda temperatura, con la ec.~\eqref{eq:magnus}. Es la convención de la OMM y la que
+supone el lector de forzantes de FSM2 en MuSA (\code{FSM2_DRIVE.F90} convierte la humedad relativa a
+específica con la saturación sobre agua, también bajo 0~°C) \mC.
+
+La humedad en niveles de presión de ECMWF (CDS, ECMWF Open Data, y la que \fk{} deriva para ARCO) está
+referida a la \textbf{fase mixta} del IFS: sobre agua sobre 0~°C, sobre hielo bajo $-23$~°C y una
+mezcla cuadrática entre ambas \citep{ecmwf2021ifs}. Los adaptadores la pasan a agua,
+\begin{equation}
+  \mathrm{HR}_w = \mathrm{HR}_{\mathrm{mix}}\,\frac{e_{s,\mathrm{mix}}(T)}{e_{s,w}(T)},
+  \label{eq:hrmixta}
+\end{equation}
+con las fórmulas de saturación del IFS (\code{units.relative_humidity_mixed_to_water}), y lo anotan
+en la procedencia. A $-20$~°C, el 100\,\% de fase mixta es $\sim$82\,\% sobre agua. Para los niveles
+de GFS vía Open-Meteo se aplica la misma conversión suponiendo la convención del IFS \mH.
+
+\section{Ruido negativo en los flujos}
+
+Los productos traen valores levemente negativos en flujos que no pueden serlo (acumulaciones de
+ERA5; en el HRES-MBCn de Courard, la onda corta llega a $-0{,}098$~\ensuremath{\mathrm{W\,m^{-2}}} en 19 valores de
+2020--21 \mC). \code{adapters.base.clip_small_negatives} lleva a cero los valores entre $-\epsilon$ y
+0, con $\epsilon = 10^{-6}$~\ensuremath{\mathrm{kg\,m^{-2}\,s^{-1}}} para la precipitación y 5~\ensuremath{\mathrm{W\,m^{-2}}} para la
+radiación, y anota cuántos fueron en la procedencia. Los valores más negativos se dejan, para que el
+validador los informe como errores.
+
+\section{Validación}
+
+\code{schema.validate(ds, require=...)} devuelve un informe (\code{Report}) con todos los problemas,
+clasificados en errores y advertencias, en vez de fallar en el primero:
+\begin{itemize}
+  \item estructura: disposición espacial reconocida, dimensión \code{time}, coordenadas \code{lat} y
+        \code{lon}, atributos globales;
+  \item tiempo: creciente, sin duplicados y con \textbf{paso constante} (un paso irregular es error);
+  \item \code{orog} presente y estático; variables exigidas presentes;
+  \item por variable: unidad igual a la canónica, \code{standard_name}, dimensiones, valores
+        faltantes (cualquier NaN es error), valores infinitos (error) y rango aceptado;
+  \item coherencia entre variables: nevada mayor que la precipitación (error); punto de rocío sobre
+        la temperatura en más de 0,5~K (advertencia); velocidad distinta de $\sqrt{u^2+v^2}$ en más de
+        $0{,}01 + 10^{-3}U$ (advertencia); geopotencial que no sube al bajar la presión (error);
+        presión de superficie a más de 15\,\% de la atmósfera estándar en \code{orog} (advertencia).
+\end{itemize}
+Es una \textbf{verificación} de consistencia interna (estructura, unidades, coherencia), no una
+validación contra la realidad: un archivo que pasa puede tener sesgos grandes.
+\code{io.write_intermediate} valida antes de escribir, se niega a escribir un archivo inválido
+(salvo \code{allow_errors=True}) y deja el informe en la procedencia. El validador habría detectado
+en el primer uso el error de la onda larga de la v0.1.
+
+\section{Procedencia}
+\label{sec:procedencia}
+
+Junto a cada salida \code{X} se escribe \code{X.json} (o \code{<carpeta>.json} si la salida es una
+carpeta de archivos), en JSON simple para que cualquier herramienta lo lea sin \fk{}
+(\code{provenance.py}). Contiene:
+\begin{itemize}
+  \item el producto y las entradas, con su ruta y sus sumas MD5 y SHA-256 (también de la salida);
+  \item la versión de \fk{}, la versión del formato intermedio, Python, el sistema y las versiones de
+        las dependencias que pueden cambiar un resultado (numpy, pandas, xarray, scipy, rasterio,
+        pyproj\ldots);
+  \item el estado de git: commit y, si hay cambios sin confirmar, la lista de archivos cambiados y un
+        SHA-256 del diff. El diff no se guarda, así que una corrida \code{+dirty} no se puede
+        reconstruir solo con la procedencia, pero sí reconocer si coincide con un estado del código;
+  \item la configuración completa (adaptador, área, fechas, variables, opciones de escalamiento,
+        diagnósticos, destino, escritor);
+  \item una decisión por variable (\code{ScalingDecision}): variable, método, motivo y parámetros;
+  \item notas: supuestos del producto, valores recortados, días preliminares, pasos de tiempo y
+        cualquier advertencia.
+\end{itemize}
+El apéndice~\ref{ap:procedencia} muestra un ejemplo resumido.
+
+\section{Alcance de la conformidad con CF}
+
+Los archivos declaran \code{Conventions = "CF-1.8"} y usan nombres estándar y \code{cell_methods},
+pero no se han pasado por un verificador de CF (\code{cfchecker}) y les faltan piezas \mP:
+\begin{itemize}
+  \item \code{time_bounds}: el intervalo de los flujos se describe en el texto
+        (ec.~\eqref{eq:flujo}), no con una variable de límites;
+  \item \code{grid_mapping}: las grillas \code{(y, x)} llevan el CRS como atributo, no como variable
+        de proyección;
+  \item alturas sobre el suelo (2~m, 10~m) como coordenadas escalares \code{height}.
+\end{itemize}
+Mientras tanto, conviene decir ``siguiendo las convenciones CF'' y no ``conforme a CF''.

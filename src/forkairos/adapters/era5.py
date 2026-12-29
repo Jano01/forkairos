@@ -43,7 +43,7 @@ from forkairos import schema
 from forkairos.adapters import base
 from forkairos.domain import Domain
 from forkairos.provenance import Provenance
-from forkairos.units import to_canonical
+from forkairos.units import relative_humidity_mixed_to_water, to_canonical
 
 log = logging.getLogger(__name__)
 
@@ -122,13 +122,25 @@ def plan(domain: Domain, start: str, end: str, variables: list[str] | None = Non
         raise ValueError(f"Empty period {start}..{end}")
     levels = sorted({int(x) for x in pressure_levels}, reverse=True) if pressure_levels else []
 
+    # The last interval of the period ends at end+1 00:00 (fluxes are stamped at the end
+    # of their interval): that stamp is added to the last month's request, or, when the
+    # period ends on a month's last day, asked for alone (one small extra request).
+    after = days[-1] + pd.Timedelta(days=1)
+    groups = [(y, m, list(g), list(range(24))) for (y, m), g in
+              days.to_series().groupby([days.year, days.month])]
+    y, m, g, hours = groups[-1]
+    if (after.year, after.month) == (y, m):
+        groups[-1] = (y, m, g + [after], hours)
+    else:
+        groups.append((after.year, after.month, [after], [0]))
+
     reqs = []
-    for (year, month), group in days.to_series().groupby([days.year, days.month]):
+    for year, month, group, hours in groups:
         when = {"year": [f"{year}"], "month": [f"{month:02d}"],
                 "day": [f"{d.day:02d}" for d in group],
-                "time": [f"{h:02d}:00" for h in range(24)]}
+                "time": [f"{h:02d}:00" for h in hours]}
         common = {"area": area, "data_format": "netcdf", "download_format": "unarchived"}
-        span = f"{year}-{month:02d}-{group.iloc[0].day:02d}-{group.iloc[-1].day:02d}"
+        span = f"{year}-{month:02d}-{group[0].day:02d}-{group[-1].day:02d}" + ("" if len(hours) == 24 else "_00h")
         reqs.append(Request(variables, {
             "product_type": ["reanalysis"],
             "variable": [VARIABLES[v][0] for v in variables], **when, **common,
@@ -287,6 +299,10 @@ def from_files(requests: list[Request], domain: Domain | None = None,
     if "plev" in out.coords:
         out["plev"].attrs = {"standard_name": "air_pressure", "units": "Pa"}
         prov.notes.append(plev_note)
+    if "hur" in out and "ta" in out:
+        out["hur"] = relative_humidity_mixed_to_water(out["hur"], out["ta"])
+        prov.notes.append("hur converted from ECMWF's mixed-phase relative humidity to relative humidity "
+                          "over liquid water (same vapour pressure), the convention of hurs")
     for v, parts in by_var.items():
         _, short, units, accumulated = VARIABLES[v]
         da = xr.concat([p[short] for p in parts], dim="time").sortby("time")
@@ -298,8 +314,7 @@ def from_files(requests: list[Request], domain: Domain | None = None,
     out = base.normalise_lon(out)
 
     if start or end:
-        stop = pd.Timestamp(end) + pd.Timedelta(hours=23) if end and len(end) <= 10 else end
-        out = out.sel(time=slice(start, stop))
+        out = base.select_period(out, start, end)
     if domain is not None:
         out = base.select_domain(out, domain, pad_cells=pad_cells)
 

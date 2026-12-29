@@ -73,3 +73,27 @@ def test_legacy_names_are_aliases():
     assert vocabulary.canonical_name("longwave_radiation") == "rlds"
     with pytest.raises(KeyError):
         vocabulary.get("not_a_variable")
+
+
+def test_infinite_values_are_errors(intermediate):
+    ds = intermediate.copy(deep=True)
+    ds["tas"][0, 0, 0] = np.inf
+    rep = validate(ds)
+    assert any("infinite" in str(e) for e in rep.errors)
+
+
+def test_snowfall_above_precipitation_is_error(intermediate):
+    ds = intermediate.copy(deep=True)
+    ds["prsn"] = ds["pr"] * 2
+    ds["prsn"].attrs = {**ds["pr"].attrs, "standard_name": "snowfall_flux"}
+    rep = validate(ds)
+    assert any("Snowfall above" in str(e) for e in rep.errors)
+
+
+def test_speed_inconsistent_with_components_is_warning(intermediate):
+    ds = intermediate.copy(deep=True)
+    if not {"uas", "vas", "sfcWind"} <= set(ds.data_vars):
+        pytest.skip("fixture without wind components")
+    ds["sfcWind"] = ds["sfcWind"] * 0 + 50.0
+    rep = validate(ds)
+    assert any("magnitude of (uas, vas)" in str(w) for w in rep.warnings)

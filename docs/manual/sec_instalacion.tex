@@ -1,0 +1,110 @@
+% ======================================================================
+\chapter{Instalación}
+\label{cap:instalacion}
+
+\section{Requisitos}
+
+\begin{itemize}
+  \item Python 3.11 o posterior.
+  \item Dependencias del núcleo (se instalan solas): \code{numpy}, \code{pandas}, \code{xarray},
+        \code{netcdf4}, \code{geopandas}, \code{shapely} 2, \code{pyyaml}, \code{scipy},
+        \code{pyproj} y \code{rasterio}.
+  \item Dependencias opcionales, agrupadas por uso (tabla~\ref{tab:extras}).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Grupos opcionales de dependencias (\code{pyproject.toml}).}
+\label{tab:extras}
+\begin{tabularx}{\textwidth}{@{}lXl@{}}
+\toprule
+Grupo & Para qué & Paquetes \\
+\midrule
+\code{era5} & ERA5 desde el Copernicus CDS & \code{cdsapi} \\
+\code{arco} & ERA5 desde la copia ARCO de Google & \code{numcodecs}, \code{requests} \\
+\code{hres} & ECMWF HRES desde ECMWF Open Data & \code{eccodes}, \code{requests} \\
+\code{openmeteo} & Open-Meteo & \code{requests} \\
+\code{app} & Aplicación de escritorio, con todos los proveedores & \code{streamlit}, \code{plotly}, \code{psutil} y los anteriores \\
+\code{dev} & Pruebas & \code{pytest} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Instalación en un computador personal}
+
+Desde una copia del repositorio:
+\begin{lstlisting}[style=sh]
+git clone https://github.com/Jano01/forkairos.git
+cd forkairos
+git checkout v2
+pip install -e ".[app]"        # todo, con la aplicacion
+# o solo lo necesario, por ejemplo:  pip install -e ".[arco,hres]"
+\end{lstlisting}
+
+La instalación en modo editable (\code{-e}) deja la procedencia con el commit exacto del código
+(\S\ref{sec:procedencia}): si hay cambios sin guardar, el commit se anota con el sufijo \code{+dirty}.
+
+\paragraph{ecCodes en Windows.} El adaptador de HRES decodifica GRIB2 con \code{eccodes}. Con
+\code{pip install eccodes} (versión 2.37 o posterior) se instala también la biblioteca binaria; se
+puede comprobar con \code{python -m eccodes selfcheck}. En el entorno del autor (Anaconda base,
+Windows 11) funcionó con la versión 2.51 \mC.
+
+\paragraph{Rutas con tildes.} La biblioteca netCDF4 en Windows no escribe en rutas con caracteres no
+ASCII \mC. La aplicación nombra las carpetas de descarga solo con ASCII (``Río Yeso'' pasa a
+\code{rio_yeso}); conviene que la carpeta de trabajo tampoco tenga tildes.
+
+\section{Credenciales}
+
+Solo un proveedor las necesita: el Copernicus CDS. Los demás (ARCO, ECMWF Open Data, Open-Meteo y los
+cuatro DEM) son públicos y sin cuenta.
+
+Para el CDS hay que crear una cuenta en \url{https://cds.climate.copernicus.eu}, aceptar la licencia
+de ERA5 y guardar la clave personal en el archivo \code{~/.cdsapirc} (en Windows,
+\texttt{C:\textbackslash Users\textbackslash <usuario>\textbackslash .cdsapirc}), con este contenido:
+\begin{lstlisting}[style=sh]
+url: https://cds.climate.copernicus.eu/api
+key: <clave personal del perfil del CDS>
+\end{lstlisting}
+La clave es personal: no se escribe en el código, en la procedencia ni en ningún archivo del
+repositorio.
+
+\section{Instalación en un clúster}
+
+En un clúster sin interfaz gráfica basta el núcleo y los adaptadores que se usen; la aplicación no
+hace falta. Con un entorno propio (\code{conda} o \code{venv}) en el directorio del usuario:
+\begin{lstlisting}[style=sh]
+python -m venv ~/venvs/forkairos && source ~/venvs/forkairos/bin/activate
+pip install "forkairos[arco,hres] @ git+https://github.com/Jano01/forkairos.git@v2"
+\end{lstlisting}
+Para fijar una versión exacta (lo que piden SPTC y SnowDA7), se reemplaza \code{@v2} por el commit.
+Las cachés de descarga (\code{.cache_era5_arco}, \code{.cache_ecmwf_open}\ldots) se crean en la
+carpeta desde la que se corre, así que conviene correr desde un disco de trabajo con espacio
+(\code{scratch}) y no desde \code{home}. Las descargas desde los espejos públicos (ARCO, ECMWF Open
+Data) requieren salida a internet desde el nodo; si los nodos de cálculo no la tienen, se descarga en
+el nodo de acceso y se escala en los de cálculo.
+
+\section{Lanzar la aplicación}
+
+\begin{lstlisting}[style=sh]
+forkairos-app        # servidor en http://localhost:8501, se abre en el navegador
+forkairos-window     # la misma aplicacion en su propia ventana (Chrome o Edge en modo app)
+\end{lstlisting}
+\code{forkairos-window} arranca el servidor en segundo plano si no está corriendo y lo reutiliza si
+ya lo está. Las descargas siguen aunque se cierre la ventana. Opciones: \code{--port} (8501),
+\code{--dir} (carpeta de trabajo; ahí quedan \code{outputs/app} y las cachés) y \code{--browser}
+(ruta del navegador, o la variable de entorno \code{FORKAIROS_BROWSER}).
+
+Para un acceso directo de escritorio sin instalar el paquete sirve
+\code{pythonw ruta/a/src/forkairos/app/window.py --dir CARPETA_DE_TRABAJO}; el icono está en
+\code{src/forkairos/app/forkairos.ico}.
+
+El servidor escucha solo en \code{localhost}: lanza descargas y lee rutas del computador, por lo que
+no debe exponerse a la red.
+
+\section{Comprobar la instalación}
+
+\begin{lstlisting}[style=sh]
+pip install -e ".[dev]"
+pytest -m "not network"          # 190 pruebas, sin red, ~1 minuto
+pytest -m network                # pruebas que descargan (opcionales)
+\end{lstlisting}

@@ -1,0 +1,136 @@
+% ======================================================================
+\chapter{Escritores: del formato intermedio a cada modelo}
+\label{cap:escritores}
+
+Un escritor solo traduce nombres, dimensiones y unidades al formato que el modelo lee, y comprueba
+antes con \code{schema.validate} que estén las variables que el modelo necesita. Cada uno deja su
+procedencia al lado de lo que escribe.
+
+\section{MuSA (FSM2)}
+
+Comprobado contra MuSA v2.5.1 \citep{alonso2022} y su FSM2 (\citealp{essery2015} para FSM, el
+antecesor), leyendo \code{config.py}, \code{modules/fsm_tools.py} e \code{internal_fns.py}
+(22-dic-2026) \mC.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Variables del forzante de MuSA. Las unidades son las canónicas: no se convierte nada.}
+\label{tab:musa}
+\begin{tabular}{@{}llll@{}}
+\toprule
+MuSA & \fk{} & Unidad & Nota \\
+\midrule
+\code{SW} & \code{rsds} & \ensuremath{\mathrm{W\,m^{-2}}} & obligatoria \\
+\code{LW} & \code{rlds} & \ensuremath{\mathrm{W\,m^{-2}}} & obligatoria \\
+\code{PRECC} & \code{pr} & \ensuremath{\mathrm{kg\,m^{-2}\,s^{-1}}} & obligatoria; FSM2 separa lluvia y nieve \\
+\code{TEMP} & \code{tas} & K & obligatoria \\
+\code{RH} & \code{hurs} & \% & obligatoria \\
+\code{UA} & \code{sfcWind} & \ensuremath{\mathrm{m\,s^{-1}}} & obligatoria \\
+\code{PRESS} & \code{ps} & Pa & opcional; si falta, \code{"from_DEM"} en la configuración \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Estructura.}
+\begin{itemize}
+  \item Dimensiones \code{(time, northing, easting)}, en metros de un CRS proyectado, que MuSA lee
+        por índice. Hay que escalar a un \code{Target} de grilla antes.
+  \item MuSA lee \textbf{todos} los \code{*.nc} de la carpeta del forzante, ordenados por nombre, y los
+        concatena en el tiempo; el total debe calzar exactamente con \code{date_ini}..\code{date_end}.
+        Por eso se escribe un archivo por período (\code{freq="MS"} mensual o \code{"D"} diario, como el
+        ejemplo de MuSA) con la fecha ISO en el nombre (\code{forcing_2020-07-01.nc}). Los períodos se
+        cuentan por el \emph{comienzo} de cada intervalo: el flujo con etiqueta 2020-08-01 00:00 cierra
+        julio y va en el archivo de julio, no en uno extra de agosto. La carpeta no
+        debe tener nada más (el escritor se niega si ya tiene \code{.nc}, salvo \code{overwrite=True}),
+        y el DEM y la procedencia van \emph{fuera} de ella.
+  \item El DEM se escribe aparte (variable \code{DEM}, m, con la altura del destino), y la máscara con
+        \code{write_mask}: variable \code{mask} en \code{(northing, easting)}, 1 donde corre MuSA y
+        NaN fuera (\code{internal_fns.obs_array}: NaN es fuera del área de interés).
+  \item Cada archivo lleva una variable \code{crs} con el WKT y los atributos CF del sistema.
+\end{itemize}
+
+\paragraph{Convención de tiempo.} MuSA ignora el tiempo del NetCDF y rotula la fila $i$ como
+$\mathtt{date\_ini} + i\,\mathtt{dt}$. FSM2 aplica cada fila durante un paso y entrega el estado con
+el rótulo de la fila, es decir, el estado al final del intervalo cuyas medias son los flujos. Con
+\code{SWPART=0} (fijo en \code{compil_base.sh} de MuSA) FSM2 no usa el reloj. Por eso \textbf{no hace
+falta correr nada}: basta con que \code{date_ini} sea el primer rótulo de \fk{} (por ejemplo las 01:00
+para una corrida desde las 00:00), y \code{dt} el paso del forzante (3600, o 10\,800 con HRES de
+ECMWF Open Data). El escritor informa ambos.
+
+\paragraph{Configuración resultante.}
+\begin{lstlisting}[style=py]
+# config.py de MuSA (valores que entrega forkairos)
+nc_forcing_path = "/ruta/musa/forcing/"
+nc_maks_path    = "/ruta/musa/mask/mask.nc"   # sic: el nombre de la clave en MuSA
+dem_path        = "/ruta/musa/DEM/DEM.nc"
+date_ini = "2020-07-01 01:00"
+date_end = "2020-08-01 00:00"
+dt = 3600
+\end{lstlisting}
+
+\paragraph{Uso desde Python.}
+\begin{lstlisting}[style=py]
+from forkairos.writers import musa
+files = musa.write(scaled, "musa/forcing", prov, freq="MS", dem_path="musa/DEM/DEM.nc")
+musa.write_mask(inside, "musa/mask/mask.nc", crs=scaled.attrs["crs"])
+\end{lstlisting}
+
+\section{CHM 1.5}
+
+Formato CF en grilla regular latitud--longitud, como el que usa SnowDA7
+(\code{tools/forzante/preparar_forzante_cf.py}) para CHM \citep{marsh2020}. CHM~1.5 reconoce las
+variables por su \code{standard_name} y \textbf{no convierte unidades}: se escriben las que suponen sus
+módulos. Unidades no ASCII hacen fallar a CHM 1.5, y el escritor las rechaza.
+
+\begin{table}[htbp]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\caption{Variables del forzante de CHM.}
+\label{tab:chm}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+CHM & \fk{} & \code{standard_name} & Unidad & Conversión \\
+\midrule
+\code{t} & \code{tas} & \code{air_temperature} & C & $-273{,}15$ \\
+\code{rh} & \code{hurs} & \code{relative_humidity} & \% & \\
+\code{p} & \code{pr} & \code{precipitation_amount} & mm por paso & $\times\,\Delta t$ (s) \\
+\code{u} & \code{sfcWind} & \code{wind_speed} & m/s & \\
+\code{vw_dir} & \code{sfcWindDir} & \code{wind_from_direction} & degree & \\
+\code{press} & \code{ps} & \code{surface_air_pressure} & Pa & \\
+\code{Qsi} & \code{rsds} & \code{surface_downwelling_shortwave_flux} & W m-2 & \\
+\code{Qli} & \code{rlds} & \code{surface_downwelling_longwave_flux} & W m-2 & \\
+\code{t_lapse_rate} & \code{tas_lapse_rate} & \code{air_temperature_lapse_rate} & C/m & \\
+\code{z} & \code{orog} & \code{geopotential_height} & m & repetida en el tiempo \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Escribir el producto en su grilla, no escalado.} CHM escala el forzante por su cuenta
+(gradientes, radiación sobre terreno, WindNinja): se escribe la grilla nativa del producto. Si el
+conjunto de datos viene escalado por \fk{}, la procedencia lo advierte. Para dar a CHM más puntos de
+forzante sin agregar información, se puede remuestrear antes a otra grilla regular (\S\ref{cap:escalamiento},
+\code{regrid}).
+
+\paragraph{Precipitación por paso.} CHM toma la precipitación como mm por paso del modelo (FSM divide
+\code{p_rain} y \code{p_snow} por \code{dt}, y \code{dt} es el espaciado del forzante; CHM
+\emph{develop}, comprobado el 28-dic-2026) \mC. Por eso $p = \mathrm{pr}\cdot\Delta t$: con forzante
+horario la unidad queda \code{mm/hr} y con HRES de 3~h, \code{mm} por paso de 3~h, y la procedencia lo
+anota. Antes de esa corrección, un forzante de 3~h habría entregado un tercio de la precipitación.
+
+\paragraph{Gradiente térmico.} \code{Dist_tlapse} necesita \code{t_lapse_rate}. Tres opciones:
+\begin{enumerate}
+  \item el del producto (HRES-MBCn trae 0,0063~\ensuremath{\mathrm{K\,m^{-1}}} constante);
+  \item uno constante dado al escritor (\code{lapse_rate=0.0065});
+  \item uno por hora y celda desde los niveles de presión (ec.~\eqref{eq:lapseniveles}), calculado en
+        la app o con \code{methods.lapse_rate_from_levels}.
+\end{enumerate}
+Sin ninguno, no se escribe y CHM debe usar \code{t_no_lapse} u otro módulo; la procedencia lo dice.
+
+\paragraph{Onda larga.} \code{Qli} solo lo leen los módulos \code{Longwave_from_obs} (que agrega su
+propia corrección por altura, 2,8~\ensuremath{\mathrm{W\,m^{-2}}} cada 100~m, de \citealp{marty2002}) y
+\code{lw_no_lapse}. Con \code{Sicart_ilwr} se ignora. Sin \code{rlds}, CHM debe parametrizarla.
+
+\paragraph{Uso desde Python.}
+\begin{lstlisting}[style=py]
+from forkairos.writers import chm
+chm.write(fetched.ds, "chm/forcing.nc", fetched.provenance, lapse_rate=0.0065)
+\end{lstlisting}

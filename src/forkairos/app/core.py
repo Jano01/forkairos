@@ -201,19 +201,25 @@ def availability(provider: Provider, local_path: str | None = None, fetch_json=N
     today = pd.Timestamp(today) if today is not None else pd.Timestamp.now(tz="UTC")
     today = (today.tz_localize(None) if today.tzinfo is not None else today).normalize()
     day = lambda v: pd.Timestamp(v).date()
+    # last whole day: its last interval ends at 00:00 of the next day, which must exist
+    def full(v):
+        t = pd.Timestamp(v)
+        t = t.tz_localize(None) if t.tzinfo is not None else t
+        return (t - pd.Timedelta(days=1)).floor("D").date()
     try:
         if provider.kind in ("era5_arco", "era5_cds"):
             meta = fetch_json(f"{era5_arco.STORE}/.zmetadata")["metadata"][".zattrs"]
             start, stop, stop_t = meta["valid_time_start"], meta["valid_time_stop"], meta["valid_time_stop_era5t"]
             if provider.kind == "era5_arco":
-                return {"start": day(start), "end": day(stop_t), "live": True,
+                return {"start": day(start), "end": full(stop_t), "live": True,
                         "note": f"ERA5 definitivo hasta {day(stop)}; después, preliminar (ERA5T)."}
-            return {"start": day(start), "end": day(stop_t), "live": True,
+            return {"start": day(start), "end": full(stop_t), "live": True,
                     "note": f"El CDS publica ERA5T unos 5 días atrás; ARCO, su copia, llega a {day(stop_t)}. "
                             f"Definitivo hasta {day(stop)}."}
         if provider.kind == "open_meteo":
             meta = fetch_json(f"https://api.open-meteo.com/data/{_OM_META[provider.model]}/static/meta.json")
-            end = pd.Timestamp(meta["data_end_time"], unit="s") - pd.Timedelta(seconds=1)
+            end = pd.Timestamp(meta["data_end_time"], unit="s")
+            end = pd.Timestamp(full(end))
             if provider.model in _OM_START:
                 return {"start": day(_OM_START[provider.model]), "end": end.date(), "live": True,
                         "note": "Reanálisis: unos 5-6 días de atraso."}
@@ -230,7 +236,8 @@ def availability(provider: Provider, local_path: str | None = None, fetch_json=N
             with xr.open_dataset(local_path, decode_times=True) as ds:
                 tname = next(n for n in ("time", "valid_time", "Time", "t") if n in ds.variables)
                 t = pd.to_datetime(ds[tname].values)
-            return {"start": t.min().date(), "end": t.max().date(), "live": True, "note": "Según el archivo."}
+            return {"start": t.min().date(), "end": full(t.max()), "live": True,
+                    "note": "Según el archivo (último día completo: su último intervalo termina a las 00:00 del día siguiente)."}
     except Exception as exc:   # offline, provider down, unreadable file: fall back to rules
         err = f" (no pude consultarlo: {type(exc).__name__})"
     else:
@@ -859,7 +866,8 @@ def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float =
 
 MUSA_LAPSE = {
     "auto": "Automático (niveles de presión, si no el del producto, si no constante)",
-    "pressure_levels": "Desde los niveles de presión",
+    "pressure_levels": "Desde los niveles de presión (atmósfera libre)",
+    "levels_anchored": "Anclada a la superficie (T a 2 m + diferencia que dan los niveles)",
     "constant": "Constante",
 }
 
@@ -868,7 +876,7 @@ def musa_lapse_options(ds: xr.Dataset) -> list[str]:
     """Lapse-rate choices for scaling the temperature, the recommended one first."""
     out = ["auto"]
     if {"ta", "zg"} <= set(ds.data_vars) and ds.sizes.get("plev", 0) >= 2:
-        out.append("pressure_levels")
+        out += ["pressure_levels", "levels_anchored"]
     return out + ["constant"]
 
 

@@ -276,3 +276,80 @@ def test_lapse_rate_from_levels_skips_underground_levels():
     ta2 = ta.copy(); ta2[:, 2] = ta2[:, 1] + 50.0              # strong inversion: clipped
     lr2, info2 = lapse_rate_from_levels(ta2, zg, orog)
     assert float(lr2[0, 0, 0]) == pytest.approx(-0.005) and info2["clipped_fraction"] == pytest.approx(0.5)
+
+
+# ----------------------------------------------------------------------------- review fixes (29-dic-2026)
+def test_sky_view_factor_of_tilted_surface():
+    az = np.arange(16) * 2 * np.pi / 16
+    for deg in (0.0, 20.0, 45.0):
+        b = np.radians(deg)
+        v = methods.sky_view_factor(np.zeros(16), np.array(b), np.array(0.7), az)
+        assert float(v) == pytest.approx((1 + np.cos(b)) / 2, abs=1e-6)      # open slope
+    h = np.full(16, np.radians(20.0))
+    assert float(methods.sky_view_factor(h, np.array(0.0), np.array(0.0), az)) == \
+        pytest.approx(np.cos(np.radians(20.0)) ** 2)                          # flat, uniform horizon
+
+
+def test_beam_factor_flat_open_is_one_and_horizon_blocks():
+    t = pd.date_range("2020-12-21 15:00", periods=3, freq="3h")            # around local noon
+    flat = xr.DataArray(np.zeros((1, 1)), dims=("y", "x"))
+    hz = xr.DataArray(np.zeros((16, 1, 1)), dims=("azimuth", "y", "x"))
+    lat, lon = np.array([[-33.6]]), np.array([[-70.1]])
+    beam, low = methods.interval_beam_factor(t, lat, lon, 10800.0, flat, flat, hz)
+    day = low.values[:, 0, 0] < 1
+    assert np.allclose(beam.values[day, 0, 0], 1.0)
+    high = hz + np.radians(89.0)                                             # walls all around
+    beam, _ = methods.interval_beam_factor(t, lat, lon, 10800.0, flat, flat, high)
+    assert np.allclose(beam.values, 0.0)
+
+
+def test_wind_components_match_the_scalar_speed():
+    u, v = xr.DataArray([3.0, 0.0]), xr.DataArray([4.0, 0.0])
+    uu, vv = methods.wind_components_matching_speed(u, v, xr.DataArray([10.0, 2.0]))
+    assert np.allclose(np.hypot(uu, vv), [10.0, 0.0])
+    assert float(uu[0] / vv[0]) == pytest.approx(0.75)                     # direction kept
+
+
+def test_downscaled_wind_is_coherent(north_plane_dem):
+    src = source(orog=3500.0).assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    src["sfcWind"] = src["sfcWind"] * 1.3                                    # speed != |(u, v)| in the product
+    tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
+    out, _ = downscale(src, tg)
+    assert np.allclose(np.hypot(out["uas"], out["vas"]), out["sfcWind"])
+
+
+def test_crawford_duchon_days_are_interval_starts():
+    t = pd.date_range("2020-07-01 01:00", periods=48, freq="1h")
+    rs = xr.DataArray(np.r_[np.full(24, 100.0), np.full(24, 300.0)], dims="time", coords={"time": t})
+    toa = xr.DataArray(np.full(48, 400.0), dims="time", coords={"time": t})
+    c = methods.cloud_fraction_crawford_duchon(rs, toa, xr.DataArray(0.0))
+    # the step stamped 2-Jul 00:00 belongs to 1-Jul
+    assert float(c.sel(time="2020-07-02 00:00")) == pytest.approx(float(c.sel(time="2020-07-01 12:00")))
+    assert float(c.sel(time="2020-07-01 12:00")) == pytest.approx(1 - 100 / 300)
+    assert float(c.sel(time="2020-07-02 12:00")) == pytest.approx(0.0)
+
+
+def test_local_lapse_rate_needs_altitude_spread():
+    src = source(orog=3000.0)
+    with pytest.raises(ValueError, match="different altitudes"):
+        methods.local_lapse_rate(src["tas"], src["orog"], ("lat", "lon"))
+
+
+def test_levels_anchored_keeps_the_surface_signal():
+    from test_pressure_levels import with_levels, points
+    ds = with_levels(source(orog=3000.0))
+    ds["tas"] = ds["tas"] * 0 + 270.0                       # 5 K colder than the levels at 3000 m
+    out_l, _ = downscale(ds, points([3000.0, 4500.0]), ScalingOptions(lapse_rate="pressure_levels"))
+    out_a, prov = downscale(ds, points([3000.0, 4500.0]), ScalingOptions(lapse_rate="levels_anchored"))
+    assert np.allclose(out_a["tas"].isel(time=0), out_l["tas"].isel(time=0) - 5.0)
+    assert {d.variable: d for d in prov.scaling}["tas"].method == "levels_anchored"
+
+
+def test_vertical_corrections_do_not_need_a_resolution_ratio(north_plane_dem):
+    """A product about as fine as the target can still differ by hundreds of metres."""
+    src = source(orog=3500.0).assign_coords(lat=[-33.66, -33.62, -33.58], lon=[-70.10, -70.06, -70.02])
+    tg = Target.from_dem(str(north_plane_dem), (401000, 6285000, 404000, 6288000), 200, horizon_buffer_m=800)
+    how = {d.variable: d for d in plan(src, tg, ScalingOptions(ratio_min=0.0))[0]}
+    assert how["tas"].method == "lapse_rate"
+    how = {d.variable: d for d in plan(src, tg, ScalingOptions(ratio_min=1e6))[0]}
+    assert how["tas"].method == "interpolation"                              # the optional ratio still works

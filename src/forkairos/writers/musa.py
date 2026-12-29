@@ -91,11 +91,13 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
     encoding["time"] = {"units": "seconds since 1970-01-01 00:00:00", "calendar": "standard", "dtype": "float64"}
 
     times = pd.DatetimeIndex(out["time"].values)
-    periods = times.to_period({"MS": "M", "D": "D"}.get(freq, freq))
+    step = times[1] - times[0] if len(times) > 1 else pd.Timedelta(hours=1)
+    # split by the start of each interval: the step stamped D+1 00:00 belongs to day D
+    periods = (times - step).to_period({"MS": "M", "D": "D"}.get(freq, freq))
     files = []
     for per in pd.unique(periods):
         part = out.isel(time=np.where(periods == per)[0])
-        stamp = pd.Timestamp(part["time"].values[0]).strftime("%Y-%m-%d")
+        stamp = (pd.Timestamp(part["time"].values[0]) - step).strftime("%Y-%m-%d")
         path = out_dir / f"{prefix}_{stamp}.nc"
         part.to_netcdf(path, encoding=encoding, unlimited_dims=["time"])
         files.append(path)

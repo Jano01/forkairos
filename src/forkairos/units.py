@@ -71,6 +71,34 @@ def saturation_vapour_pressure(t_k: xr.DataArray) -> xr.DataArray:
     return 610.94 * np.exp(17.625 * tc / (tc + 243.04))
 
 
+def ifs_saturation(t_k, phase: str = "mixed"):
+    """IFS saturation vapour pressure (Pa) over ``"water"``, ``"ice"`` or the IFS ``"mixed"``
+    phase: water above 0 C, ice below -23 C, a quadratic blend in between (IFS Cy41r2
+    documentation, Part IV, sect. 7.2.1). ECMWF relative humidity on pressure levels (CDS
+    ``relative_humidity``, Open Data ``r``) is relative to the mixed phase."""
+    t0, ti = 273.16, 250.16
+    esw = 611.21 * np.exp(17.502 * (t_k - t0) / (t_k - 32.19))
+    if phase == "water":
+        return esw
+    esi = 611.21 * np.exp(22.587 * (t_k - t0) / (t_k + 0.7))
+    if phase == "ice":
+        return esi
+    alpha = np.clip((t_k - ti) / (t0 - ti), 0.0, 1.0) ** 2
+    return alpha * esw + (1 - alpha) * esi
+
+
+def relative_humidity_mixed_to_water(hur_mixed, t_k):
+    """Relative humidity over liquid water (%) from an ECMWF relative humidity relative to the
+    IFS mixed phase: the same vapour pressure, divided by the saturation over water.
+
+    forkairos's ``hurs`` and ``hur`` are relative to liquid water (WMO convention), as the
+    snow models read them: MuSA's FSM2 driver turns RH into specific humidity with the
+    saturation over water at every temperature (``FSM2_DRIVE.F90``, MuSA v2.5.1). Below
+    0 C the mixed-phase value is higher: at -20 C, 100 % of the mixed phase is ~82 %
+    over water."""
+    return hur_mixed * ifs_saturation(t_k, "mixed") / ifs_saturation(t_k, "water")
+
+
 def relative_humidity_from_dewpoint(t_k: xr.DataArray, td_k: xr.DataArray) -> xr.DataArray:
     """Relative humidity (%) from temperature and dew point, both in K."""
     rh = 100.0 * saturation_vapour_pressure(td_k) / saturation_vapour_pressure(t_k)

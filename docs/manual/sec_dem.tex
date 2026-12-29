@@ -1,0 +1,68 @@
+% ======================================================================
+\chapter{Modelos de elevación}
+\label{cap:dem}
+
+\code{forkairos.dem} baja el DEM del dominio y lo deja listo para \code{Target.from_dem}. Los cuatro
+productos son públicos y sin cuenta (comprobado el 24-dic-2026) \mC. Todos se sirven como
+Cloud-Optimized GeoTIFF en teselas de $1^\circ\times1^\circ$ nombradas por su esquina suroeste, así
+que se leen solo los bloques del dominio, no teselas completas.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Productos de elevación disponibles.}
+\label{tab:dem}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright}p{3.2cm}lll>{\raggedright\arraybackslash}X@{}}
+\toprule
+Clave & Producto & Res. & Superficie & Datum & Fuente y cita \\
+\midrule
+\code{cop30} & Copernicus DEM GLO-30 & 1'' & DSM & EGM2008 & AWS Open Data; \citet{esa2022cop} \\
+\code{cop90} & Copernicus DEM GLO-90 & 3'' & DSM & EGM2008 & AWS Open Data; \citet{esa2022cop} \\
+\code{nasadem} & NASADEM HGT v001 & 1'' & DEM & EGM96 & Microsoft Planetary Computer; \citet{nasadem2020} \\
+\code{alos} & ALOS World 3D-30m (AW3D30) & 1'' & DSM & EGM96 & Microsoft Planetary Computer; \citet{tadono2014} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Qué representa cada uno.} Los modelos de superficie (DSM) incluyen vegetación y edificios:
+Copernicus viene del radar TanDEM-X (2011--2015) y AW3D30 del estéreo óptico de ALOS PRISM
+(2006--2011). NASADEM es SRTM (febrero de 2000) reprocesado, con vacíos rellenados con ASTER GDEM y
+otros, y cubre solo entre 60°\,N y 56°\,S. En cuencas con bosque, un DSM sube el terreno en la altura
+del dosel; para la nieve sobre la línea de árboles da lo mismo, pero abajo conviene NASADEM o
+anotarlo. Todas las alturas son sobre el geoide, como las de los forzantes.
+
+\paragraph{Procedimiento} (\code{dem.fetch}).
+\begin{enumerate}
+  \item La caja del dominio se lleva a un CRS métrico (por defecto la zona UTM del dominio) y se
+        ajusta hacia afuera a la resolución; se le agrega un margen (5~km por defecto) para el
+        horizonte de las celdas del borde.
+  \item Se leen las teselas que tocan la caja geográfica de esa grilla, con un píxel de margen, y se
+        reproyectan: bilineal hasta 1,5 veces la resolución nominal y promedio para salidas más
+        gruesas.
+  \item Una tesela que no existe (HTTP 404) es mar: Copernicus no publica teselas de océano y dice
+        suponer 0~m ahí \mC; con los demás productos se hace igual y se anota, aunque para ellos no
+        está garantizado que una tesela faltante sea mar y no un hueco del catálogo \mH. Los vacíos que queden se cuentan y
+        quedan como NaN.
+  \item Se escribe un GeoTIFF (float32, NaN como sin dato, comprimido) con su procedencia al lado,
+        que cita el DOI del producto.
+\end{enumerate}
+Planetary Computer pide un token SAS anónimo de corta duración, que se pide en cada corrida y
+\textbf{no} se guarda en la procedencia.
+
+\paragraph{Pruebas reales} \mC.
+\begin{itemize}
+  \item El Yeso (cuenca + 2 km, margen 5 km, 30 m): 6--23 s por producto, $1585\times1621$ celdas, sin
+        vacíos. NASADEM $-$ GLO-30: $+0{,}2$~m de media y 6,4~m de error medio absoluto; AW3D30 $-$
+        GLO-30: $+4{,}9$ y 6,4~m.
+  \item El DEM de 200~m usado en un ejemplo anterior quedaba 33--38~m sobre los cuatro, de forma
+        pareja; la ondulación del geoide ahí es de 30--31~m. \mH{} Ese DEM estaba en alturas
+        elipsoidales. Importa: $\sim$35~m equivalen a $\sim$0,2~K con 0,0065~\ensuremath{\mathrm{K\,m^{-1}}}.
+  \item Mataquito (cuencas de CAMELS-CL 7112001 con GLO-30 y 7123001 con GLO-90): 20--29 s, sin vacíos.
+\end{itemize}
+
+\paragraph{Uso.}
+\begin{lstlisting}[style=py]
+from forkairos import Domain, dem
+domain = Domain("cuenca.gpkg", buffer_km=2)
+r = dem.fetch(domain, "cop30", out="dem_cop30.tif")       # UTM de la cuenca, 30 m
+target = r.target(resolution=200)                          # Target de 200 m con terreno
+\end{lstlisting}

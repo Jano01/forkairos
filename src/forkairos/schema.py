@@ -162,13 +162,51 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = ()) -> Report:
 
         values = np.asarray(da.values, dtype="float64")
         n_nan = int(np.isnan(values).sum())
+        n_inf = int(np.isinf(values).sum())
         if n_nan:
             rep.add("error", name, f"{n_nan} NaN values ({100 * n_nan / values.size:.2f} %)")
+        if n_inf:
+            rep.add("error", name, f"{n_inf} infinite values ({100 * n_inf / values.size:.2f} %)")
         finite = values[np.isfinite(values)]
         if finite.size:
             lo, hi = var.valid_range
             vmin, vmax = float(finite.min()), float(finite.max())
             if vmin < lo or vmax > hi:
                 rep.add("error", name,
-                        f"Values {vmin:.4g} to {vmax:.4g} outside the physical range {lo:g} to {hi:g} {var.units}")
+                        f"Values {vmin:.4g} to {vmax:.4g} outside the accepted range {lo:g} to {hi:g} {var.units}")
+    _cross_checks(ds, rep)
     return rep
+
+
+def _frac(mask: xr.DataArray) -> float:
+    return float(mask.mean()) if mask.size else 0.0
+
+
+def _cross_checks(ds: xr.Dataset, rep: Report) -> None:
+    """Consistency between variables: values each plausible alone can be inconsistent together."""
+    if {"pr", "prsn"} <= set(ds.data_vars):
+        f = _frac(ds["prsn"] > ds["pr"] * (1 + 1e-6) + 1e-9)
+        if f:
+            rep.add("error", "prsn", f"Snowfall above total precipitation in {100 * f:.3g} % of the values")
+    if {"tas", "tdps"} <= set(ds.data_vars):
+        f = _frac(ds["tdps"] > ds["tas"] + 0.5)
+        if f:
+            rep.add("warning", "tdps", f"Dew point above air temperature (+0.5 K) in {100 * f:.3g} % of the values")
+    if {"uas", "vas", "sfcWind"} <= set(ds.data_vars):
+        f = _frac(abs(np.hypot(ds["uas"], ds["vas"]) - ds["sfcWind"]) > 0.01 + 1e-3 * ds["sfcWind"])
+        if f:
+            rep.add("warning", "sfcWind", f"Speed differs from the magnitude of (uas, vas) in {100 * f:.3g} % "
+                                          "of the values")
+    if {"zg", "plev"} <= set(ds.variables) and ds.sizes.get("plev", 0) > 1:
+        z = ds["zg"].sortby("plev", ascending=False)           # high pressure first: rising heights
+        f = _frac((z.diff("plev") <= 0))
+        if f:
+            rep.add("error", "zg", f"Geopotential height does not rise as pressure falls in {100 * f:.3g} % "
+                                   "of the level pairs")
+    if {"ps", "orog"} <= set(ds.data_vars):
+        # standard atmosphere +-15 %: a pressure in Pa labelled hPa, or the wrong altitude, shows here
+        p_std = 101325.0 * (1.0 - 2.25577e-5 * ds["orog"]) ** 5.25588
+        f = _frac(abs(ds["ps"] / p_std - 1) > 0.15)
+        if f:
+            rep.add("warning", "ps", f"Pressure more than 15 % from the standard atmosphere at orog in "
+                                     f"{100 * f:.3g} % of the values")

@@ -1,0 +1,144 @@
+% ======================================================================
+\chapter{La aplicación de escritorio}
+\label{cap:app}
+
+La app (\code{forkairos.app}) es una interfaz Streamlit sobre la misma biblioteca: no tiene lógica
+propia de descarga ni de escalamiento. Toda la lógica que se puede probar está en \code{app/core.py}
+(sin Streamlit); \code{app/ui.py} solo dibuja, \code{app/runner.py} ejecuta una descarga en un proceso
+aparte y \code{app/window.py} abre la app en su propia ventana. El servidor escucha solo en
+\code{localhost}.
+
+\section{Abrirla}
+
+\begin{lstlisting}[style=sh]
+forkairos-app                       # servidor Streamlit; se abre en el navegador
+forkairos-window                    # la misma app en su propia ventana (sin consola)
+pythonw src/forkairos/app/window.py # desde el repositorio, p. ej. un acceso directo
+\end{lstlisting}
+\code{forkairos-window} abre Chrome, Edge o Chromium en \emph{modo aplicación} (sin pestañas ni barra
+de direcciones). Si el servidor no está corriendo, lo inicia en segundo plano; al cerrar la ventana el
+servidor sigue, y con él las descargas, y al volver a abrir el acceso directo se reutiliza. Opciones:
+\code{--port} (8501), \code{--dir} (carpeta de trabajo; la app escribe \code{outputs/app} y los cachés
+ahí) y \code{--browser} (o la variable \code{FORKAIROS_BROWSER}). El repositorio trae el ícono
+\code{app/forkairos.ico}, que se usa en el acceso directo, la ventana y la pestaña.
+
+\section{Barra lateral}
+
+La barra lateral está en el orden en que se toman las decisiones.
+\begin{description}
+  \item[Carpeta de trabajo] donde quedan las descargas (por defecto \code{outputs/app}).
+  \item[1 · Cuenca] Origen: archivo subido (GeoPackage, GeoJSON, KML o shapefile en \code{.zip}), ruta
+    en disco o caja (\emph{bbox}) con su CRS. Nombre y margen alrededor de la cuenca (0--30~km, 5 por
+    defecto).
+  \item[2 · Proveedor] Los productos de la tabla~\ref{tab:fuentes}: ERA5 por ARCO (primero, sin cola),
+    ERA5 por el CDS, ECMWF HRES a 0,1° y a 0,25°, los modelos de Open-Meteo y una entrada por
+    especificación local. Cada uno muestra sus notas (cuenta, volumen, tiempos medidos).
+  \item[3 · Período y variables] Fechas de inicio y fin, con los \textbf{datos disponibles} del
+    proveedor consultados en vivo (el índice de ARCO, el último día publicado de ECMWF, los metadatos
+    de Open-Meteo) o aproximados si no hay red. Advierte si el período queda fuera. Variables (con las
+    de omisión de cada producto) y, si el producto los tiene, niveles de presión para TopoSCALE.
+  \item[4 · DEM (opcional)] Producto (tabla~\ref{tab:dem}) y resolución (desde la nominal), con la
+    opción ``solo el DEM''. Se guarda en el UTM de la cuenca, con 5~km extra para los horizontes.
+\end{description}
+
+\section{Pestañas}
+
+\begin{description}
+  \item[Mapa] La cuenca, la caja del dominio con su margen y las celdas que incluiría la descarga o,
+    con un resultado cargado, sus celdas, coloreables por la altura del modelo o por la media de una
+    variable. Métricas: área de la cuenca, celdas a descargar, días y número de peticiones o tráfico
+    estimado. Mapa base elegible. Avisa si el proveedor no sirve para lo pedido.
+  \item[Descargas] Resumen de lo que se va a pedir y el botón \emph{Descargar}, que lanza un trabajo en
+    segundo plano. Se puede cerrar la app y el trabajo sigue. Abajo, ``abrir un resultado existente''
+    (cualquier NetCDF intermedio de \fk{}) y la lista de trabajos con su estado (además, \code{lost}), el avance, el tiempo
+    restante estimado, las últimas líneas del registro y los botones \emph{Cancelar}, \emph{Reanudar}
+    y \emph{Cargar en el mapa y las series}.
+  \item[Series de tiempo] Variables, paso (horario, diario o mensual) y agregación espacial: media ponderada
+    por la cuenca, media de todas las celdas o una celda. Con variables en niveles, un selector de
+    nivel. Descarga de las series en CSV.
+  \item[Análisis] Resumen del período y valores mensuales (ponderados por la cuenca), peso de cada
+    celda en la cuenca, validación del formato, procedencia, y las dos exportaciones
+    (\S\ref{sec:app-export}).
+\end{description}
+
+\paragraph{Peso de las celdas.} El peso de cada celda es la fracción de su área dentro de la cuenca
+(intersección exacta de polígonos en el UTM de la cuenca), normalizada para sumar 1. Así una media
+de cuenca no cuenta igual una celda que apenas toca el borde.
+
+\paragraph{Agregación en el tiempo.} Los flujos y la precipitación se asignan al \emph{inicio} del
+intervalo al agregar (el valor rotulado a la 01:00 pertenece a la hora 00--01), así un día suma sus
+24 valores propios.
+
+\section{Trabajos en segundo plano}
+
+Cada descarga es una carpeta en la carpeta de trabajo, con:
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Archivo & Contenido \\
+\midrule
+\code{job.json} & configuración: proveedor, cuenca, margen, período, variables, niveles, DEM \\
+\code{status.json} & estado (\code{queued}, \code{running}, \code{done}, \code{failed}, \code{cancelled}), pid, error \\
+\code{log.txt} & registro completo \\
+\code{basin.gpkg} & la cuenca usada \\
+\code{result.nc} & resultado en formato intermedio, con su procedencia al lado \\
+\code{dem/} & el DEM y su procedencia, si se pidió \\
+\bottomrule
+\end{tabular}
+\end{center}
+\code{runner.py} corre el trabajo en un proceso aparte, escribe el estado al empezar y al terminar y
+guarda cualquier error (incluido Ctrl-C). Un trabajo marcado \code{running} cuyo proceso ya no existe
+(computador apagado, proceso terminado) se muestra como \code{lost}.
+
+\paragraph{Avance.} Se lee de las líneas de registro de los adaptadores (\code{ARCO-ERA5 i/n},
+\code{CDS i/n}, \code{ECMWF i/n}). El tiempo restante extrapola el ritmo medio de las últimas partes,
+descartando las pausas (pasos más de diez veces la mediana: el computador suspendido). Con ARCO y
+ECMWF cada día cuesta lo mismo y la estimación es buena; con el CDS cada petición espera su propia
+cola y es gruesa.
+
+\paragraph{Cancelar y reanudar.} Cancelar termina el proceso y sus hijos. Lo descargado queda en el
+caché, porque cada archivo se escribe completo o no se escribe, así que \emph{Reanudar} (de un trabajo
+cancelado, perdido o fallido) baja solo lo que falta.
+
+\section{Exportaciones}
+\label{sec:app-export}
+
+\subsection{A CHM 1.5}
+Escribe el resultado en su grilla nativa (CHM escala por su cuenta, \S\ref{cap:escritores}). Avisa si
+la cuenca no queda completa entre los centros de celda (CHM extrapolaría ahí; hay que subir el margen
+y volver a descargar). Opciones:
+\begin{itemize}
+  \item gradiente térmico: constante (con su valor), desde los niveles de presión (por hora y celda,
+        ec.~\eqref{eq:lapseniveles}), el del producto, o ninguno;
+  \item grilla: nativa, la de CR2MET (0,05°) u otra de paso dado, con \code{regrid}.
+\end{itemize}
+
+\subsection{A MuSA (FSM2)}
+Escala al DEM del trabajo y escribe el forzante, el DEM y la máscara de la cuenca
+(\code{core.export_musa}):
+\begin{enumerate}
+  \item Toma el DEM descargado con el trabajo (o una ruta a otro GeoTIFF). Sin DEM, se detiene: MuSA
+        necesita una grilla proyectada.
+  \item Arma la grilla: la caja de la cuenca, ajustada hacia afuera a la resolución pedida (500~m por
+        defecto), en el CRS del DEM, comprobando que el DEM la cubra. El margen para el horizonte es
+        el que el DEM tenga, hasta 5~km.
+  \item Construye el destino con terreno (\code{Target.from_dem}) y escala con
+        \code{ScalingOptions(model="fsm2")}, con el gradiente térmico elegido (automático, desde los
+        niveles, anclado a la superficie o constante). Si el producto no trae onda larga, la app lo
+        advierte y no deja exportar hasta que el usuario marque la parametrización inspirada en
+        Crawford--Duchon (\S\ref{cap:escalamiento}): es una decisión de método, no un relleno
+        silencioso.
+  \item Escribe la máscara: 1 en las celdas cuyo centro cae dentro de la cuenca.
+  \item Muestra los valores para \code{config.py} (rutas, \code{date_ini}, \code{date_end},
+        \code{dt}), el número de celdas activas, la tabla de decisiones del escalamiento y las notas.
+\end{enumerate}
+Un archivo por mes o por día. La app avisa cuando celdas por pasos de tiempo superan $2\times10^{8}$
+(memoria y disco).
+
+\paragraph{Prueba real} \mC. Trabajo HRES 0,1° de El Yeso, exportado a 500~m: 2,4~s, grilla de
+57~$\times$~46 celdas, 2490 activas, \code{dt}~=~10\,800. Decisiones: \code{tas} desde los niveles,
+\code{ps} hipsométrica, \code{hurs} desde los niveles, \code{rsds} sobre terreno, \code{rlds} por
+emisividad y altura, \code{pr} interpolada. Rangos de valores plausibles. \mH{} Una fracción mínima
+(0,01\,\%) de valores de humedad relativa bajo 1\,\% merece revisión. Esta prueba es anterior a los
+cambios de método del 29-dic-2026 (humedad en $\ln e$, extrapolación acotada, cielo visible
+inclinado, onda corta por subintervalos); falta repetirla \mP.

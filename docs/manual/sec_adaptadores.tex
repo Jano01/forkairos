@@ -1,0 +1,268 @@
+% ======================================================================
+\chapter{Adaptadores: de cada producto al formato intermedio}
+\label{cap:adaptadores}
+
+Un adaptador \textbf{solo recorta, renombra y convierte unidades y convenciones} (por ejemplo, la
+humedad de los niveles de fase mixta a agua, \S\ref{sec:humedadagua}). Nunca corrige sesgo ni escala al
+terreno: eso lo hace \code{forkairos.scaling}, igual para todos los productos
+(\code{adapters/base.py}). Cada adaptador devuelve un \code{Fetched} con el conjunto de datos y su
+procedencia hasta ese punto. Todos siguen la misma secuencia final: recortar valores negativos
+pequeños, completar las variables derivadas, ordenar dimensiones y aplicar los atributos canónicos
+(\code{schema.finalize}). Todos seleccionan el período con la misma regla
+(\code{adapters.base.select_period}, \S\ref{sec:tiempo}).
+
+\section{Resumen de las fuentes}
+
+\begin{table}[htbp]
+\centering\small
+\caption{Fuentes disponibles. Tiempos y volúmenes medidos por el autor en diciembre de 2026 \mC.}
+\label{tab:fuentes}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright}p{1.6cm}>{\raggedright}p{2.2cm}l>{\raggedright}p{1.3cm}>{\raggedright}p{1.4cm}X@{}}
+\toprule
+Adaptador & Resolución & Período & Paso & Onda larga & Niveles & Acceso y costo \\
+\midrule
+\code{era5_arco} & 0,25° & 1940 a $\sim$1 semana atrás (ERA5T) & 1 h & sí & 37 (t, z, q) &
+  Sin cuenta. Baja cada hora del globo: un mes de superficie $\sim$15 GB y $\sim$10 min; con niveles,
+  $\sim$185 GB y $\sim$1 h 15 min más \\
+\code{era5} (CDS) & 0,25° & 1940 a unos días atrás (ERA5T) \mH & 1 h & sí & sí (t, r, z) &
+  Cuenta del CDS. Una petición por mes, que hoy espera horas en cola (11,6 h para un mes con niveles) \\
+\code{ecmwf_open} & 0,1° y 0,25° & 0,25° desde 6-mar-2024; 0,1° desde 21-oct-2026 & 3 h & sí & 13--14 (t, r, gh) &
+  Sin cuenta, CC BY 4.0. Un día con 3 niveles: 0,45 GB y 25 s (0,1°); 0,08 GB y 17 s (0,25°) \\
+\code{open_meteo} & 0,25° o 0,1° & según modelo & 1 h & no & solo pronóstico &
+  Sin cuenta, uso no comercial, CC BY 4.0. Segundos a minutos \\
+\code{local} & la del archivo & la del archivo & la del archivo & según producto & según producto &
+  Archivo propio con especificación YAML \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Archivo local con especificación YAML (\code{local})}
+
+Lee un NetCDF con dimensión de tiempo y una grilla regular, o una 2D separable, descrito por una
+especificación YAML que declara las \textbf{unidades reales} de cada variable. Manda la
+especificación, no el archivo: hay productos en uso con etiquetas equivocadas (presión en Pa rotulada
+\code{hPa}, hallazgo H-17 de SnowDA7). Cuando el atributo \code{units} del archivo difiere del de la
+especificación, la procedencia lo anota (``el archivo dice \code{hPa}; la especificación, \code{Pa},
+que se usa''), así un error en la especificación también queda a la vista. Cada variable
+puede llevar una nota que pasa a la procedencia. La especificación incluida describe el forzante
+HRES-MBCn de Courard (corregido con MBCn \citep{cannon2018} contra CR2MET v2.5):
+\begin{lstlisting}[style=sh]
+product: "ECMWF HRES, MBCn-corrected against CR2MET v2.5 (Courard 2024)"
+dims: {time: datetime, y: ygrid_0, x: xgrid_0}
+coords: {lat: gridlat_0, lon: gridlon_0}
+orog: HGT_P0_L1_GST          # repetida en cada paso; se comprueba constante
+accumulation_label: end      # [H] no documentado; se supone fin del intervalo
+variables:
+  tas: {source: t, units: degC}
+  hurs: {source: rh, units: "%"}
+  pr: {source: p, units: mm/hr}
+  ps: {source: press, units: Pa, note: "labelled hPa in the file; values are Pa (H-17)"}
+  rsds: {source: Qsi, units: W m-2}
+  tas_lapse_rate: {source: t_lapse_rate, units: C/m, note: "constant 0.0063 K/m"}
+\end{lstlisting}
+Las especificaciones de \code{src/forkairos/products/} se nombran sin extensión
+(\code{spec="hres_mbcn_courard"}). El adaptador convierte una grilla 2D regular a ejes \code{lat} y
+\code{lon} de una dimensión (si no es separable, queda como \code{(y, x)}). Con
+\code{accumulation_label: start}, los acumulados se corren un paso hacia adelante para que la
+etiqueta marque el fin del intervalo; se lee un paso extra antes del período para no perder el
+primero. Comprueba además, en los pasos
+primero, central y último, que un campo repetido en el tiempo (como \code{orog}) no cambie antes de
+usarlo como estático. En HRES-MBCn, el gradiente térmico del archivo es constante, 0,0063~\ensuremath{\mathrm{K\,m^{-1}}}
+\mC, y el producto no trae onda larga. CR2MET es diario y HRES-MBCn es horario: cómo se pasó la
+corrección de la escala diaria a la horaria (factores diarios aplicados a cada hora, o un ajuste
+horario) no está descrito en este manual y hay que tomarlo de la tesis de Courard \mT. Afecta
+sobre todo al ciclo diario de la temperatura y a la intensidad horaria de la precipitación.
+
+\section{ERA5 desde el Copernicus CDS (\code{era5})}
+
+ERA5 \citep{hersbach2020}, horario, de niveles únicos (\code{reanalysis-era5-single-levels}) y, si se
+piden, de niveles de presión (\code{reanalysis-era5-pressure-levels}). El adaptador separa la
+planificación y la descarga (\code{plan}, \code{download}) de la conversión (\code{from_files}), así
+la conversión se prueba sin red.
+
+\paragraph{Peticiones.} Una petición por mes y conjunto de datos con \textbf{todas las variables
+juntas} y exactamente los días pedidos (la v0.1 pedía el producto cartesiano de años, meses y días),
+más una petición para la orografía. El área se ajusta hacia afuera a la grilla de 0,25°. Desde
+octubre de 2026 el CDS rechaza una petición si el usuario ya tiene demasiadas en cola para el mismo
+conjunto de datos; de 12 peticiones en paralelo fueron rechazadas 9, y una aceptada esperó 5,5 horas
+en cola para correr en un minuto \mC. Por eso las de cada conjunto de datos van \emph{una tras otra}
+(superficie y niveles en paralelo), y ante un rechazo por cola llena se espera y reintenta
+(\code{retry_wait} = 120 s, hasta \code{max_wait} = 24 h). Cuando la petición mezcla variables
+instantáneas y acumuladas, el CDS responde con un zip de dos NetCDF, que se juntan.
+
+\paragraph{Caché.} El nombre del archivo incluye el área y un código del conjunto de variables
+(la v0.1 reutilizaba el archivo de otra cuenca con las mismas fechas).
+
+\paragraph{Variables.}
+\begin{table}[htbp]
+\centering\small
+\caption{Variables de ERA5 y su conversión.}
+\label{tab:era5}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\fk{} & Nombre de petición & Nombre corto, unidad & Tratamiento \\
+\midrule
+\code{tas} & \code{2m_temperature} & \code{t2m}, K & instantánea \\
+\code{tdps} & \code{2m_dewpoint_temperature} & \code{d2m}, K & instantánea \\
+\code{pr} & \code{total_precipitation} & \code{tp}, m & acumulada en la hora, ec.~\eqref{eq:acumulado} \\
+\code{prsn} & \code{snowfall} & \code{sf}, m de agua & acumulada en la hora \\
+\code{rsds} & \code{surface_solar_radiation_downwards} & \code{ssrd}, \ensuremath{\mathrm{J\,m^{-2}}} & acumulada en la hora \\
+\code{rlds} & \code{surface_thermal_radiation_downwards} & \code{strd}, \ensuremath{\mathrm{J\,m^{-2}}} & acumulada en la hora \\
+\code{uas}, \code{vas} & \code{10m_u/v_component_of_wind} & \code{u10}, \code{v10}, \ensuremath{\mathrm{m\,s^{-1}}} & instantáneas \\
+\code{ps} & \code{surface_pressure} & \code{sp}, Pa & instantánea \\
+\code{clt} & \code{total_cloud_cover} & \code{tcc}, 0--1 & instantánea \\
+\code{orog} & \code{geopotential} (invariante) & \code{z}, \ensuremath{\mathrm{m^2\,s^{-2}}} & $z/g_0$, $g_0=9{,}80665$ \\
+\code{ta}, \code{hur}, \code{zg} & niveles de presión & \code{t}, \code{r}, \code{z} & $z_g = \Phi/g_0$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Supuesto de tiempo.} Las variables acumuladas de ERA5 horario son sumas sobre la hora que
+termina en \code{valid_time} (documentación del CDS), lo que calza con la convención de \fk{}. ERA5-Land
+es distinto (acumula desde las 00 UTC) y \textbf{no} está cubierto.
+
+\paragraph{Prueba real.} Julio de 2020, cabecera de El Yeso (2~$\times$~2 celdas), niveles
+700/600/500~hPa: 11,6 h en total, casi todo de cola \mC.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{series_era5.png}
+\caption{ERA5 horario en formato intermedio, julio de 2020, cabecera de El Yeso (media de 4 celdas):
+temperatura diaria con su rango horario, precipitación diaria y onda corta media diaria. Flujos en
+unidades SI, medias del intervalo; aquí se muestran en unidades de lectura.}
+\label{fig:series}
+\end{figure}
+
+\section{ERA5 desde la copia ARCO de Google (\code{era5_arco})}
+
+Google publica ERA5 completo en \code{gs://gcp-public-data-arco-era5}, sin cuenta, cola ni límite
+(ARCO-ERA5, \url{https://github.com/google-research/arco-era5}). La idea de usarlo fue del autor, a
+partir de un ``ERA5 data downloader'' visto en LinkedIn. Se lee por HTTPS simple, sin \code{gcsfs} ni
+\code{zarr}: solo \code{numcodecs} para descomprimir.
+
+\paragraph{Qué tiene} (leído del índice del almacén el 23-dic-2026) \mC. Almacén
+\code{ar/full_37-1h-0p25deg-chunk-1.zarr-v3}, horario, 0,25°, desde 1940-01-01; ERA5 definitivo hasta
+\code{valid_time_stop} ($\sim$3 meses atrás) y ERA5T preliminar hasta \code{valid_time_stop_era5t}
+($\sim$1 semana). Los nombres son los de petición del CDS; el tiempo está en horas desde 1900-01-01,
+así que el bloque de una hora es su índice. Hay 37 niveles con temperatura, geopotencial y humedad
+específica, pero \textbf{no humedad relativa en niveles} ni ERA5-Land.
+
+\paragraph{La limitación.} Cada bloque es \textbf{una hora del globo entero} (721~$\times$~1440;
+$\sim$2,5 MB por campo de superficie y $\sim$85 MB por campo de niveles, con sus 37 niveles). Una
+cuenca chica igual baja el globo y lo recorta al vuelo (tabla~\ref{tab:fuentes}).
+
+\paragraph{Diseño.} Escribe un NetCDF por día con la disposición de los archivos del CDS, de modo que
+la conversión es la misma \code{era5.from_files} y las dos fuentes se comparan campo a campo. Si se
+corta, lo escrito queda en caché. Avisa en la procedencia los días ERA5T y rechaza fechas fuera del
+archivo.
+
+\paragraph{Humedad relativa en niveles.} Se deriva de la humedad específica $q$, la temperatura $T$ y
+la presión $p$ con la saturación del IFS (agua sobre 0~\ensuremath{\mathrm{^{\circ}C}}, hielo bajo
+$-23$~\ensuremath{\mathrm{^{\circ}C}} y una mezcla cuadrática entre medio; documentación del IFS Cy41r2, parte IV,
+secc.~7.2.1, como la \code{relative_humidity} del CDS):
+\begin{align}
+  e_{s,w} &= 611{,}21\,\exp\!\Big(17{,}502\,\frac{T-T_0}{T-32{,}19}\Big),\qquad
+  e_{s,i} = 611{,}21\,\exp\!\Big(22{,}587\,\frac{T-T_0}{T+0{,}7}\Big), \label{eq:esifs}\\
+  \alpha &= \min\!\Big(1,\max\!\Big(0,\frac{T-T_i}{T_0-T_i}\Big)\Big)^2,\qquad
+  e_s = \alpha\,e_{s,w} + (1-\alpha)\,e_{s,i}, \\
+  e &= \frac{q\,p}{\varepsilon + (1-\varepsilon)\,q},\qquad \mathrm{HR} = 100\,\frac{e}{e_s},
+\end{align}
+con $T_0 = 273{,}16$~K, $T_i = 250{,}16$~K y $\varepsilon = R_d/R_v = 0{,}621981$.
+
+\paragraph{Humedad bajo la superficie del modelo.} ECMWF mantiene la humedad relativa constante bajo
+la orografía del modelo, igual al nivel más bajo del modelo, y extrapola la temperatura desde la
+superficie (ECMWF 2011, citado por \citealp{fiddes2014}, secc.~2.2). Derivarla de $q$ con la
+temperatura extrapolada (más cálida) daba aire demasiado seco: 58\,\% contra 89\,\% a 700~hPa en El
+Yeso, 1--7 jul 2020 \mC. Como ARCO no trae el nivel más bajo del modelo, en los niveles con
+$z_g < $\code{orog} la humedad se toma de la humedad a 2~m de la celda, sobre agua:
+$100\,e_s(T_d)/e_s(T)$ con la ec.~\eqref{eq:magnus} (\code{era5_arco.underground_humidity}). Es un
+reemplazo razonable pero no comprobado: la humedad a 2~m no es la de un nivel enterrado y su error no
+está medido \mH. Con niveles de presión, \code{tas} y \code{tdps} siempre se
+descargan. La procedencia anota la fracción reemplazada.
+
+\paragraph{Comparación con el CDS} (cabecera de El Yeso, 1--2 jul 2020) \mC. Los 10 campos de
+superficie y la orografía son iguales a la precisión de empaquetado del CDS (diferencia relativa
+$\le 5\times10^{-4}$), incluida la hora de los acumulados. En niveles, \code{ta} y \code{zg} son
+iguales; \code{hur} sobre el terreno difiere con mediana 0,6--3 puntos y percentil 99 de 10--14
+puntos. \mH{} El CDS interpola la humedad relativa misma, y aquí sale de la específica interpolada.
+Tras la corrección bajo la superficie, la \code{hurs} escalada con TopoSCALE difiere de la del CDS en
+$-1{,}3$ puntos de media (antes $-9{,}4$) y percentil 99 de 11 (antes 38). Estas comparaciones son
+anteriores al paso de la humedad de niveles a agua (29-dic-2026), que se aplica igual a ambas fuentes.
+
+\section{ECMWF HRES desde ECMWF Open Data (\code{ecmwf_open})}
+
+El pronóstico de alta resolución del IFS (HRES, stream \code{oper}) se publica como datos abiertos,
+CC BY 4.0, sin cuenta (\url{https://www.ecmwf.int/en/forecasts/datasets/open-data}). La idea de
+incorporarlo como fuente, con su límite hacia atrás, fue del autor. Se lee del espejo de Google
+(\code{storage.googleapis.com/ecmwf-open-data}, rápido, por defecto); el de AWS responde
+``SlowDown'' a ráfagas cortas y queda de respaldo.
+
+\paragraph{Archivo} (leído de los índices el 27-dic-2026) \mC. Un GRIB2 global por corrida y plazo,
+con un índice JSON por líneas que da los bytes de cada campo: solo se bajan los campos pedidos, con
+peticiones HTTP Range (cada campo sigue siendo el globo, $\sim$0,3 MB a 0,25° y $\sim$1,5 MB a 0,1°).
+Tres disposiciones de rutas según la fecha; a 0,1° hay archivos separados de superficie y de
+niveles. Grilla regular de 90 a $-90$ y desde $-180$ hacia el este; empaquetado CCSDS, decodificado
+con ecCodes bajo un candado global (ecCodes no es seguro entre hilos en su primer uso).
+
+\paragraph{Qué hay y desde cuándo.}
+\begin{itemize}
+  \item 0,25° desde febrero de 2024, pero punto de rocío y radiación descendente (\code{2d},
+        \code{ssrd}, \code{strd}) recién desde el 6-mar-2024;
+  \item la altura del modelo (\code{z} en el plazo 0) desde el 3-dic-2024; antes se usa la de ese día
+        y se anota. Si un cambio de ciclo del IFS cambió la orografía antes de esa fecha, la altura
+        usada no es la del modelo que produjo los datos \mH;
+  \item nieve y nubosidad (\code{sf}, \code{tcc}) desde el 21-nov-2025;
+  \item 0,1° desde la corrida de 12 UTC del 20-oct-2026 (primer día completo, el 21);
+  \item niveles 1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100 y 50~hPa (más 10 a 0,1°):
+        \textbf{no hay 550, 650 ni 750}.
+\end{itemize}
+El plan rechaza fechas, variables o niveles que el archivo no tiene.
+
+\paragraph{Serie continua desde un pronóstico.} \textbf{No es reanálisis.} Se unen las corridas de 00
+y 12 UTC con plazos de 3 a 12~h: el día $D$ tiene los ocho intervalos de 3~h con fin en
+$D$~03:00, \ldots, $D{+}1$~00:00, de las corridas de $D$~00 y $D$~12 UTC. Los campos acumulados
+(desde el inicio de la corrida) se restan dentro de cada corrida,
+\begin{equation}
+  A_{(s-3,\,s]} = A_{0\to s} - A_{0\to s-3},\qquad s\in\{3,6,9,12\}\ \text{h},\quad A_{0\to 0}=0,
+  \label{eq:desacum}
+\end{equation}
+así un total de 3~h nunca mezcla dos corridas, y se convierte a flujo con $\Delta t = 10\,800$~s.
+\textbf{El paso es de 3~h}: en MuSA hay que poner \code{dt = 10800}; CHM lo toma del archivo.
+\mH{} Este ensamblado es la práctica habitual para series de pronóstico; falta ver cuánto cambia al
+usar también las corridas de 06 y 18 UTC.
+
+\paragraph{Unidades.} Se comprueban contra la clave \code{units} de cada campo GRIB antes de
+convertir: \code{tp} en m, \code{sf} en ``m of water equivalent'', \code{ssrd} y \code{strd} en
+\ensuremath{\mathrm{J\,m^{-2}}}, \code{tcc} en (0--1), \code{z} en \ensuremath{\mathrm{m^2\,s^{-2}}}, \code{r} en \% y \code{gh} en gpm.
+
+\paragraph{Prueba real, El Yeso} \mC. Comparado con ERA5 (ARCO) el 1-jul-2025 en la misma grilla de
+0,25°, la radiación sube en el mismo intervalo (la desacumulación está alineada) y las diferencias de
+valor siguen a la topografía de cada modelo (hasta $\pm 600$~m entre celdas).
+
+\section{Open-Meteo (\code{open_meteo})}
+
+Un solo adaptador para todos los modelos, elegidos con \code{model}: \code{era5}, \code{era5_land}
+(archivo histórico), \code{ecmwf_ifs025}, \code{ecmwf_aifs025_single} y \code{gfs025} (pronóstico).
+Solo grillas regulares. Comprobado contra la API el 22-dic-2026 \mC:
+\begin{itemize}
+  \item \textbf{Sin reducción de escala de Open-Meteo.} Por defecto la API ajusta cada punto a un DEM
+        de 90~m: dos puntos en la misma celda de ERA5 recibían $-15{,}1$ y $-8{,}5$~\ensuremath{\mathrm{^{\circ}C}}. Se
+        pide con \code{elevation=nan}: los valores son los de la celda y la altura devuelta, la de la
+        celda, que se usa como \code{orog}.
+  \item \textbf{Nodos exactos.} Se piden los nodos de la grilla del modelo con
+        \code{cell_selection=nearest} y se comprueba que la API devuelva esos nodos.
+  \item \textbf{Modelo fijado.} El \code{best_match} del archivo histórico mezcla productos (en 2020
+        devolvía ECMWF IFS, no ERA5). El extremo de la API depende del modelo, no de las fechas.
+  \item \textbf{Sin onda larga}: Open-Meteo no la ofrece (\code{terrestrial_radiation} es radiación
+        solar en el tope de la atmósfera). Tampoco nieve: su unidad (cm de nieve) tiene una densidad
+        no documentada.
+  \item \code{era5_land} solo entrega temperatura y humedad: el resto viene vacío, y el adaptador
+        falla nombrando lo que falta.
+  \item Niveles de presión solo en los modelos de pronóstico (el archivo histórico los devuelve
+        vacíos). Su humedad se pasa de fase mixta a agua suponiendo la convención del IFS; para GFS no
+        está comprobado \mH.
+\end{itemize}
+Términos: API gratuita para uso no comercial; datos CC BY 4.0 con atribución \citep{zippenfenig2024}.
+Por decisión del autor (FK-3), Open-Meteo queda en segundo plano: pronóstico y pruebas rápidas.

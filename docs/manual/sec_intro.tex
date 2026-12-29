@@ -1,0 +1,93 @@
+% ======================================================================
+\chapter{Introducción}
+\label{cap:intro}
+
+\section{Qué problema resuelve}
+
+Los modelos de nieve e hidrológicos piden casi siempre el mismo puñado de variables: temperatura
+del aire, humedad, precipitación, radiación de onda corta y de onda larga, viento y presión. Cada
+producto, en cambio, las nombra, acumula, rotula y empaqueta a su manera, y las correcciones por
+terreno son fáciles de aplicar dos veces o ninguna. La versión 0.1 de \fk{} (rama \code{main})
+descargaba desde Open-Meteo y ERA5 y unificaba nombres, pero tenía errores que entregaban datos
+equivocados sin aviso: la ``onda larga'' de Open-Meteo era en realidad radiación solar en el tope de
+la atmósfera; Open-Meteo ya reducía de escala con un DEM propio, de modo que cualquier corrección
+posterior se aplicaba dos veces; la caché de ERA5 no dependía del área y una cuenca recibía los datos
+de otra; y no se conocía la altura de las celdas del producto, que es el requisito de cualquier
+reducción de escala por elevación. El diagnóstico completo está en
+\code{docs/EVALUACION_v2.md}, secciones 1 y 2.
+
+La versión 0.2 (rama \code{v2}) se reescribió desde un núcleo nuevo con cuatro ideas:
+\begin{enumerate}
+  \item \textbf{Un formato intermedio único} con nombres cortos de CMIP, unidades SI, metadatos CF y
+        la altura de la celda de origen (\code{orog}) como campo obligatorio.
+  \item \textbf{Comprobación} de estructura, unidades, rangos físicos y valores faltantes, que
+        informa todos los problemas a la vez.
+  \item \textbf{Escalamiento al destino solo donde hace falta y se puede}, decidido variable por
+        variable con reglas explícitas, y registrado con su motivo.
+  \item \textbf{Procedencia} en JSON junto a cada salida.
+\end{enumerate}
+
+\begin{lstlisting}[style=sh,caption={Flujo de datos de \fk{}.},label=lst:flujo]
+producto --adaptador--> formato intermedio --escalamiento (si procede)--> escritor --> forzante
+(ERA5, HRES,            CF, SI, grilla       decide por variable           MuSA/FSM2,    + procedencia
+ Open-Meteo, NetCDF     nativa, con la       y lo registra                 CHM 1.5,      (.json)
+ local)                 altura de la celda                                 NetCDF CF
+\end{lstlisting}
+
+\section{El lugar de \fk{}}
+
+Por decisión del autor (FK-1, 22-dic-2026), \fk{} tiene un doble rol: es un proyecto propio, con
+usuarios fuera de la tesis, y es además la capa de forzantes de los proyectos SPTC y SnowDA7, que lo
+instalan en una versión fijada. De ahí se siguen dos reglas de diseño: el núcleo no depende de nada
+de SPTC ni de SnowDA7, y los escritores para CHM y MuSA viven en \fk{}.
+
+El nicho de \fk{}, que las herramientas parecidas revisadas no cubren juntas
+(tabla~\ref{tab:herramientas}), es la combinación de: (1) varios productos de reanálisis y pronóstico en grilla regular, y archivos
+locales en grilla regular o 2D separable descritos por una especificación, al mismo formato; (2) un escalamiento que decide por variable si hace falta y
+si se puede, y lo registra; y (3) escritores para modelos de nieve verificados contra el código de
+los propios modelos.
+
+\begin{table}[htbp]
+\centering\small
+\caption{Herramientas parecidas y su relación con \fk{} (búsqueda del 22-dic-2026).}
+\label{tab:herramientas}
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+Herramienta & Qué hace & Relación con \fk{} \\
+\midrule
+TopoPyScale & TopoSCALE sobre datos con convenciones de ERA5; salida en clústeres, puntos o grilla
+  \citep{filhol2023} & Referencia y validación cruzada del escalamiento (pendiente) \\
+CWARHM / datatool & Flujo reproducible de SUMMA/mizuRoute: descarga y fusión de ERA5
+  \citep{knoben2022} & Mismo principio (separar lo independiente del modelo), atado a un modelo \\
+Herbie & Descarga pronósticos por rangos de bytes & Postergado: \code{ecmwf_open} hace lo mismo para HRES sin dependencia extra \\
+EASYMORE & Remapeo de grillas a polígonos por área & Útil si el destino fueran unidades de respuesta \\
+eWaterCycle, era5cli & Forzantes desde ERA5 para varios modelos; descarga por línea de comandos & Antecedentes; sin escalamiento por terreno \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Estado actual}
+
+\begin{itemize}
+  \item Versión \code{0.2.0.dev0}, rama \code{v2}, licencia MIT. La rama \code{main} conserva la v0.1.
+  \item 190 pruebas automáticas pasan sin red (una se omite si el conjunto de prueba no trae viento);
+        4 más usan red y se activan aparte.
+  \item Adaptadores: archivo local (NetCDF con especificación YAML), ERA5 desde la copia ARCO de
+        Google, ERA5 desde el Copernicus CDS, ECMWF HRES desde ECMWF Open Data y Open-Meteo.
+  \item DEM públicos: Copernicus GLO-30 y GLO-90, NASADEM y ALOS AW3D30.
+  \item Escalamiento: temperatura (gradiente o TopoSCALE), presión, humedad, onda corta con terreno,
+        onda larga ajustada o parametrizada, precipitación con remapeo opcional que conserva la masa
+        total, viento coherente entre velocidad y componentes.
+  \item Escritores: MuSA/FSM2 (forzantes, DEM y máscara) y CHM 1.5.
+  \item Aplicación de escritorio en Streamlit, con descargas en segundo plano, mapa, series, análisis
+        y exportación a CHM y a MuSA.
+\end{itemize}
+
+\section{Convenciones de este documento}
+
+Se usan las marcas de los proyectos del autor: \mC{} comprobado (en código, documentación o con
+datos, con la fuente), \mH{} hipótesis, \mP{} propuesta o decisión de diseño revisable, \mT{}
+pendiente. Las variables se nombran con el vocabulario de \fk{} (\code{tas}, \code{pr}\ldots;
+tabla~\ref{tab:vocabulario}). Los símbolos de las ecuaciones se resumen en el
+apéndice~\ref{ap:simbolos}. Los nombres de funciones y archivos van en \code{monoespaciado} y se
+refieren al paquete \code{forkairos} dentro de \code{src/}.

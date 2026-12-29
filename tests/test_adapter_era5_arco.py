@@ -25,7 +25,8 @@ def field(array, hour, nlev=None):
     cols = np.arange(NLON, dtype="f8")[None, :]
     g = BASE[array] * (1 + 1e-4 * rows + 1e-6 * cols) + 0 * hour
     if nlev is not None:
-        g = np.stack([g * (1 + 0.01 * k) for k in range(nlev)])
+        # level k is the k-th lowest pressure: geopotential must fall as k (pressure) grows
+        g = np.stack([g * ((1 - 0.1 * k) if array == "geopotential" else (1 + 0.01 * k)) for k in range(nlev)])
     return g.astype("<f4")
 
 
@@ -63,7 +64,9 @@ def test_hour_index_is_hours_since_1900():
 def test_plan_one_file_per_day_and_orog(tmp_path):
     reqs = era5_arco.plan(DOMAIN, "2020-07-30", "2020-08-01", cache_dir=tmp_path, pressure_levels=[600, 700])
     kinds = [r.dataset for r in reqs]
-    assert kinds.count("arco-single") == 3 and kinds.count("arco-plev") == 3 and kinds[-1] == "arco-orog"
+    # three days plus the stamp 2-Aug 00:00 that closes the last interval
+    assert kinds.count("arco-single") == 4 and kinds.count("arco-plev") == 4 and kinds[-1] == "arco-orog"
+    assert reqs[-3].body["day"] == "2020-08-02" and reqs[-3].body["hours"] == 1
     assert reqs[1].body["levels"] == [700, 600]
     with pytest.raises(ValueError, match="not in ARCO"):
         era5_arco.plan(DOMAIN, "2020-07-01", "2020-07-01", cache_dir=tmp_path, pressure_levels=[650, 666])
@@ -94,7 +97,7 @@ def test_fetch_values_units_and_cache(tmp_path):
 def test_era5t_is_noted_and_beyond_the_store_is_refused(tmp_path):
     store = FakeStore(stop="2020-07-01", stop_t="2020-07-03")
     f = era5_arco.fetch(DOMAIN, "2020-07-01", "2020-07-02", ["tas"], cache_dir=tmp_path, getter=store)
-    assert any("ERA5T" in n and "2020-07-02..2020-07-02" in n for n in f.provenance.notes)
+    assert any("ERA5T" in n and "2020-07-02..2020-07-03" in n for n in f.provenance.notes)
     with pytest.raises(ValueError, match="reaches 2020-07-03"):
         era5_arco.fetch(DOMAIN, "2020-07-03", "2020-07-04", ["tas"], cache_dir=tmp_path, getter=store)
 
@@ -127,15 +130,19 @@ def test_pressure_levels(tmp_path, monkeypatch):
     assert float(ds["ta"].sel(plev=70000.0, **cell)) == pytest.approx(250.0 * sig * 1.02, rel=1e-6)
     assert float(ds["zg"].sel(plev=50000.0, **cell)) == pytest.approx(50000.0 * sig / 9.80665, rel=1e-6)
     t, q = 250.0 * sig * 1.02, 0.001 * sig * 1.02
-    assert float(ds["hur"].sel(plev=70000.0, **cell)) == pytest.approx(
-        float(era5_arco.relative_humidity_ifs(np.array(t), np.array(q), np.array(70000.0))), rel=1e-5)
+    from forkairos.units import relative_humidity_mixed_to_water
+    mixed = float(era5_arco.relative_humidity_ifs(np.array(t), np.array(q), np.array(70000.0)))
+    assert float(ds["hur"].sel(plev=70000.0, **cell)) == pytest.approx(           # over water
+        float(relative_humidity_mixed_to_water(mixed, t)), rel=1e-5)
+    assert float(ds["hur"].sel(plev=70000.0, **cell)) < mixed                   # below 0 C: lower
     assert any("hur derived" in n for n in f.provenance.notes)
 
 
 def test_traffic_estimate(tmp_path):
     reqs = era5_arco.plan(DOMAIN, "2020-07-01", "2020-07-31", cache_dir=tmp_path, pressure_levels=[700])
     gb = era5_arco.traffic_gb(reqs)
-    assert gb == pytest.approx((31 * 24 * 8 * 2.5 + 31 * 24 * 3 * 85 + 2.5) / 1024)
+    hours = 31 * 24 + 1                                    # plus the closing stamp 1-Aug 00:00
+    assert gb == pytest.approx((hours * 8 * 2.5 + hours * 3 * 85 + 2.5) / 1024)
 
 
 def test_underground_humidity_follows_the_ecmwf_convention():
@@ -147,7 +154,7 @@ def test_underground_humidity_follows_the_ecmwf_convention():
         "orog": t * 0 + 3500.0, "tas": t, "tdps": t - 2.0}, coords={"plev": [70000.0, 60000.0]})
     out, frac = era5_arco.underground_humidity(ds)
     assert frac == 0.5
-    near = float(era5_arco.relative_humidity_ifs_dewpoint(270.0, 268.0))
+    near = float(100.0 * era5_arco._es_water(268.0) / era5_arco._es_water(270.0))   # over water
     assert float(out["hur"].sel(plev=70000.0)) == pytest.approx(near)      # below ground: 2 m value
     assert float(out["hur"].sel(plev=60000.0)) == 60.0                     # above ground: unchanged
     assert out["hur"].dims == ("plev", "lat", "lon")

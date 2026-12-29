@@ -77,7 +77,9 @@ class Target:
         aspect = np.mod(np.arctan2(-dz_dx, -dz_dy), 2 * np.pi)
         azimuths = np.arange(n_azimuth) * 2 * np.pi / n_azimuth
         horizon = _horizons(dst, resolution, nb, ny, nx, azimuths)
-        svf = np.mean(np.cos(horizon) ** 2, axis=0)   # horizontal-surface approximation
+        from forkairos.scaling.methods import sky_view_factor
+        # of the tilted surface (Dozier and Frew 1990); was mean cos^2 h, a horizontal surface
+        svf = sky_view_factor(horizon, slope[nb:nb + ny, nb:nb + nx], aspect[nb:nb + ny, nb:nb + nx], azimuths)
 
         x = xmin + (np.arange(nx) + 0.5) * resolution
         y = ymax - (np.arange(ny) + 0.5) * resolution
