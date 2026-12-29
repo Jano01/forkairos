@@ -28,6 +28,7 @@ CONVENTIONS = {
         "accumulations": "sums over the hour ending at valid_time [C]",
         "radiation": "downward fluxes accumulated over the hour, turned into hour means [C]",
         "heights": "temperature and dew point at 2 m, wind at 10 m [C]",
+        "ps": "surface pressure sp of the model [C]",
         "native_resolution": "0.25 deg, hourly",
         "provider_corrections": "none (reanalysis)",
     },
@@ -40,21 +41,28 @@ CONVENTIONS = {
         "heights": "2 m, 10 m [C]",
         "native_resolution": "0.25 deg, hourly",
         "provider_corrections": "none (copy of ERA5)",
+        "ps": "surface_pressure of ERA5 [C]",
     },
     "ecmwf_open": {
         "hurs": "derived from the 2 m dew point over liquid water [C]",
-        "hur": _IFS_R + " [H: same IFS paramId 157 as ERA5]",
+        "hur": _IFS_R + " [C: GRIB paramId 157 'Relative humidity', as ERA5, read in an Open Data file "
+               "on 29-dic-2026; H: computed with the same mixed phase as ERA5]",
         "accumulations": "accumulated from the run start, differenced per 3 h step [C]",
         "radiation": "as the accumulations [C]",
         "heights": "2 m, 10 m [C]",
         "native_resolution": "0.25 deg (and 0.1 deg from 21-oct-2026), 3-hourly forecast",
         "provider_corrections": "none (forecast)",
+        "ps": "sp of the forecast [C]",
     },
     "open_meteo": {
-        "hurs": "relative_humidity_2m as given by Open-Meteo; saturation convention not documented [H]",
+        "hurs": "relative_humidity_2m as given by Open-Meteo: over liquid water for the era5 model [C: "
+                "consistent with Magnus over water from its own T and Td, 29-dic-2026]; other models [H]",
         "hur": "as given by Open-Meteo; convention not verified, not used for scaling [H]",
-        "accumulations": "hourly values for the preceding hour [H: as read in the API documentation, not re-checked]",
-        "radiation": "shortwave_radiation, mean over the preceding hour [H: as read in the API documentation, not re-checked]",
+        "accumulations": "hourly values for the preceding hour [C for era5: equal to ARCO ERA5 at the same "
+                         "stamps, 190 W m-2 off when shifted one hour, 29-dic-2026; other models H]",
+        "radiation": "shortwave_radiation, mean over the preceding hour [C for era5, as the accumulations]",
+        "ps": "surface_pressure computed by Open-Meteo, not the model's: for era5 2.5-3.5 hPa below ERA5 sp "
+              "on average, up to 12 hPa [C, 29-dic-2026]",
         "heights": "2 m, 10 m [C]",
         "native_resolution": "the model's grid (nodes requested exactly, elevation=nan)",
         "provider_corrections": "Open-Meteo's own downscaling switched off (elevation=nan) [C]",
@@ -65,6 +73,7 @@ CONVENTIONS = {
         "accumulations": "accumulation_label of the specification",
         "radiation": "as declared in the specification",
         "heights": "not stated by the specification",
+        "ps": "as declared in the specification",
         "native_resolution": "the file's grid",
         "provider_corrections": "per variable in the specification (history: bias_corrected_external ...)",
     },

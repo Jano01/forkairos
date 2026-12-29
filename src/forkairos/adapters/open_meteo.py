@@ -74,6 +74,12 @@ VARIABLES = {
 }
 DEFAULT = ["tas", "hurs", "pr", "rsds", "sfcWind", "sfcWindDir", "ps"]
 
+# Models whose relative_humidity_2m was checked over liquid water: against Magnus over water
+# from Open-Meteo's own temperature_2m and dew_point_2m (within 0.9 %, the rounding of both to
+# 0.1 C) and far from an ice basis (19.6 %), with 73 % of the hours below -10 C. Other models:
+# not checked, the basis stays unverified. (verification/README.md, case om_conventions)
+HUMIDITY_CHECKED = {"era5": "consistent with its dew point over water, El Yeso 1-6 Jul 2020, checked 29-dic-2026"}
+
 
 def grid_nodes(domain: Domain, spacing: float) -> tuple[np.ndarray, np.ndarray]:
     """Nodes of the model grid covering the domain box (snapped outwards)."""
@@ -245,6 +251,13 @@ def fetch(domain: Domain, start: str, end: str, model: str = "era5", variables: 
                           "are extrapolated by the model; hur as given, convention not verified: not used "
                           "for scaling the humidity")
 
+    if model in HUMIDITY_CHECKED and "hurs" in out:
+        out.attrs["forkairos_hurs_basis"] = ("liquid water (Open-Meteo relative_humidity_2m; " + HUMIDITY_CHECKED[model] + ")")
+    if "ps" in out:
+        prov.notes.append("ps is Open-Meteo's surface_pressure, not the model's own: for ERA5 it was "
+                          "2.5-3.5 hPa lower on average (up to 12 hPa) than ERA5 sp from ARCO at the same "
+                          "cells and altitudes (El Yeso, 1-6 Jul 2020, checked 29-dic-2026); for ERA5 prefer "
+                          "the era5_arco or era5 adapters")
     out = base.select_period(out, start, end)
     out = base.require_period(out, start, end, "1h", what=m.label)
     out = base.clip_small_negatives(out, prov)

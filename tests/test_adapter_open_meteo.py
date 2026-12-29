@@ -140,3 +140,11 @@ def test_real_era5_headwaters(domain, tmp_path):
     assert f.ds.sizes["time"] == 24
     assert 2500 < float(f.ds["orog"].min()) < float(f.ds["orog"].max()) < 5000
     assert validate(f.ds).ok
+
+
+def test_humidity_basis_only_where_checked(domain, tmp_path):
+    f = om.fetch(domain, "2020-07-01", "2020-07-01", "era5", cache_dir=tmp_path, session=FakeSession())
+    assert f.ds.attrs["forkairos_hurs_basis"].startswith("liquid water")
+    assert any("surface_pressure, not the model's own" in n for n in f.provenance.notes)
+    g = om.fetch(domain, "2026-12-22", "2026-12-22", "ecmwf_ifs025", cache_dir=tmp_path / "g", session=FakeSession())
+    assert "not verified" in g.ds.attrs["forkairos_hurs_basis"]
