@@ -378,6 +378,9 @@ Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectad
     \begin{itemize}
       \item el tráfico es alto y depende de un solo servidor (NCAR GDEX por HTTPS);
       \item no tiene niveles de presión;
+      \item su humedad puede quedar sobresaturada en horas frías y altas (hasta 144~\% en El Yeso,
+            en junio de 2020). La validación rechaza el archivo y \fk{} no la recorta: hay que
+            decidir cómo tratarla antes de usarla en un modelo;
       \item no hay escalamiento al DEM, así que no hay MuSA;
       \item el remuestreo solo va a grillas lat-lon.
     \end{itemize}
