@@ -324,11 +324,13 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
             buffer_km: float, start: str, end: str, variables: list[str],
             pressure_levels: list[int] | None = None, local_path: str | None = None,
             cache_root: str | Path | None = None, dem_product: str | None = None,
-            dem_resolution: float | None = None, dem_only: bool = False) -> Path:
+            dem_resolution: float | None = None, dem_only: bool = False,
+            dem_missing_sea: bool = False) -> Path:
     """Write a job folder (configuration + basin); :func:`launch` runs it.
 
     ``dem_product`` (a key of :data:`forkairos.dem.PRODUCTS`) also downloads a DEM of the
-    domain into ``<job>/dem/``; with ``dem_only`` the job downloads nothing else.
+    domain into ``<job>/dem/``; with ``dem_only`` the job downloads nothing else. A tile
+    absent at the provider stops the DEM unless ``dem_missing_sea`` confirms it is ocean.
     """
     if dem_only and not dem_product:
         raise ValueError("dem_only needs a dem_product")
@@ -348,7 +350,8 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
                      "era5_arco": str(cache_root / ".cache_era5_arco"),
                      "ecmwf_open": str(cache_root / ".cache_ecmwf_open"),
                      "open_meteo": str(cache_root / ".cache_openmeteo")},
-           "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only)}
+           "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only),
+                    "missing_tiles": "sea" if dem_missing_sea else "error"}
                    if dem_product else None),
            "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     (folder / JOB_FILE).write_text(json.dumps(job, indent=2, ensure_ascii=False), encoding="utf-8")

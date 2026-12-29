@@ -214,7 +214,7 @@ if prov.pressure_levels:
 st.sidebar.header("4 · DEM (opcional)")
 dem_opts = core.dem_options()
 dem_key = st.sidebar.selectbox("Modelo de elevación", list(dem_opts), format_func=lambda k: dem_opts[k])
-dem_res, dem_only = None, False
+dem_res, dem_only, dem_sea = None, False, False
 if dem_key != "none":
     for note in core.dem_notes(dem_key):
         st.sidebar.caption(note)
@@ -223,6 +223,10 @@ if dem_key != "none":
                                             step=float(nominal),
                                             help="La nominal del producto o más gruesa (promedio)."))
     dem_only = st.sidebar.checkbox("Solo el DEM (sin forzante)")
+    dem_sea = st.sidebar.checkbox("Las teselas ausentes son mar (lo confirmo)",
+                                  help="Sin marcar, una tesela que el proveedor no publica detiene la descarga: "
+                                       "puede ser océano, tierra no publicada o un hueco del catálogo. "
+                                       "Marcada, se pone a 0 m y queda registrado.")
     st.sidebar.caption("Se guarda en el UTM de la cuenca, con 5 km extra para los horizontes, "
                        "en la carpeta de la descarga.")
 
@@ -309,7 +313,7 @@ with tab_jobs:
         job = core.new_job(work, prov, basin, basin_name, buffer_km, str(start), str(end), variables,
                            levels, local_path, cache_root=Path.cwd(),
                            dem_product=None if dem_key == "none" else dem_key,
-                           dem_resolution=dem_res, dem_only=dem_only)
+                           dem_resolution=dem_res, dem_only=dem_only, dem_missing_sea=dem_sea)
         core.launch(job)
         st.success(f"Descarga lanzada en segundo plano: {job.name}. Puedes cerrar la app; "
                    "sigue corriendo y el resultado queda en la carpeta de trabajo.")

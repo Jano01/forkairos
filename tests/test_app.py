@@ -260,7 +260,7 @@ def test_dem_only_job(basin, tmp_path, monkeypatch):
     assert runner.main([str(job)]) == 0
     j = core.read_job(job)
     assert j["state"] == "done" and j["result"] is None and j["dem_file"].name == "dem_cop90.tif"
-    assert j["dem"] == {"product": "cop90", "resolution": 500.0, "only": True}   # not overwritten by the state
+    assert j["dem"] == {"product": "cop90", "resolution": 500.0, "only": True, "missing_tiles": "error"}   # not overwritten by the state
     assert "dem-cop90" in job.name and core.list_jobs(tmp_path)[0]["dem"]["only"]
     info = core.dem_summary(j["dem_file"])
     assert info["resolution_m"] == 500 and info["crs"] == "EPSG:32719" and info["empty"] == 0

@@ -29,7 +29,8 @@ def run_dem(job_dir: Path, job: dict, domain: Domain, open_tile=None) -> Path:
     spec = job["dem"]
     out = job_dir / DEM_DIR / f"dem_{spec['product']}.tif"
     print(f"[forkairos] DEM {spec['product']} | {domain!r}", flush=True)
-    r = dem.fetch(domain, spec["product"], out=out, resolution=spec.get("resolution"), open_tile=open_tile)
+    r = dem.fetch(domain, spec["product"], out=out, resolution=spec.get("resolution"), open_tile=open_tile,
+                  missing_tiles=spec.get("missing_tiles", "error"))
     print(f"[forkairos] written {out.name}: {r.resolution:g} m, {r.crs}, "
           f"{len(r.missing_tiles)} sea tiles, {r.empty_cells} empty cells", flush=True)
     write_state(job_dir, "running", dem_path=str(out))

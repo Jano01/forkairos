@@ -83,15 +83,19 @@ def test_fetch_reprojects_and_records(tmp_path, product):
     assert "sig=" not in json.dumps(rec)            # no SAS token in the record
 
 
-def test_missing_tile_is_sea_and_voids_are_reported(tmp_path):
+def test_missing_tile_is_an_error_unless_confirmed_as_sea(tmp_path):
     void = (slice(0, 1200), slice(0, 1200))         # the whole W071 tile empty
-    r = dem.fetch(DOMAIN, "cop90", out=tmp_path / "a.tif", resolution=500, margin_m=0,
+    with pytest.raises(ValueError, match="do not exist at the provider.*missing_tiles='sea'"):
+        dem.fetch(DOMAIN, "cop90", out=tmp_path / "x.tif", resolution=500, margin_m=0,
                   open_tile=FakeTiles(absent={(-34, -70)}))
+    assert not (tmp_path / "x.tif").exists()
+    r = dem.fetch(DOMAIN, "cop90", out=tmp_path / "a.tif", resolution=500, margin_m=0,
+                  open_tile=FakeTiles(absent={(-34, -70)}), missing_tiles="sea")
     with rasterio.open(r.path) as f:
         z = f.read(1)
     assert r.missing_tiles == [(-34, -70)] and r.empty_cells == 0
     assert (z == 0).any() and (z > 1000).any()
-    assert any("taken as sea" in n for n in r.provenance.notes)
+    assert any("taken as sea because the caller said so" in n for n in r.provenance.notes)
     r2 = dem.fetch(DOMAIN, "cop90", out=tmp_path / "b.tif", resolution=500, margin_m=0,
                    open_tile=FakeTiles(void=void))
     assert r2.empty_cells > 0 and any("voids" in n for n in r2.provenance.notes)

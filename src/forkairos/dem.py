@@ -18,8 +18,11 @@ alos      ALOS World 3D-30m (AW3D30)   1"     DSM      Microsoft Planetary Compu
   reprocessed, with voids filled from ASTER GDEM and others, and covers 60 N - 56 S only.
 - Planetary Computer blobs need a short-lived anonymous SAS token, requested from its
   public API on each run; it is never written to the provenance.
-- A tile that does not exist at the provider (HTTP 404) is sea: Copernicus has no ocean
-  tiles and says to assume 0 m there; the same is done for the others and recorded.
+- A tile that does not exist at the provider (HTTP 404) is **not** assumed to be sea: an
+  absent tile can be ocean, land the provider does not publish, or a gap of the catalogue,
+  and the providers give no list of ocean tiles. It is an error naming the tiles, unless
+  the caller states ``missing_tiles="sea"`` (then set to 0 m, as Copernicus advises for
+  the ocean, and recorded).
 
 The output is a GeoTIFF (float32, NaN as nodata) in a metric CRS (the domain's UTM zone
 by default) at the product's nominal resolution or another one, with a margin around
@@ -208,7 +211,8 @@ def _grid(domain: Domain, crs: str, res: float, margin_m: float):
 def fetch(domain: Domain, product: str = "cop30", out: str | Path | None = None,
           crs: str | None = None, resolution: float | None = None, margin_m: float = 5000.0,
           resampling: str | None = None,
-          open_tile: Callable[[DemProduct, int, int], object] | None = None) -> DemResult:
+          open_tile: Callable[[DemProduct, int, int], object] | None = None,
+          missing_tiles: str = "error") -> DemResult:
     """Download ``product`` over ``domain`` (its buffered box) plus ``margin_m``, reprojected.
 
     Parameters
@@ -220,7 +224,9 @@ def fetch(domain: Domain, product: str = "cop30", out: str | Path | None = None,
     resampling : rasterio resampling name; default ``bilinear`` up to 1.5 times the
         nominal spacing and ``average`` for coarser outputs.
     open_tile : ``(product, lat, lon) -> rasterio dataset or None`` (None: the tile does
-        not exist, i.e. sea). Default: over HTTP.
+        not exist at the provider). Default: over HTTP.
+    missing_tiles : ``"error"`` (default): a tile that does not exist stops the download,
+        naming it; ``"sea"``: the caller confirms those tiles are ocean, set to 0 m.
     """
     import rasterio
     from pyproj import Transformer
@@ -230,6 +236,8 @@ def fetch(domain: Domain, product: str = "cop30", out: str | Path | None = None,
 
     if product not in PRODUCTS:
         raise ValueError(f"Unknown DEM product {product!r}; choose one of {sorted(PRODUCTS)}")
+    if missing_tiles not in ("error", "sea"):
+        raise ValueError("missing_tiles must be 'error' or 'sea'")
     p = PRODUCTS[product]
     crs = crs or domain.gdf.estimate_utm_crs().to_string()
     if rasterio.crs.CRS.from_user_input(crs).is_geographic:
@@ -274,6 +282,11 @@ def fetch(domain: Domain, product: str = "cop30", out: str | Path | None = None,
                       resampling=getattr(Resampling, resampling))
         used.append((lat, lon))
         dst = np.where(np.isnan(dst), tmp, dst)
+    if missing and missing_tiles == "error":
+        raise ValueError(f"{len(missing)} {p.label} tile(s) do not exist at the provider: "
+                         + ", ".join(p.url(la, lo) for la, lo in missing)
+                         + ". An absent tile may be ocean, unpublished land or a catalogue gap; if these "
+                           "are ocean, pass missing_tiles='sea' (set to 0 m); otherwise use another product")
     filled_sea = int((np.isnan(dst) & sea).sum())
     dst = np.where(np.isnan(dst) & sea, 0.0, dst)
     empty = int(np.isnan(dst).sum())
@@ -297,8 +310,8 @@ def fetch(domain: Domain, product: str = "cop30", out: str | Path | None = None,
     if p.surface == "DSM":
         prov.notes.append("Surface model: includes vegetation and buildings (canopy height in forests).")
     if missing:
-        prov.notes.append(f"{len(missing)} tile(s) absent at the provider, taken as sea: "
-                          f"{filled_sea} cells set to 0 m.")
+        prov.notes.append(f"{len(missing)} tile(s) absent at the provider, taken as sea because the caller "
+                          f"said so (missing_tiles='sea'): {filled_sea} cells set to 0 m.")
     if empty:
         prov.notes.append(f"{empty} cells without data (voids) left as NaN.")
     prov.write(out)
