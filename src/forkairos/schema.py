@@ -111,7 +111,8 @@ def finalize(ds: xr.Dataset, product: str, **global_attrs: str) -> xr.Dataset:
         ds["lon"].attrs = {"standard_name": "longitude", "units": "degrees_east"}
     if "time" in ds.coords:
         ds["time"].attrs = {"standard_name": "time", "axis": "T"}
-    kept = {k: ds.attrs[k] for k in COVERAGE_ATTRS if k in ds.attrs}
+    kept = {k: v for k, v in ds.attrs.items()
+            if k in COVERAGE_ATTRS or (k.startswith("forkairos_") and k != "forkairos_format")}
     ds.attrs = {
         "Conventions": "CF-1.8",
         "forkairos_format": FORMAT_VERSION,

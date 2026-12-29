@@ -79,7 +79,7 @@ def test_pressure_levels_requested_without_levels_fails():
 def test_downscale_with_levels():
     ds = with_levels(source())
     z = [3000.0, 4500.0, 6500.0]
-    out, prov = downscale(ds, points(z))
+    out, prov = downscale(ds, points(z), ScalingOptions(extrapolation_policy="warn"))   # keeps the 700 m
     expected = 275.0 - GAMMA * (np.array(z) - 3000.0)
     assert np.allclose(out["tas"].isel(time=0).values, expected)
     # humidity: the vapour pressure of the levels, interpolated as its log, over the target saturation
@@ -100,7 +100,52 @@ def test_downscale_with_levels():
     assert d.parameters["extrapolated_below_fraction"] == 0.0
     assert d.parameters["extrapolation_max_m"] == pytest.approx(700.0)
     assert any("33 % of the target temperatures were extrapolated" in n for n in prov.notes)
+    assert any("more than 500 m beyond the pressure levels: kept" in n for n in prov.notes)
     assert validate(out).ok
+
+
+# ----------------------------------------------------------------------------- F05: extrapolation limits
+def test_insufficient_levels_are_named():
+    _, diag = plan(with_levels(source()), points([3000.0, 6500.0]))
+    assert "above the highest level" in diag["levels_insufficient"]
+
+
+def test_far_extrapolation_falls_back_coherently():
+    ds = with_levels(source())
+    ds.attrs["forkairos_hurs_basis"] = "liquid water (derived from the 2 m dew point with Magnus over water)"
+    z = [4500.0, 6500.0]                                    # 6500 m: 700 m above the highest level
+    out, prov = downscale(ds, points(z))                    # default: fallback beyond 500 m
+    surf = ds.isel(time=0, lat=1, lon=1)
+    t_fb = float(surf["tas"]) - 0.0065 * (6500.0 - float(surf["orog"]))
+    assert float(out["tas"].isel(time=0, point=1)) == pytest.approx(t_fb)
+    assert float(out["tas"].isel(time=0, point=0)) == pytest.approx(275.0 - GAMMA * 1500.0)   # inside: levels
+    from forkairos.scaling import methods
+    ps_t = out["ps"].isel(time=0, point=1)
+    rh_q = methods.humidity_constant_q(surf["hurs"], surf["tas"], surf["ps"], out["tas"].isel(time=0, point=1), ps_t)
+    assert float(out["hurs"].isel(time=0, point=1)) == pytest.approx(float(rh_q))
+    p = {d.variable: d for d in prov.scaling}["tas"].parameters
+    assert p["fallback_fraction"] == pytest.approx(0.5) and "fixed lapse rate" in p["fallback_method"]
+    assert any("replaced there by fixed lapse rate" in n for n in prov.notes)
+
+
+def test_far_extrapolation_policies():
+    ds = with_levels(source())
+    with pytest.raises(ValueError, match="extrapolation_policy='error'"):
+        downscale(ds, points([6500.0]), ScalingOptions(extrapolation_policy="error"))
+    with pytest.raises(ValueError, match="convention of the product's 2 m humidity is not verified"):
+        downscale(ds, points([6500.0]))                     # fallback needs a verified hurs
+    out, _ = downscale(ds, points([6300.0]), ScalingOptions(extrapolation_policy="error"))   # 500 m: allowed
+    assert not out["tas"].isnull().any()
+    with pytest.raises(ValueError, match="extrapolation_policy"):
+        plan(ds, points([3000.0]), ScalingOptions(extrapolation_policy="ignore"))
+
+
+def test_humidity_basis_is_recorded_by_the_adapters():
+    from forkairos.adapters.base import complete_derived
+    d = source().drop_vars("hurs")
+    d["tdps"] = d["tas"] - 5.0
+    assert complete_derived(d).attrs["forkairos_hurs_basis"].startswith("liquid water")
+    assert "not verified" in complete_derived(source()).attrs["forkairos_hurs_basis"]
 
 
 # ----------------------------------------------------------------------------- adapters

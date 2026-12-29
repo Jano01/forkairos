@@ -205,6 +205,9 @@ def complete_derived(ds: xr.Dataset) -> xr.Dataset:
     ds = ds.copy()
     if "hurs" not in ds and {"tas", "tdps"} <= set(ds.data_vars):
         ds["hurs"] = units.relative_humidity_from_dewpoint(ds["tas"], ds["tdps"])
+        ds.attrs["forkairos_hurs_basis"] = "liquid water (derived from the 2 m dew point with Magnus over water)"
+    elif "hurs" in ds and "forkairos_hurs_basis" not in ds.attrs:
+        ds.attrs["forkairos_hurs_basis"] = "as given by the product (convention not verified)"
     if "tdps" not in ds and {"tas", "hurs"} <= set(ds.data_vars):
         ds["tdps"] = units.dewpoint_from_relative_humidity(ds["tas"], ds["hurs"])
     if "sfcWind" not in ds and {"uas", "vas"} <= set(ds.data_vars):

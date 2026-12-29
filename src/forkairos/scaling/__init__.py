@@ -56,6 +56,14 @@ class ScalingOptions:
     rlds_parameterization: str | None = None      # None = error if the product has no rlds; "crawford_duchon"
     clear_sky_emissivity: str = "konzelmann"      # or "gubler" (TopoSCALE/TopoPyScale); see methods.EMISSIVITY
     chunk_days: int = 31
+    # extrapolation beyond the pressure levels (operational limits, not physically validated):
+    max_extrapolation_m: float = 500.0      # farther than this beyond the nearest level ...
+    extrapolation_policy: str = "fallback"  # ... "fallback" (product/fixed lapse rate and constant q
+                                            # there), "warn" (keep, with a warning) or "error"
+    max_extrapolated_fraction: float = 0.10  # warning when more of the target is extrapolated at all
+
+
+EXTRAPOLATION_POLICIES = ("fallback", "warn", "error")
 
 
 # ----------------------------------------------------------------------------- diagnostics
@@ -145,12 +153,24 @@ def diagnostics(src: xr.Dataset, target: Target) -> dict:
         out["levels_below_fraction"] = round(float((z_t < lo).mean()), 4)
         out["levels_above_fraction"] = round(float((z_t > hi).mean()), 4)
         out["levels_extrapolation_max_m"] = round(float(np.maximum(lo - z_t, z_t - hi).clip(min=0).max()), 1)
+        p_hpa = src["plev"].values / 100.0
+        need = []
+        if out["levels_above_fraction"] > 0:
+            need.append(f"targets up to {float((z_t - hi).max()):.0f} m above the highest level "
+                        f"({p_hpa.min():.0f} hPa, ~{float(hi.max()):.0f} m): a level above it would bracket them")
+        if out["levels_below_fraction"] > 0:
+            need.append(f"targets up to {float((lo - z_t).max()):.0f} m below the lowest level "
+                        f"({p_hpa.max():.0f} hPa, ~{float(lo.min()):.0f} m): a level below it would bracket them")
+        if need:
+            out["levels_insufficient"] = "; ".join(need)
     return out
 
 
 # ----------------------------------------------------------------------------- plan
 def plan(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None) -> tuple[list[ScalingDecision], dict]:
     opts = opts or ScalingOptions()
+    if opts.extrapolation_policy not in EXTRAPOLATION_POLICIES:
+        raise ValueError(f"extrapolation_policy must be one of {EXTRAPOLATION_POLICIES}")
     diag = diagnostics(src, target)
     present = set(src.data_vars) - {"orog", "tas_lapse_rate", *PRESSURE_LEVEL}
     decisions: list[ScalingDecision] = []
@@ -315,6 +335,20 @@ def _lapse_choice(src: xr.Dataset, opts: ScalingOptions) -> tuple[str | float, s
     return float(choice), f"possible: fixed lapse rate {float(choice):.4f} K/m"
 
 
+def _fallback_lapse(src: xr.Dataset, opts: ScalingOptions):
+    """The existing alternative to the levels: the product's lapse rate, else the fixed one."""
+    if "tas_lapse_rate" in src:
+        return "product", "lapse rate of the product"
+    return float(opts.fixed_lapse_rate), f"fixed lapse rate {opts.fixed_lapse_rate:.4f} K/m"
+
+
+def surface_humidity_verified(src: xr.Dataset) -> tuple[bool, str]:
+    """Whether the 2 m relative humidity is known to be over liquid water (the canonical
+    convention), from ``forkairos_hurs_basis`` set by the adapters."""
+    basis = str(src.attrs.get("forkairos_hurs_basis", "not stated"))
+    return basis.startswith("liquid water"), basis
+
+
 # ----------------------------------------------------------------------------- apply
 def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None,
               provenance: Provenance | None = None) -> tuple[xr.Dataset, Provenance]:
@@ -377,11 +411,24 @@ def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = Non
             d.parameters[k[5:]] = round(d.parameters.pop(k), 1)
     t_dec = how.get("tas")
     if t_dec is not None and t_dec.method in ("pressure_levels", "levels_anchored"):
-        ex = t_dec.parameters.get("extrapolated_fraction", 0.0)
-        if ex > 0.1:
+        p = t_dec.parameters
+        ex = p.get("extrapolated_fraction", 0.0)
+        if ex > opts.max_extrapolated_fraction:
             prov.notes.append(f"WARNING: {100 * ex:.0f} % of the target temperatures were extrapolated beyond "
-                              "the pressure levels asked for (see the tas decision); ask for levels that "
-                              "bracket the target altitudes")
+                              f"the pressure levels asked for (warning above {100 * opts.max_extrapolated_fraction:.0f} %; "
+                              "see the tas decision); " + diag.get("levels_insufficient", "ask for levels that "
+                                                                   "bracket the target altitudes"))
+        far = p.get("beyond_max_extrapolation_fraction", 0.0)
+        if far > 0:
+            what = {"fallback": f"replaced there by {p.get('fallback_method')} temperature and constant "
+                                "specific humidity", "warn": "kept"}[opts.extrapolation_policy]
+            prov.notes.append(f"WARNING: {100 * far:.2f} % of the target values lie more than "
+                              f"{opts.max_extrapolation_m:.0f} m beyond the pressure levels: {what} "
+                              f"(extrapolation_policy={opts.extrapolation_policy!r})")
+    h_dec = how.get("hurs")
+    if h_dec is not None and h_dec.parameters.get("below_1_percent_fraction", 0) > 0:
+        prov.notes.append(f"WARNING: {100 * h_dec.parameters['below_1_percent_fraction']:.3f} % of the scaled "
+                          "relative humidity is below 1 % (check the pressure-level humidity and the extrapolation)")
 
     out = out.assign_coords({c: target.ds[c] for c in target.ds.coords if c != "azimuth"})
     out["orog"] = target.ds["elevation"]
@@ -408,7 +455,7 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
     out = xr.Dataset()
     w = src.sizes["time"] / how["_n_time"]              # weight of this chunk in the fractions
     interp = {v: _to_target(src[v], target) for v in src.data_vars if v not in ("orog",)}
-    levels_t = None
+    levels_t = far = None
     if "tas" in how and how["tas"].method in ("pressure_levels", "levels_anchored"):
         levels_t = methods.levels_at_height(interp["ta"], interp["zg"], z_t,
                                             gradient_bounds=methods.TEMPERATURE_GRADIENT_BOUNDS)
@@ -417,8 +464,26 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
         _acc(p, "extrapolated_fraction", below + above, w)
         _acc(p, "extrapolated_below_fraction", below, w)
         _acc(p, "extrapolated_above_fraction", above, w)
-        p["_max_extrapolation_max_m"] = max(p.get("_max_extrapolation_max_m", 0.0),
-                                            float(levels_t["distance"].max()))
+        dist = levels_t["distance"]
+        if how["tas"].method == "levels_anchored":       # the cell altitude is read from the levels too
+            levels_s = methods.levels_at_height(interp["ta"], interp["zg"], z_s,
+                                                gradient_bounds=methods.TEMPERATURE_GRADIENT_BOUNDS)
+            dist = np.maximum(dist, levels_s["distance"])
+        p["_max_extrapolation_max_m"] = max(p.get("_max_extrapolation_max_m", 0.0), float(dist.max()))
+        far = dist > opts.max_extrapolation_m
+        nfar = float(far.mean())
+        _acc(p, "beyond_max_extrapolation_fraction", nfar, w)
+        if nfar > 0 and opts.extrapolation_policy == "error":
+            raise ValueError(f"{100 * nfar:.2f} % of the target values lie more than {opts.max_extrapolation_m:.0f} m "
+                             f"beyond the pressure levels (up to {float(dist.max()):.0f} m); "
+                             "extrapolation_policy='error'. Ask for levels that bracket the target, raise "
+                             "max_extrapolation_m, or use extrapolation_policy='fallback'")
+        if opts.extrapolation_policy != "fallback" or nfar == 0:
+            far = None
+        else:
+            fb, why = _fallback_lapse(src, opts)
+            p["fallback_method"] = why
+            _acc(p, "fallback_fraction", nfar, w)
 
     # temperature
     if "tas" in interp:
@@ -435,11 +500,12 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
         elif d.method == "pressure_levels":
             out["tas"] = levels_t["value"]
         elif d.method == "levels_anchored":
-            at_cell = methods.levels_at_height(interp["ta"], interp["zg"], z_s,
-                                               gradient_bounds=methods.TEMPERATURE_GRADIENT_BOUNDS)["value"]
-            out["tas"] = interp["tas"] + (levels_t["value"] - at_cell)
+            out["tas"] = interp["tas"] + (levels_t["value"] - levels_s["value"])
         else:
             out["tas"] = interp["tas"]
+        if far is not None:                               # too far beyond the levels: fallback there
+            g = interp["tas_lapse_rate"] if fb == "product" else fb
+            out["tas"] = out["tas"].where(~far, methods.lapse_temperature(interp["tas"], z_s, z_t, g))
     # pressure
     d = how["ps"]
     if d.method == "hypsometric":
@@ -454,6 +520,18 @@ def _apply(src: xr.Dataset, target: Target, how: dict, opts: ScalingOptions) -> 
         if how["hurs"].method == "pressure_levels":
             out["hurs"], r = methods.humidity_from_levels(interp["hur"], interp["ta"], interp["zg"], z_t, out["tas"])
             _acc(how["hurs"].parameters, "extrapolated_fraction", float((r["below"] | r["above"]).mean()), w)
+            if far is not None:                           # same cells as the temperature fallback
+                ok, basis = surface_humidity_verified(src)
+                if not ok:
+                    raise ValueError("The temperature fallback beyond the pressure levels needs the humidity "
+                                     "fallback (constant specific humidity), but the convention of the "
+                                     f"product's 2 m humidity is not verified ({basis}); use "
+                                     "extrapolation_policy='warn' or 'error', or levels that bracket the target")
+                ps_s = interp["ps"] if "ps" in interp else methods.pressure_standard_atmosphere(z_s)
+                q_const = methods.humidity_constant_q(interp["hurs"], interp["tas"], ps_s, out["tas"], out["ps"])
+                out["hurs"] = out["hurs"].where(~far, q_const)
+                how["hurs"].parameters["fallback_basis"] = basis
+            _acc(how["hurs"].parameters, "below_1_percent_fraction", float((out["hurs"] < 1.0).mean()), w)
         elif how["hurs"].method == "constant_specific_humidity":
             ps_s = interp["ps"] if "ps" in interp else methods.pressure_standard_atmosphere(z_s)
             out["hurs"] = methods.humidity_constant_q(interp["hurs"], interp["tas"], ps_s, out["tas"], out["ps"])
