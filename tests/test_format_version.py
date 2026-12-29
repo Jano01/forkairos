@@ -31,8 +31,10 @@ def v1_file(tmp_path, intermediate, adapter="era5", notes=(), scaling=(), levels
     ds.attrs["forkairos_format"] = "1"
     path = tmp_path / name
     ds.to_netcdf(path)
+    from forkairos.provenance import md5
     prov = {"product": "old", "config": {"adapter": adapter, **({"spec": spec} if spec else {})},
-            "scaling": list(scaling), "notes": list(notes)}
+            "scaling": list(scaling), "notes": list(notes),
+            "output": {"path": str(path), "md5": md5(path)}}      # as the real format-1 records
     Path(str(path) + ".json").write_text(json.dumps(prov), encoding="utf-8")
     return path
 

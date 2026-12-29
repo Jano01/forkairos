@@ -4,6 +4,14 @@ A ``<output>.json`` file states what product went in (with checksums), with
 which forkairos version and configuration, and what scaling was decided for
 each variable and why. It is plain JSON so that other tools (or a future
 interface) can read it without forkairos.
+
+Pairing a data file with its record. The data file and the record are each written
+atomically, but two renames are not one transaction: an interruption between them, or a
+later overwrite, could leave a data file without its record or with an older one. So every
+write gets an identifier (``forkairos_write_id``), stored in the NetCDF before its rename and
+in ``output.write_id`` of the record; :func:`check` compares them (cheap: no full read) and,
+with ``full=True`` or for files that carry no identifier, the checksums. A folder of files
+(MuSA) is checked against the list of files and checksums in its record.
 """
 from __future__ import annotations
 
@@ -11,6 +19,7 @@ import hashlib
 import json
 import platform
 import subprocess
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +38,93 @@ def checksums(path: str | Path, chunk: int = 1 << 20) -> dict[str, str]:
 
 def md5(path: str | Path, chunk: int = 1 << 20) -> str:
     return checksums(path, chunk)["md5"]
+
+
+WRITE_ID_ATTR = "forkairos_write_id"
+
+
+class ProvenanceMismatch(ValueError):
+    """A forkairos output whose provenance record is missing, unreadable or of another write."""
+
+
+def new_write_id() -> str:
+    return uuid.uuid4().hex
+
+
+def record_path(output: str | Path) -> Path:
+    output = Path(output)
+    return output.with_name(output.name + ".json")
+
+
+def _nc_write_id(path: Path) -> str | None:
+    import netCDF4
+    with netCDF4.Dataset(path) as nc:
+        return nc.getncattr(WRITE_ID_ATTR) if WRITE_ID_ATTR in nc.ncattrs() else None
+
+
+def _checksum_problem(path: Path, rec: dict) -> str | None:
+    have = {k: rec[k] for k in ("sha256", "md5") if k in rec}
+    if not have:
+        return f"{path.name}: the provenance record has no checksum for it"
+    now = checksums(path)
+    key = "sha256" if "sha256" in have else "md5"
+    return None if now[key] == have[key] else f"{path.name}: content differs from its provenance record ({key})"
+
+
+def check(output: str | Path, full: bool = False) -> list[str]:
+    """Problems that make the provenance record of ``output`` (a file or a folder of files)
+    not correspond to it; empty if it does. See the module notes."""
+    output = Path(output)
+    rp = record_path(output)
+    if not rp.exists():
+        return [f"{output.name}: no provenance record ({rp.name})"]
+    try:
+        out = json.loads(rp.read_text(encoding="utf-8")).get("output")
+    except ValueError:
+        return [f"{rp.name}: unreadable provenance record"]
+    if not isinstance(out, dict):
+        return [f"{rp.name}: the record does not describe its output"]
+    problems = []
+    if output.is_dir():
+        listed = {f["name"]: f for f in out.get("files", [])}
+        present = {f.name for f in output.glob("*.nc")}
+        problems += [f"{output.name}/{n}: listed in the record but absent" for n in sorted(set(listed) - present)]
+        problems += [f"{output.name}/{n}: not in the record (another export?)" for n in sorted(present - set(listed))]
+        for n in sorted(set(listed) & present):
+            f = output / n
+            wid = _nc_write_id(f)
+            if out.get("write_id") and wid != out["write_id"]:
+                problems.append(f"{output.name}/{n}: written by another export than its record")
+            elif full or not out.get("write_id"):
+                problems += [p for p in [_checksum_problem(f, listed[n])] if p]
+        for extra in out.get("extra_files", []):
+            f = Path(extra["path"])
+            wid = _nc_write_id(f) if f.exists() and f.suffix == ".nc" else None
+            if not f.exists():
+                problems.append(f"{f.name}: listed in the record but absent")
+            elif out.get("write_id") and wid is not None and wid != out["write_id"]:
+                problems.append(f"{f.name}: written by another export than its record")
+            elif full or wid is None:
+                problems += [p for p in [_checksum_problem(f, extra)] if p]
+        return problems
+    if not output.exists():
+        return [f"{output.name}: absent"]
+    wid = _nc_write_id(output) if output.suffix == ".nc" else None
+    if out.get("write_id") is not None or wid is not None:
+        if wid != out.get("write_id"):
+            return [f"{output.name}: written by another write than its provenance record "
+                    f"(identifiers {wid} and {out.get('write_id')})"]
+        if not full:
+            return []
+    return [p for p in [_checksum_problem(output, out)] if p]
+
+
+def require(output: str | Path, full: bool = False) -> None:
+    """Raise :class:`ProvenanceMismatch` if :func:`check` finds problems."""
+    problems = check(output, full=full)
+    if problems:
+        raise ProvenanceMismatch("; ".join(problems) + ". Regenerate the output (forkairos does not use a "
+                                 "file whose provenance does not correspond to it)")
 
 
 # packages whose version can change a result; recorded when installed
@@ -121,12 +217,24 @@ class Provenance:
             **asdict(self),
         }
 
-    def write(self, output: str | Path) -> Path:
-        """Write ``<output>.json`` next to ``output`` (a file, or a folder of files) and return its path."""
+    def write(self, output: str | Path, write_id: str | None = None,
+              extra_files: list[str | Path] = ()) -> Path:
+        """Write ``<output>.json`` next to ``output`` (a file, or a folder of ``.nc`` files),
+        atomically, and return its path. ``write_id``: the identifier written into the output
+        (module notes); ``extra_files``: files of the same export outside the folder."""
         output = Path(output)
         record = self.to_dict()
         if output.is_file():
-            record["output"] = {"path": str(output), **checksums(output)}
-        path = output.with_name(output.name + ".json")
-        path.write_text(json.dumps(record, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            record["output"] = {"path": str(output), "write_id": write_id, **checksums(output)}
+        elif output.is_dir():
+            record["output"] = {"path": str(output), "write_id": write_id,
+                                "files": [{"name": f.name, **checksums(f)} for f in sorted(output.glob("*.nc"))],
+                                "extra_files": [{"path": str(f), **checksums(f)} for f in map(Path, extra_files)]}
+        path = record_path(output)
+        tmp = path.with_name(path.name + ".part")
+        try:
+            tmp.write_text(json.dumps(record, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
         return path

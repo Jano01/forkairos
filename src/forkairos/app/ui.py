@@ -434,6 +434,9 @@ with tab_stats:
         st.info("Carga un resultado para ver el análisis.")
     else:
         path, _, provenance = st.session_state.result
+        if provenance.get("provenance_problems"):
+            st.warning("La procedencia de este archivo no le corresponde o falta; se puede ver, pero no "
+                       "exportar: " + "; ".join(provenance["provenance_problems"]))
         st.subheader("Resumen del período" + (" (ponderado por la cuenca)" if weights is not None else ""))
         st.dataframe(core.summary(ds, weights).style.format(precision=2, na_rep="–"), use_container_width=True)
         st.subheader("Valores mensuales")

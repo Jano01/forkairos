@@ -30,7 +30,7 @@ import xarray as xr
 
 from forkairos import schema
 from forkairos.io import atomic_target
-from forkairos.provenance import Provenance, md5
+from forkairos.provenance import WRITE_ID_ATTR, Provenance, md5, new_write_id
 
 NAMES = {"rsds": "SW", "rlds": "LW", "pr": "PRECC", "tas": "TEMP", "hurs": "RH", "sfcWind": "UA", "ps": "PRESS"}
 REQUIRED = ("rsds", "rlds", "pr", "tas", "hurs", "sfcWind")
@@ -86,7 +86,9 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
         units = ds[_inverse(v)].attrs["units"]
         out[v].attrs = {"units": units, "long_name": LONG_NAMES[v], "grid_mapping": "crs"}
     out["crs"] = _crs_var(crs)
-    out.attrs = {"Conventions": "CF-1.8", "created_by": "forkairos", "product": ds.attrs.get("product", "")}
+    wid = new_write_id()
+    out.attrs = {"Conventions": "CF-1.8", "created_by": "forkairos", "product": ds.attrs.get("product", ""),
+                 WRITE_ID_ATTR: wid}
 
     encoding = {v: {"dtype": dtype, "zlib": True, "complevel": 4} for v in present.values()}
     encoding["time"] = {"units": "seconds since 1970-01-01 00:00:00", "calendar": "standard", "dtype": "float64"}
@@ -110,6 +112,7 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
         dem.attrs = {"units": "m", "long_name": "Altitude", "grid_mapping": "crs"}
         dem_ds = dem.to_dataset()
         dem_ds["crs"] = _crs_var(crs)
+        dem_ds.attrs[WRITE_ID_ATTR] = wid
         with atomic_target(dem_path) as tmp:
             dem_ds.to_netcdf(tmp)
 
@@ -123,8 +126,17 @@ def write(ds: xr.Dataset, out_dir: str | Path, provenance: Provenance, prefix: s
     dt = int((times[1] - times[0]).total_seconds()) if len(times) > 1 else 3600
     provenance.notes.append("MuSA config: date_ini/date_end must equal the writer's date_ini/date_end, "
                             f"and dt = {dt}")
-    provenance.write(out_dir)   # <folder>.json, outside the folder (MuSA reads every .nc in it)
+    # <folder>.json, outside the folder (MuSA reads every .nc in it); written last: it lists the
+    # files of this export with their checksums, so a partial or mixed folder is detected (check)
+    provenance.write(out_dir, write_id=wid, extra_files=[dem_path] if dem_path is not None else [])
     return files
+
+
+def check(out_dir: str | Path, full: bool = False) -> None:
+    """Raise :class:`forkairos.provenance.ProvenanceMismatch` unless the folder holds exactly the
+    files of one export, as its record ``<folder>.json`` lists them (``full``: checksums too)."""
+    from forkairos.provenance import require
+    require(out_dir, full=full)
 
 
 def write_mask(inside: xr.DataArray, path: str | Path, crs: str) -> Path:

@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from forkairos import provenance as _prov
 from forkairos import schema
 from forkairos.provenance import Provenance
 
@@ -32,13 +33,21 @@ def atomic_target(path: str | Path):
 _MIXED_PHASE_ADAPTERS = ("era5", "era5_arco", "ecmwf_open")
 
 
-def open_intermediate(path: str | Path) -> xr.Dataset:
+def open_intermediate(path: str | Path, check_provenance: bool = True) -> xr.Dataset:
     """Open an intermediate file of the current format; any other version is refused
-    (:class:`forkairos.schema.IncompatibleFormat`), never reinterpreted."""
+    (:class:`forkairos.schema.IncompatibleFormat`), never reinterpreted. A file whose
+    provenance record is missing or belongs to another write is refused too
+    (:class:`forkairos.provenance.ProvenanceMismatch`), unless ``check_provenance=False``
+    (for example, an intermediate file copied without its ``.json``: the provenance is then
+    unknown, and what is built from it says so)."""
     ds = xr.open_dataset(path)
     if (fp := schema.format_problem(ds)) is not None:
         ds.close()
         raise schema.IncompatibleFormat(f"{Path(path).name}: {fp}")
+    if check_provenance and (problems := _prov.check(path)):
+        ds.close()
+        raise _prov.ProvenanceMismatch("; ".join(problems) + ". Regenerate the file, or open it with "
+                                       "check_provenance=False if its origin is known otherwise")
     return schema.cf_decode(ds)
 
 
@@ -66,6 +75,9 @@ def migrate_v1(path: str | Path, out: str | Path) -> Path:
     if not meta.exists():
         raise schema.IncompatibleFormat(f"{path.name}: no provenance record ({meta.name}); the conventions "
                                         "cannot be established. Regenerate it from its source product")
+    if problems := _prov.check(path):
+        raise _prov.ProvenanceMismatch("; ".join(problems) + ": the record cannot establish the conventions "
+                                       "of this file. Regenerate it from its source product")
     prov = json.loads(meta.read_text(encoding="utf-8"))
     ds = xr.open_dataset(path).load()
     if str(ds.attrs.get("forkairos_format")) != "1":
@@ -141,9 +153,12 @@ def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
     if not allow_errors:
         report.raise_if_errors()
     path = Path(path)
+    wid = _prov.new_write_id()
+    enc = schema.cf_encode(ds)
+    enc.attrs[_prov.WRITE_ID_ATTR] = wid
     with atomic_target(path) as tmp:
-        _write_encoded(schema.cf_encode(ds), tmp)
-    provenance.write(path)
+        _write_encoded(enc, tmp)
+    provenance.write(path, write_id=wid)
     return path
 
 
@@ -189,6 +204,7 @@ class IncrementalWriter:
         self.n_time = 0
         self._last_time = None
         self._done = False
+        self.write_id = _prov.new_write_id()
 
     def __enter__(self) -> "IncrementalWriter":
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -213,6 +229,7 @@ class IncrementalWriter:
         if self._last_time is not None and t[0] <= self._last_time:
             raise ValueError(f"chunk starting {t[0]} does not follow the previous one ({self._last_time})")
         enc = schema.cf_encode(ds, step=self.step)
+        enc.attrs[_prov.WRITE_ID_ATTR] = self.write_id
         if self.n_time == 0:
             _write_encoded(enc, self.tmp)
         else:
@@ -240,5 +257,5 @@ class IncrementalWriter:
         provenance.notes.extend(f"validation: {i}" for i in self.issues)
         os.replace(self.tmp, self.path)
         self._done = True
-        provenance.write(self.path)
+        provenance.write(self.path, write_id=self.write_id)
         return self.path

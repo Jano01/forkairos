@@ -605,13 +605,27 @@ DISPLAY = {
 FREQS = {"Horaria": "h", "Diaria": "D", "Mensual": "MS"}
 
 
-def open_result(path: str | Path) -> tuple[xr.Dataset, dict]:
-    """A forkairos NetCDF and its provenance (``.json`` next to it, if any)."""
+def open_result(path: str | Path, strict: bool = False) -> tuple[xr.Dataset, dict]:
+    """A forkairos NetCDF and its provenance (``.json`` next to it, if any).
+
+    ``strict`` (exports): only an intermediate file of the current format whose record
+    corresponds to it (:func:`forkairos.io.open_intermediate`). Otherwise (viewing) any file
+    opens, and the problems of its record are in ``provenance["provenance_problems"]``."""
     path = Path(path)
-    from forkairos import schema
-    ds = schema.cf_decode(xr.open_dataset(path).load())
-    meta = Path(str(path) + ".json")
-    prov = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
+    from forkairos import io, provenance, schema
+    if strict:
+        ds = io.open_intermediate(path).load()
+        problems = []
+    else:
+        ds = schema.cf_decode(xr.open_dataset(path).load())
+        problems = provenance.check(path)
+    meta = provenance.record_path(path)
+    try:
+        prov = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
+    except ValueError:
+        prov = {}
+    if problems:
+        prov["provenance_problems"] = problems
     return ds, prov
 
 
@@ -830,7 +844,7 @@ def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float =
     from forkairos.writers import chm
 
     result = Path(result)
-    ds, record = open_result(result)
+    ds, record = open_result(result, strict=True)
     missing = [v for v in chm.REQUIRED if v not in ds]
     if missing:
         raise ValueError(f"Al resultado le faltan variables que CHM necesita: {missing}")
@@ -948,7 +962,7 @@ def export_musa(result: str | Path, dem_path: str | Path | None = None, resoluti
     dem_path = Path(dem_path) if dem_path else job_dem(result.parent)
     if dem_path is None or not Path(dem_path).exists():
         raise ValueError("Este trabajo no tiene DEM: descárgalo con el trabajo (opción DEM) o indica uno")
-    ds, record = open_result(result)
+    ds, record = open_result(result, strict=True)
     missing = [v for v in musa.REQUIRED if v not in ds and v != "rlds"]
     if missing:
         raise ValueError(f"Al resultado le faltan variables que MuSA necesita: {missing}")
@@ -963,6 +977,12 @@ def export_musa(result: str | Path, dem_path: str | Path | None = None, resoluti
                           chunk_days=int(chunk_days))
     prov = _provenance(record, result)
     prov.add_input(path=dem_path)
+    from forkairos import provenance as _p
+    if _p.record_path(dem_path).exists():            # a DEM forkairos downloaded: its record must match
+        _p.require(dem_path)
+    else:
+        prov.notes.append(f"DEM {Path(dem_path).name} has no forkairos provenance record (given by the user); "
+                          "its checksums are in the inputs")
     out = Path(out_dir) if out_dir else result.parent / "musa"
     scaled_path, prov = downscale_to_file(ds, target, out / "scaled" / "scaled.nc", opts, provenance=prov)
     with io.open_intermediate(scaled_path) as scaled:

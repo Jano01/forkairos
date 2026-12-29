@@ -17,7 +17,7 @@ import xarray as xr
 
 from forkairos import schema
 from forkairos.io import atomic_target
-from forkairos.provenance import Provenance
+from forkairos.provenance import WRITE_ID_ATTR, Provenance, new_write_id
 
 # canonical -> (CHM name, standard_name as in SnowDA7, units written, factor, offset)
 VARS = {
@@ -126,8 +126,9 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
     out["latitude"].attrs = {"standard_name": "latitude", "units": "degrees_north"}
     out["longitude"].attrs = {"standard_name": "longitude", "units": "degrees_east"}
     out["time"].attrs = {"standard_name": "time"}
+    wid = new_write_id()
     out.attrs = {"Conventions": "CF-1.7", "title": "CHM forcing (forkairos)",
-                 "product": ds.attrs.get("product", "")}
+                 "product": ds.attrs.get("product", ""), WRITE_ID_ATTR: wid}
 
     for v in out.data_vars:
         if not str(out[v].attrs.get("units", "")).isascii():
@@ -139,5 +140,5 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
         out.to_netcdf(tmp, encoding=encoding, unlimited_dims=["time"])
     provenance.config = {**provenance.config, "writer": {"format": "chm-1.5-cf", "dtype": dtype,
                                                          "variables": {k: v[0] for k, v in VARS.items() if k in ds}}}
-    provenance.write(path)
+    provenance.write(path, write_id=wid)
     return path

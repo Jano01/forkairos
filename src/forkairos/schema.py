@@ -377,6 +377,7 @@ def cf_decode(ds: xr.Dataset) -> xr.Dataset:
     if "point_name" in ds.variables:
         ds = ds.assign_coords(point=("point", ds["point_name"].values.astype(str).astype(object)))
     ds = ds.drop_vars([v for v in CF_AUX if v in ds.variables])
+    ds.attrs.pop("forkairos_write_id", None)          # pairs the file with its record only
     for c in ("time", "lat", "lon"):
         if c in ds.coords:
             ds[c].attrs.pop("bounds", None)

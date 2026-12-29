@@ -41,6 +41,9 @@ def test_incremental_file_equals_the_whole_one(kind, north_plane_dem, tmp_path):
     path, prov_i = downscale_to_file(_src(), tg, tmp_path / "inc.nc", opts)
     a = xr.open_dataset(tmp_path / "whole.nc", decode_coords=False).load()
     b = xr.open_dataset(path, decode_coords=False).load()
+    # each write has its own identifier (pairs the file with its record); all else is the same
+    wa, wb = a.attrs.pop("forkairos_write_id"), b.attrs.pop("forkairos_write_id")
+    assert wa != wb
     _same(a, b)                                           # raw files, CF metadata included
     _same(io.open_intermediate(tmp_path / "whole.nc").load(), io.open_intermediate(path).load())
     assert [d.parameters for d in prov_i.scaling] == [d.parameters for d in prov_w.scaling]
