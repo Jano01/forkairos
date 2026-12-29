@@ -25,7 +25,9 @@ What was read on 29-dic-2026 (server listing, readme.pdf and three files) [C]:
   2023-01); in the El Yeso box ``tmax == tmin`` in 9-18 % of the cell-days of Dec 2021 and
   Jan 2022: a property of the product, kept as it is;
 - **not stated** by the readme: the time window of a "day" (local or UTC, and its end hour)
-  [T]. It is recorded as unknown, and the daily labels are kept as dates.
+  [T]. It is not stated in the Zenodo record or in the file attributes either (checked
+  29-dic-2026). It is recorded as unknown, the daily labels are kept as dates, and no time
+  shift is applied.
 
 The product is kept as it is: daily, native units, native grid (regular lat-lon, WGS84),
 nothing derived or filled, no correction between versions (the R1 -> v2.5 factor of the SPTC
@@ -64,7 +66,8 @@ GRID_STEP = 0.05
 GRID_OFFSET = 0.025                   # centres at x.x25 / x.x75 [C]
 DOI = "10.5281/zenodo.7529682"
 PRODUCT = "CR2MET v2.5 (CR2), daily, 0.05 deg, continental Chile"
-DAY_CONVENTION = "time window of the day not stated by the CR2MET readme [T]; labels are the dates of the files"
+DAY_CONVENTION = ("time window of the day not stated by the CR2MET readme, the Zenodo record or the file "
+                  "attributes [T]; labels are the dates of the files, no time shift applied")
 
 
 @dataclass

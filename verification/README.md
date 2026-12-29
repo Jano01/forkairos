@@ -29,7 +29,10 @@ installed. Each case below is marked:
 | `chm_equivalence` | `chm_forcing_equivalence.py`, `chm_compare.py` | model format compatibility | none | against the original [C]; against the CF file CHM read: **not run** (file not available locally) `results/chm_equivalence*.json` |
 | `wrf_saag_live` | `providers_wrf_saag.py` | provider access and conventions (v0.3) | NCAR GDEX, public, ~210 MB | [C] `results/wrf_saag_live.json` |
 | `cr2met_live` | `providers_cr2met.py` | provider access, versions, cache (v0.3) | CR2 server, public, ~130 MB | [C] `results/cr2met_live.json` |
+| `wrf_saag_regrid` | `regrid_wrf_saag.py` | projected regrid: conservation, stamps, provenance, CHM file (v0.3) | NCAR GDEX, public, ~390 MB | [C] `results/wrf_saag_regrid.json` |
+| `gdal_conservation` | `gdal_conservation.py` | whether GDAL resampling conserves mass (v0.3) | none | [C] `results/gdal_conservation.json` |
 | `hres_archive_live` | `hres_archive_live.py` | archive: resume, no duplicates, integrity (v0.3) | ECMWF Open Data, ~18 MB | [C] `results/hres_archive_live.json` |
+| `hres_archive_estimates` | `python -m forkairos.hres_archive estimate` + one measured run at 0.1 degree | archive: traffic, storage, mirror history (v0.3) | ECMWF Open Data, ~57 MB | [C] `results/hres_archive_estimates.json` |
 | `chm_run` | `chm/PROCEDURE.md` (Spanish) | model compatibility | — | [T] awaits the user's authorisation (NLHPC) |
 
 ## Data (`local_data.json`)
@@ -308,6 +311,41 @@ in 223 s; the grid latitude/longitude ~6.5 MB once; the control fields ~60 MB.
 - Wind: the COSALPHA/SINALPHA angle equals the direction of the grid x axis measured from
   XLAT/XLONG within 0.04 degree (9.4 degree with the opposite sign) [C].
 
+## wrf_saag_regrid: WRF-SAAG onto the CR2MET grid and into a CHM file (v0.3)
+
+```
+python verification/regrid_wrf_saag.py OUT [DAY=2020-07-04]
+```
+
+Recorded on 29-dic-2026: the CHM variables for one day, 391.8 MB of byte ranges in 392 s
+(`max_mb=600`). The 7 × 7 Lambert cells went onto 4 × 5 CR2MET cells (0.05 degree).
+
+- Precipitation mass, overlap-weighted over the target cells: relative difference 4e-16
+  between source and target.
+- Weights recomputed with 64-point edges: within 7e-8.
+- Geodesic over planar area of the target cells: 1.0603–1.0614. A spread of 0.1 % bounds what
+  planar weighting leaves.
+- Stamps and coverage attributes are identical. No missing values. Validation passes and `crs`
+  is replaced by `regridded_from_crs`.
+- The CHM file has the expected variables and 24 steps (01:00 → 00:00), and its provenance
+  checks. The native result stays valid.
+
+## gdal_conservation: does GDAL resampling conserve mass? (v0.3)
+
+```
+python verification/gdal_conservation.py OUT
+```
+
+A random field on 30 × 30 Lambert cells was resampled to 460 CR2MET cells (GDAL 3.9.3,
+rasterio 1.4.3). Each result was compared with the exact overlap (64-point edges). The maximum
+error over the mean was:
+- `forkairos.regrid`: 1e-6;
+- GDAL `average`: 0.39;
+- `sum`/area: 0.15;
+- `bilinear`: 0.63.
+
+GDAL is not used for precipitation.
+
 ## cr2met_live: CR2MET versions, El Yeso (v0.3)
 
 ```
@@ -336,7 +374,10 @@ Recorded on 29-dic-2026: El Yeso, 0.25 degree, steps 0–12 h, 8 fields.
 - The first update made 40 requests (17.9 MB) and wrote `run.nc` (43 kB) and its manifest.
 - The second update made 0 requests. `verify` found no problems, and the status lists the
   next day as missing.
-- Storage and traffic estimates for a year are in `FUENTES_v03.md` §7.
+- The measured traffic per field (0.42–0.45 MB at 0.25 degree, 1.95 MB at 0.1 degree), the
+  yearly scenarios and the mirror history are in `results/hres_archive_estimates.json` and
+  `FUENTES_v03.md` §7. Example: El Yeso at 0.1 degree, runs 00/12 to 144 h, 8 fields, moves
+  764 MB per run and 545 GB a year, and stores ~65 MB a year.
 - Nothing was scheduled.
 
 ## chm_run

@@ -6,25 +6,27 @@ Esta etapa amplía la adquisición con tres fuentes: WRF-SAAG (retrospectiva, 20
 CR2MET v2.5 (referencia regional diaria) y un archivo de corridas HRES (pronóstico). Está en la rama
 \code{v0.3}; la línea operativa \code{v2} no cambia. \fk{} entrega cada fuente con su procedencia,
 pero no las combina ni las corrige: MBCn, mapeo de cuantiles, el factor R1$\to$v2.5 y la serie
-WRF--ERA5--HRES quedan fuera. El diagnóstico completo, la matriz de proveedores y las estimaciones
-de volumen están en \code{docs/desarrollo/FUENTES\_v03.md}.
+WRF--ERA5--HRES quedan fuera. El diagnóstico completo, las mediciones y las estimaciones están en
+\code{docs/desarrollo/FUENTES\_v03.md}.
 
-\section{Flujo de uso}
+\section{Uso}
 
 El orden es el mismo para las tres fuentes: dominio, producto, periodo, variables, descarga (o
-archivos ya bajados), validación y escritura.
+archivos ya bajados), validación y exportación. Las tres funcionan desde Python; WRF-SAAG y
+CR2MET también desde la aplicación.
 
 \begin{verbatim}
-from forkairos import Domain, io
+from forkairos import Domain, io, regrid
 from forkairos.adapters import wrf_saag, cr2met
 dom = Domain.from_bbox((410000, 6281000, 420000, 6291000), crs="EPSG:32719")
 
-f = wrf_saag.fetch(dom, "2020-07-01", "2020-07-03", ["tas", "pr", "rsds"])
-#   o con archivos ya bajados: wrf_saag.fetch(..., root="D:/saag")
-io.write_intermediate(f.ds, "wrf_yeso.nc", f.provenance)
+f = wrf_saag.fetch(dom, "2020-07-04", "2020-07-04",
+                   ["tas", "hurs", "pr", "uas", "vas", "rsds", "rlds", "ps"])
+io.write_intermediate(f.ds, "wrf_nativo.nc", f.provenance)   # grilla Lambert
+comun = regrid.regrid(f.ds, "cr2met")                         # grilla CR2MET
 
-ds, prov = cr2met.fetch(dom, "2020-07-01", "2020-07-31", "v2.5_best", ["pr", "txn"])
-cr2met.write(ds, "cr2met_yeso.nc", prov)
+ds, prov = cr2met.fetch(dom, "2021-12-01", "2022-01-31", "v2.5_best", ["pr", "txn"])
+cr2met.write(ds, "cr2met_yeso.nc", prov)                      # diario, tal cual
 \end{verbatim}
 
 \begin{verbatim}
@@ -34,38 +36,88 @@ python -m forkairos.hres_archive status   archivo.yaml --start 2026-12-01
 python -m forkairos.hres_archive verify   archivo.yaml
 \end{verbatim}
 
+En la aplicación:
+\begin{itemize}
+\item \textbf{WRF-SAAG}:
+  \begin{itemize}
+  \item el panel muestra las celdas de 4~km y el tráfico estimado; sobre 2~GB hay que confirmar
+    la descarga;
+  \item el resultado queda en la grilla nativa;
+  \item al exportar a CHM se elige una grilla lat-lon (la de CR2MET u otra en grados), porque la
+    opción nativa no existe para una grilla proyectada;
+  \item la exportación a MuSA no está disponible.
+  \end{itemize}
+\item \textbf{CR2MET}:
+  \begin{itemize}
+  \item se elige la versión (v2.5, R1, NRT o best) y se descarga el producto diario tal cual;
+  \item se ve en el mapa y en series diarias, en sus unidades, con la versión de cada mes;
+  \item se exporta en NetCDF con su procedencia;
+  \item no se ofrece como forzante de CHM o MuSA, porque por sí solo no es un forzante completo.
+  \end{itemize}
+\end{itemize}
+
+\section{Remuestreo de una grilla proyectada}
+
+La grilla de WRF-SAAG es regular en su proyección Lambert. \code{regrid} la lleva a una grilla
+lat-lon regular siguiendo las mismas reglas que para grillas lat-lon, pero en el plano de la
+proyección:
+\begin{itemize}
+\item cada celda de destino se transforma a la proyección de la fuente con pyproj, con los bordes
+  densificados, y solo se conservan las celdas que caen enteras dentro de la fuente;
+\item la precipitación y la nieve son conservativas: cada celda recibe la media de las celdas
+  fuente ponderada por el área exacta de la intersección (shapely);
+\item el resto se interpola de forma bilineal en los ejes x/y de la fuente;
+\item el viento se interpola por componentes ya rotadas a este/norte, y la dirección y el punto
+  de rocío se recalculan;
+\item las marcas de tiempo no cambian y cada variable registra en su historial cómo se remuestreó.
+\end{itemize}
+
+Antes de elegir el método se midió la conservación de GDAL (Rasterio) contra el solapamiento
+exacto. \code{average} se aleja hasta un 39~\% de la media y \code{sum}/área hasta un 15~\%, de
+modo que no son conservativos en este caso y no se usan. El método de \fk{} coincide con el
+solapamiento exacto con un error de $10^{-6}$.
+
+Con datos reales de El Yeso (2020-07-04):
+\begin{itemize}
+\item la masa de precipitación se conserva con una diferencia relativa de $4\times10^{-16}$;
+\item las marcas de tiempo y la cobertura no cambian;
+\item el forzante de CHM se escribe con su procedencia;
+\item la grilla nativa sigue disponible y válida.
+\end{itemize}
+
 \section{Lo que se comprobó y lo que no}
 
 \begin{itemize}
-\item \textbf{WRF-SAAG}. Grilla Lambert conforme de 4~km, leída por rangos de bytes desde NCAR GDEX
-  o desde archivos locales. Comprobado con datos reales en El Yeso (2020-07-04):
+\item \textbf{WRF-SAAG}. Con datos reales:
   \begin{itemize}
-  \item la precipitación \code{PREC\_ACC\_NC} es la de la hora que termina en el instante;
+  \item la precipitación es la de la hora que termina en el instante;
   \item la radiación es la media de esa misma hora;
   \item el viento se rota a este/norte con \code{COSALPHA}/\code{SINALPHA};
-  \item la grilla calculada coincide con \code{XLAT}/\code{XLONG} con 2~m de diferencia.
+  \item la grilla coincide con \code{XLAT}/\code{XLONG} con 2~m de diferencia.
   \end{itemize}
-  Para \code{hurs} solo se comprobó que \code{Q2} es una razón de mezcla; la humedad relativa la
-  calcula \fk{} sobre agua líquida.
-\item \textbf{CR2MET}. Se conservan el formato diario, las unidades nativas y la grilla de
-  0{,}05\textdegree. En \code{v2.5\_best} queda registrada la versión de cada mes (v2.5, R1 o NRT).
-  El readme no indica la ventana del día [T].
-\item \textbf{HRES}. Cada corrida se guarda tal como se publica, con \code{init\_time}, \code{step} y
-  \code{valid\_time} y un manifiesto con sumas de verificación. Una actualización interrumpida se
-  reanuda y una corrida ya guardada no se descarga de nuevo. El archivador no programa nada: la
-  ejecución periódica requiere registrarlo en cron o en el Programador de tareas.
+\item \textbf{CR2MET}. En \code{v2.5\_best} queda registrada la versión de cada mes. La ventana
+  horaria del día \textbf{no está documentada}: no aparece en el readme, en Zenodo ni en los
+  atributos de los archivos [T]. \fk{} conserva las fechas sin aplicar ningún desfase.
+\item \textbf{HRES}. Las corridas se guardan tal como se publican, con un manifiesto con sumas de
+  verificación. Una actualización interrumpida se reanuda y una corrida ya guardada no se descarga
+  de nuevo. No se programó ninguna descarga periódica.
+  \begin{itemize}
+  \item Historia en los espejos: desde 2023 en formato de 0,4° (AWS desde 2023-01-18, Google desde
+    2023-07-12), 0,25° desde 2024-02-01 y 0,1° desde 2026-10-21. Que existan hoy no garantiza que
+    se conserven.
+  \item Para El Yeso a 0,1°, con las corridas de 00 y 12~UTC hasta 144~h y 8 variables, se
+    descargan 764~MB por corrida (unos 545~GB al año), pero se guardan unos 65~MB al año. El
+    tráfico no baja con el tamaño de la cuenca.
+  \end{itemize}
 \end{itemize}
 
 \section{Limitaciones}
 
 \begin{itemize}
-\item WRF-SAAG queda en su grilla proyectada (dimensiones \code{y}, \code{x}). Escalarlo, regrillarlo
-  o exportarlo a CHM requiere un cambio de arquitectura que está propuesto
-  (\code{FUENTES\_v03.md} §6) y no implementado; hoy \fk{} lo rechaza con un mensaje claro.
-\item El tráfico de WRF-SAAG depende de los bloques del archivo, no del tamaño de la cuenca: unos
-  18~GB por mes con las variables por defecto.
-\item El tráfico del archivo HRES depende de los campos globales: unos 420~GB al año para
-  El Yeso a 0{,}1\textdegree{} hasta 144~h, aunque el almacenamiento sea de unos 65~MB.
-\item CR2MET es una referencia aparte: no entra al formato intermedio horario.
+\item No hay escalado al DEM desde una grilla proyectada (por ejemplo, WRF-SAAG a MuSA), y el
+  remuestreo solo va a grillas lat-lon regulares.
+\item El tráfico de WRF-SAAG depende de los bloques del archivo: unos 0,4~GB por día con las
+  variables que necesita CHM, sin importar el tamaño de la cuenca.
+\item CR2MET es una referencia diaria aparte: no entra al formato horario.
 \item ERA5-Land por el CDS no está implementado; la recomendación es posponerlo.
 \end{itemize}
