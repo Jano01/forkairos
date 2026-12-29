@@ -1,0 +1,133 @@
+{
+ "run": "2026-12-28 00:00:00",
+ "config": {
+  "name": "elyeso",
+  "bbox": [
+   -70.25,
+   -33.75,
+   -69.85,
+   -33.45
+  ],
+  "resolution": "0p25",
+  "runs": [
+   0
+  ],
+  "max_step": 12,
+  "variables": [
+   "tas",
+   "tdps",
+   "pr",
+   "rsds",
+   "rlds",
+   "uas",
+   "vas",
+   "ps"
+  ],
+  "first_day": "2026-12-28"
+ },
+ "estimate_1_run": {
+  "cells": 9,
+  "runs_per_day": 1,
+  "steps_per_run": {
+   "0": 5
+  },
+  "variables": 8,
+  "days": 1,
+  "fields": 40,
+  "storage_MB_upper": 0.0,
+  "traffic_GB": 0.0,
+  "note": "storage: float32 values in the box before compression plus ~45 kB of file structure per run (an upper bound); traffic: each field is a byte range of the global GRIB file plus its index, so it does not shrink with the box"
+ },
+ "estimate_elyeso_0p1_144h_2runs_365d": {
+  "cells": 30,
+  "runs_per_day": 2,
+  "steps_per_run": {
+   "0": 49,
+   "12": 49
+  },
+  "variables": 8,
+  "days": 365,
+  "fields": 286160,
+  "storage_MB_upper": 64.8,
+  "traffic_GB": 419.2,
+  "note": "storage: float32 values in the box before compression plus ~45 kB of file structure per run (an upper bound); traffic: each field is a byte range of the global GRIB file plus its index, so it does not shrink with the box"
+ },
+ "estimate_elyeso_0p1_360h_2runs_365d": {
+  "cells": 30,
+  "runs_per_day": 2,
+  "steps_per_run": {
+   "0": 85,
+   "12": 85
+  },
+  "variables": 8,
+  "days": 365,
+  "fields": 496400,
+  "storage_MB_upper": 88.9,
+  "traffic_GB": 727.1,
+  "note": "storage: float32 values in the box before compression plus ~45 kB of file structure per run (an upper bound); traffic: each field is a byte range of the global GRIB file plus its index, so it does not shrink with the box"
+ },
+ "first_update": {
+  "todo": [
+   "2026-12-28 00z"
+  ],
+  "archived": [
+   "2026-12-28 00z"
+  ],
+  "failed": {},
+  "requests": 40,
+  "MB": 17.89
+ },
+ "archived_run": {
+  "variables": {
+   "sp": "Pa",
+   "2t": "K",
+   "2d": "K",
+   "ssrd": "J m**-2",
+   "tp": "m",
+   "strd": "J m**-2",
+   "10u": "m s**-1",
+   "10v": "m s**-1"
+  },
+  "steps_h": [
+   0.0,
+   3.0,
+   6.0,
+   9.0,
+   12.0
+  ],
+  "valid_time_last": "2026-12-28T12:00",
+  "cells": [
+   3,
+   3
+  ],
+  "tp_box_mean_m_by_step": [
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "tp_nondecreasing": true,
+  "run_nc_kB": 42.9,
+  "manifest_messages": 40,
+  "manifest_grib_path_0": "20261228/00z/ifs/0p25/oper/20261228000000-0h-oper-fc.grib2"
+ },
+ "second_update": {
+  "todo": [],
+  "archived": [],
+  "failed": {},
+  "requests": 0
+ },
+ "verify": [],
+ "status_next_day": {
+  "expected": 2,
+  "complete": [
+   "2026-12-28 00z"
+  ],
+  "partial": [],
+  "missing": [
+   "2026-12-29 00z"
+  ]
+ },
+ "date": "2026-12-29"
+}
