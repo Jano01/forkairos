@@ -1,0 +1,86 @@
+{
+ "case": "W: CHM 1.5.4 with a WRF-SAAG forcing prepared by forkairos v0.3 (functional, format only)",
+ "date": "2026-12-29",
+ "job": "NLHPC 19867115, 44 ranks, chm/1.5.4-mpi-zen4-j, 93 s, COMPLETED, clean_exit, empty chm.err",
+ "forcing": {
+  "md5": "d6c2d0309255595c333ee6c3a15191f4",
+  "grid": "0.04 degree, 25 x 24 cells, regridded from 30 x 24 WRF-SAAG Lambert cells",
+  "period": [
+   "2020-06-17T01:00",
+   "2020-06-20T00:00",
+   72
+  ],
+  "lapse": "constant 0.0065 K/m",
+  "TEST_ADJUSTMENT": "hurs clipped to 100 % in this test script only (--clip-hurs-for-test); without it forkairos refuses the file: results/chm_acceptance_wrf_refused.json"
+ },
+ "configuration": "SnowDA7 version test A JSON; only names, forcing.file and dates (2020-06-17 01:00 .. 06-19 23:00) changed",
+ "chm_read": {
+  "variables_remapped": [
+   "press",
+   "p",
+   "Qli",
+   "Qsi",
+   "rh",
+   "t_lapse_rate",
+   "t",
+   "u -> U_R",
+   "vw_dir"
+  ],
+  "grid": "24 (x) by 25 (y)",
+  "file_period": "2020-06-17 01:00 .. 2020-06-20 00:00"
+ },
+ "output_checks": {
+  "times": [
+   "2020-06-17T01:00",
+   "2020-06-19T23:00",
+   71
+  ],
+  "variables": {
+   "swe": {
+    "nan": 0,
+    "min": 0.0,
+    "max": 9544.249999999998,
+    "negative": 0,
+    "max_step_increase": 3654.6874999999995,
+    "mean_first_last": [
+     0.001891632374572683,
+     152.88098610915634
+    ]
+   },
+   "snowdepthavg_vert": {
+    "nan": 0,
+    "min": 0.0,
+    "max": 20.555664062499996
+   }
+  },
+  "pass": true
+ },
+ "criteria": {
+  "B.1 read and finished": true,
+  "B.2 no NaN": true,
+  "SWE not negative": true,
+  "B.3 one-step SWE jumps within precipitation plus transport": "not decidable from swe alone (transport not written)"
+ },
+ "observation_H": {
+  "max_one_hour_swe_increase_mm": 3654.7,
+  "face_steps_above_forcing_p_max_pct": 3.65,
+  "max_swe_mm": 9544.2,
+  "same_hours_reference_A_HRES": {
+   "max_one_hour_swe_increase_mm": 182.2,
+   "face_steps_above_forcing_p_max_pct": 0.57,
+   "max_swe_mm": 909.1
+  },
+  "forcing_wind_10m_m_s": {
+   "WRF max": 55.1,
+   "WRF p99": 37.6,
+   "HRES max": 19.9,
+   "HRES p99": 13.8
+  },
+  "forcing_p_max_mm_h": {
+   "WRF": 15.17,
+   "HRES": 3.92
+  },
+  "reading": "local deposition by wind transport (PBSM3D, snow_slide), consistent with the much stronger WRF-SAAG winds; not validated"
+ },
+ "verdict": "CHM 1.5.4 reads and runs a WRF-SAAG forcing written by forkairos v0.3 (regridded from Lambert). Says nothing about the quality of WRF-SAAG or of the simulated snow."
+}

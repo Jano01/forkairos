@@ -34,6 +34,7 @@ installed. Each case below is marked:
 | `gdal_conservation` | `gdal_conservation.py` | whether GDAL resampling conserves mass (v0.3) | none | [C] `results/gdal_conservation.json` |
 | `hres_archive_live` | `hres_archive_live.py` | archive: resume, no duplicates, integrity (v0.3) | ECMWF Open Data, ~18 MB | [C] `results/hres_archive_live.json` |
 | `hres_archive_estimates` | `python -m forkairos.hres_archive estimate` + one measured run at 0.1 degree | archive: traffic, storage, mirror history (v0.3) | ECMWF Open Data, ~57 MB | [C] `results/hres_archive_estimates.json` |
+| `chm_acceptance_wrf` | `chm_acceptance_wrf.py` + `chm/aceptacion.sh` | model compatibility with a projected source (v0.3) | NCAR GDEX ~1.3 GB; NLHPC | [C] runs, with a test-only humidity clip; refused without it `results/chm_acceptance_wrf*.json` |
 
 ## Data (`local_data.json`)
 
@@ -338,8 +339,10 @@ Recorded on 29-dic-2026: the CHM variables for one day, 391.8 MB of byte ranges 
 - Precipitation mass, overlap-weighted over the target cells: relative difference 4e-16
   between source and target.
 - Weights recomputed with 64-point edges: within 7e-8.
-- Geodesic over planar area of the target cells: 1.0603–1.0614. A spread of 0.1 % bounds what
-  planar weighting leaves.
+- The weights use planar areas in the Lambert plane, which is an approximation. Here the geodesic
+  over planar area of the target cells is 1.0603–1.0614; a spread of 0.1 % is what that
+  approximation can move between cells. This holds for this case only. It is not generalised to
+  other domains or projections without checking them.
 - Stamps and coverage attributes are identical. No missing values. Validation passes and `crs`
   is replaced by `regridded_from_crs`.
 - The CHM file has the expected variables and 24 steps (01:00 → 00:00), and its provenance
@@ -394,6 +397,34 @@ Recorded on 29-dic-2026: El Yeso, 0.25 degree, steps 0–12 h, 8 fields.
   `FUENTES_v03.md` §7. Example: El Yeso at 0.1 degree, runs 00/12 to 144 h, 8 fields, moves
   764 MB per run and 545 GB a year, and stores ~65 MB a year.
 - Nothing was scheduled.
+
+## chm_acceptance_wrf: CHM 1.5.4 with a WRF-SAAG forcing (v0.3)
+
+```
+python verification/chm_acceptance_wrf.py OUT [START END] [--clip-hurs-for-test]
+```
+
+A bounded functional test, authorised by the user. WRF-SAAG 2020-06-17..19 over the CHM mesh
+(30 × 24 Lambert cells, about 1.3 GB of byte ranges, one GDEX timeout resumed from the cache) was
+regridded to 0.04 degree (25 × 24 cells) and written with a constant lapse rate.
+
+- **Without changes, forkairos refuses the file.** `hurs` reaches 144 % over liquid water in the
+  native grid: 689 of 51,840 values are above 105 %, between 1294 and 5129 m. A hand computation
+  from `Q2`, `T2` and `PSFC` gives the same, so `Q2` is supersaturated in the product itself
+  (`results/chm_acceptance_wrf_refused.json`). forkairos does not clip; that is the user's
+  decision.
+- **With `--clip-hurs-for-test`** (a clip to 100 % in the script only, recorded in the provenance)
+  the run went ahead. CHM 1.5.4 ran the case A configuration over the WRF dates (job 19867115,
+  93 s, clean exit). It read `t`, `t_lapse_rate`, `rh`, `p`, `u`, `vw_dir`, `press`, `Qsi` and
+  `Qli` on the 24 × 25 grid.
+- **Output:** no NaN and no negative SWE (criteria B.1–B.2). Criterion B.3 cannot be decided from
+  `swe` alone, because the transport is not written.
+- **Observation [H].** One-hour SWE gains reach 3.65 m (182 mm with HRES in the same hours), with a
+  maximum SWE of 9.5 m. This is consistent with wind transport under much stronger WRF-SAAG winds
+  (10 m wind up to 55 m/s, against 20 m/s for HRES). Not validated.
+
+This shows that CHM reads a forcing that forkairos regridded from a projected source. It says
+nothing about the quality of WRF-SAAG. Result: `results/chm_acceptance_wrf.json`.
 
 ## chm_run: CHM 1.5.4 on NLHPC with a forkairos forcing (case A)
 

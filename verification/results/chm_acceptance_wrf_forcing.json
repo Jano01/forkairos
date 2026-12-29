@@ -1,0 +1,120 @@
+{
+ "period": [
+  "2020-06-17",
+  "2020-06-19"
+ ],
+ "hurs_diagnosis": {
+  "hurs_native_range": [
+   0.13931363378697548,
+   144.15111135996563
+  ],
+  "values": 51840,
+  "above_100": 4089,
+  "above_105": 689,
+  "tas_C_where_above_105": [
+   -27.748876953124977,
+   3.2407470703125227
+  ],
+  "orog_m_where_above_105": [
+   1294.020751953125,
+   5129.0361328125
+  ],
+  "origin": "WRF-SAAG Q2 supersaturated with respect to T2 (checked by hand from Q2, T2, PSFC); not introduced by forkairos",
+  "test_clip": {
+   "clipped_values_after_regrid": 2572
+  }
+ },
+ "written": true,
+ "download": {
+  "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+  "files": 0,
+  "seconds": 0.0
+ },
+ "native_sizes": {
+  "y": 30,
+  "x": 24
+ },
+ "chm_sizes": {
+  "time": 72,
+  "latitude": 25,
+  "longitude": 24
+ },
+ "lat_range": [
+  -34.1,
+  -33.14
+ ],
+ "lon_range": [
+  -70.5,
+  -69.58
+ ],
+ "covers_mesh": true,
+ "time": [
+  "2020-06-17T01:00",
+  "2020-06-20T00:00",
+  72
+ ],
+ "variables": {
+  "Qli": {
+   "units": "W m-2",
+   "min": 118.95765515576751,
+   "max": 353.3403289211615,
+   "nan": 0
+  },
+  "Qsi": {
+   "units": "W m-2",
+   "min": 0.0,
+   "max": 636.3074961545393,
+   "nan": 0
+  },
+  "p": {
+   "units": "mm/hr",
+   "min": 0.0,
+   "max": 15.172876834147234,
+   "nan": 0
+  },
+  "press": {
+   "units": "Pa",
+   "min": 52103.90156358938,
+   "max": 90559.93353739887,
+   "nan": 0
+  },
+  "rh": {
+   "units": "%",
+   "min": 7.835246980343888,
+   "max": 100.0,
+   "nan": 0
+  },
+  "t": {
+   "units": "C",
+   "min": -26.97532237600933,
+   "max": 12.630494912964707,
+   "nan": 0
+  },
+  "t_lapse_rate": {
+   "units": "C/m",
+   "min": 0.0065,
+   "max": 0.0065,
+   "nan": 0
+  },
+  "u": {
+   "units": "m/s",
+   "min": 0.3449159471277183,
+   "max": 55.139215906883926,
+   "nan": 0
+  },
+  "vw_dir": {
+   "units": "degree",
+   "min": 0.00463852738425885,
+   "max": 359.996960354776,
+   "nan": 0
+  },
+  "z": {
+   "units": "m",
+   "min": 1021.7649936329883,
+   "max": 5216.231971625453,
+   "nan": 0
+  }
+ },
+ "md5": "d6c2d0309255595c333ee6c3a15191f4",
+ "size_MB": 2.59
+}

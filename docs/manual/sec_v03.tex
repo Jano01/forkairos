@@ -84,6 +84,23 @@ Con datos reales de El Yeso (2020-07-04):
 \item el forzante de CHM se escribe con su procedencia;
 \item la grilla nativa sigue disponible y válida.
 \end{itemize}
+Los pesos usan áreas medidas en el plano de la proyección, lo que es una aproximación. En este caso,
+la razón entre área real y área plana varió solo 0,1~\% entre celdas. La precisión obtenida
+\textbf{no se generaliza} a otros dominios o proyecciones sin comprobarla de nuevo.
+
+\section{Prueba con CHM}
+
+Con autorización del autor se corrió CHM 1.5.4 en el NLHPC con un forzante de WRF-SAAG
+preparado por \fk{}: la extensión de la malla de El Yeso, del 17 al 19 de junio de 2020,
+remuestreada a 0,04°.
+\begin{itemize}
+\item Sin cambios, \fk{} rechazó el archivo, porque la humedad del producto llega a 144~\%.
+\item Con un recorte a 100~\% hecho solo en el script de prueba y registrado, CHM leyó las nueve
+  variables (incluida \code{Qli}) y terminó sin errores ni NaN.
+\item Los aumentos de SWE en una hora llegan a 3,6~m, contra 0,18~m con HRES en las mismas horas.
+  Es coherente con vientos de WRF-SAAG de hasta 55~m/s a 10~m \mH, pero no se validó.
+\end{itemize}
+La prueba demuestra que el formato es compatible. No dice nada de la calidad del producto.
 
 \section{Lo que se comprobó y lo que no}
 
@@ -116,6 +133,9 @@ Con datos reales de El Yeso (2020-07-04):
 \begin{itemize}
 \item No hay escalado al DEM desde una grilla proyectada (por ejemplo, WRF-SAAG a MuSA), y el
   remuestreo solo va a grillas lat-lon regulares.
+\item La humedad de WRF-SAAG puede quedar sobresaturada en horas frías y altas (hasta 144~\% en
+  El Yeso, 17--19 de junio de 2020): viene de \code{Q2} del producto. La validación rechaza el
+  archivo, y \fk{} no la recorta sin una decisión del usuario.
 \item El tráfico de WRF-SAAG depende de los bloques del archivo: unos 0,4~GB por día con las
   variables que necesita CHM, sin importar el tamaño de la cuenca.
 \item CR2MET es una referencia diaria aparte: no entra al formato horario.

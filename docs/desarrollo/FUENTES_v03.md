@@ -234,9 +234,15 @@ celdas de CR2MET.
 - **Conservación.** La masa de precipitación de las celdas de destino es igual a la de las
   celdas fuente sobre la misma área (diferencia relativa 4e-16).
 - **Pesos.** Recalculados con bordes de 64 puntos, difieren en 7e-8.
-- **Áreas reales.** La razón entre área geodésica y área plana de las celdas de destino va de
-  1,0603 a 1,0614. Su dispersión (0,1 %) acota el error que deja ponderar con áreas planas en
-  lugar de áreas geodésicas.
+- **Áreas reales.** Los pesos usan áreas medidas en el plano Lambert, no áreas en la Tierra: es
+  una aproximación. En este caso la razón entre área geodésica y área plana de las celdas de
+  destino va de 1,0603 a 1,0614, y su dispersión (0,1 %) es lo que esa aproximación puede mover
+  el reparto entre celdas.
+
+**Alcance de esta comprobación.** La conservación se comprobó para el caso estudiado (El Yeso, un
+día, la proyección de WRF-SAAG, destino de 0,05°). La precisión obtenida **no se generaliza** a
+otros dominios, proyecciones o resoluciones sin comprobarla de nuevo: lejos del paralelo de
+referencia o en dominios más extensos, la razón geodésica/plana varía más.
 - **Formato.** Marcas de tiempo y cobertura idénticas; sin faltantes; la validación pasa.
 - **CHM.** El archivo se escribe con t, rh, p, u, vw_dir, Qsi, Qli, press, z y t_lapse_rate, y
   su procedencia se verifica.
@@ -334,6 +340,7 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
 | Funcionales (sin red) | WRF-SAAG: grilla, conversiones, baldes, rotación, lector por bloques contra h5py, caché, procedencia, ida y vuelta del formato, rechazos, guarda del escalado. Remuestreo proyectado: conservación de masa, pesos contra un cálculo independiente, campos constantes y lineales, marcas de tiempo, viento y punto de rocío recalculados, rechazos, CHM. CR2MET: listado, plan, composición de best, decodificación int16, caché, días o meses faltantes, grilla ajena. HRES: corridas y pasos, reanudación, sin duplicados, faltantes, bloqueo, integridad, estimación, línea de comandos. Aplicación: proveedores, celdas, estimaciones, trabajos, exportaciones, interfaz | `tests/test_adapter_wrf_saag.py`, `test_regrid_projected.py`, `test_adapter_cr2met.py`, `test_hres_archive.py`, `test_app_v03.py` |
 | Con datos reales | WRF-SAAG un día en El Yeso (~210 MB), WRF-SAAG a la grilla de CR2MET y a CHM (~390 MB), CR2MET 7 meses (~130 MB), HRES una corrida (~18 MB) y la medición a 0,1° (~57 MB) | `verification/providers_wrf_saag.py`, `regrid_wrf_saag.py`, `providers_cr2met.py`, `hres_archive_live.py`; resultados en `verification/results/` |
 | Sin red, sobre un método | Conservación de GDAL frente al solapamiento exacto | `verification/gdal_conservation.py` |
+| Con un modelo | CHM 1.5.4 en NLHPC con un forzante de WRF-SAAG remuestreado (17–19 jun 2020, malla de El Yeso). Sin cambios, forkairos rechaza el archivo por la humedad sobresaturada del producto. Con un recorte a 100 % hecho solo en el script de prueba, CHM lee las nueve variables y corre sin errores ni NaN. Los saltos locales de SWE son grandes, coherentes con el transporte por viento [H] | `verification/chm_acceptance_wrf.py`; `results/chm_acceptance_wrf*.json` |
 | Validación científica | **No realizada** (fuera de alcance) | — |
 
 ## 10. Limitaciones
@@ -346,6 +353,14 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
   - El acceso depende de un solo servidor (GDEX por HTTPS): THREDDS, OPeNDAP y AWS no
     respondieron.
   - No hay niveles de presión (solo se leen archivos 2D).
+  - **Humedad sobresaturada (hallazgo de uso, 29-dic-2026).** En la extensión de la malla de CHM
+    de El Yeso, del 17 al 19 de junio de 2020, `hurs` sobre agua líquida llega a 144 % en la
+    grilla nativa: 689 de 51 840 valores sobre 105 % y 4089 sobre 100 %, entre 1294 y 5129 m.
+    El cálculo a mano desde `Q2`, `T2` y `PSFC` da lo mismo, así que viene del producto (`Q2`
+    sobresaturado respecto de `T2` en horas frías) y no de forkairos. La validación rechaza el
+    archivo, como debe. forkairos **no recorta** la humedad: tratarlo (rechazar, recortar a 100 %
+    registrándolo, u otra opción) es una decisión del usuario
+    (`verification/results/chm_acceptance_wrf_refused.json`).
 - **CR2MET:**
   - La ventana del día no está documentada [T] (ver §1); no se aplica ningún desfase.
   - Sus temperaturas diarias no se convierten a `tas` horaria.
@@ -360,7 +375,8 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
   - El remuestreo va solo a grillas lat-lon regulares; un destino proyectado (por ejemplo un
     UTM) no está implementado.
   - No hay escalado al DEM (opción B).
-  - Las áreas se ponderan en el plano Lambert; la dispersión de la razón geodésica/plana (0,1 %
-    en El Yeso) acota ese efecto.
+  - Las áreas se ponderan en el plano Lambert (aproximación). La conservación se comprobó solo
+    en el caso de El Yeso (dispersión de la razón geodésica/plana: 0,1 %), y no se generaliza a
+    otros dominios o proyecciones sin comprobarla.
 - **Aplicación:** CR2MET se ve y se descarga como referencia diaria, pero no se exporta a CHM ni
   a MuSA. WRF-SAAG se exporta a CHM previo remuestreo, y no a MuSA.

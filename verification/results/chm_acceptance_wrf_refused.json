@@ -1,0 +1,26 @@
+{
+ "period": [
+  "2020-06-17",
+  "2020-06-19"
+ ],
+ "hurs_diagnosis": {
+  "hurs_native_range": [
+   0.13931363378697548,
+   144.15111135996563
+  ],
+  "values": 51840,
+  "above_100": 4089,
+  "above_105": 689,
+  "tas_C_where_above_105": [
+   -27.748876953124977,
+   3.2407470703125227
+  ],
+  "orog_m_where_above_105": [
+   1294.020751953125,
+   5129.0361328125
+  ],
+  "origin": "WRF-SAAG Q2 supersaturated with respect to T2 (checked by hand from Q2, T2, PSFC); not introduced by forkairos"
+ },
+ "written": false,
+ "refused_by_validation": "Invalid forkairos dataset:\nERROR: [hurs] Values 7.835 to 134.7 outside the accepted range 0 to 105 %"
+}
