@@ -23,7 +23,26 @@ import xarray as xr
 
 from forkairos import vocabulary
 
-FORMAT_VERSION = "1"
+# "2" (29-dic-2026): hur over liquid water (was ECMWF's mixed phase), dates mean whole
+# days of end-labelled intervals with the period in time_coverage_* attributes.
+# Older files are refused (forkairos.io.open_intermediate, migrate_v1).
+FORMAT_VERSION = "2"
+
+
+class IncompatibleFormat(ValueError):
+    """An intermediate file of another format version."""
+
+
+def format_problem(ds: xr.Dataset) -> str | None:
+    """Why ``ds`` cannot be used as the current format (None: it can). A dataset without the
+    attribute (built in memory) is accepted; a file written by forkairos always has it."""
+    v = ds.attrs.get("forkairos_format")
+    if v is None or str(v) == FORMAT_VERSION:
+        return None
+    return (f"forkairos_format {v!r}, this forkairos reads {FORMAT_VERSION!r}: the meaning of some variables "
+            "changed (hur over liquid water, whole-day periods). Regenerate the file from its source product, "
+            "or try forkairos.io.migrate_v1, which converts it only when its provenance establishes the "
+            "original conventions")
 # physical period of the data (interval bounds) and its step, set by the adapters
 COVERAGE_ATTRS = ("time_coverage_start", "time_coverage_end", "time_coverage_resolution")
 SPATIAL_LAYOUTS = (("lat", "lon"), ("y", "x"), ("point",))
@@ -123,6 +142,8 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = ()) -> Report:
     for c in ("lat", "lon"):
         if c not in ds.coords:
             rep.add("error", None, f"Missing coordinate {c!r}")
+    if (fp := format_problem(ds)) is not None:
+        rep.add("error", None, fp)
     for key in ("forkairos_format", "product"):
         if key not in ds.attrs:
             rep.add("warning", None, f"Missing global attribute {key!r} (use schema.finalize)")

@@ -319,6 +319,9 @@ def _lapse_choice(src: xr.Dataset, opts: ScalingOptions) -> tuple[str | float, s
 def downscale(src: xr.Dataset, target: Target, opts: ScalingOptions | None = None,
               provenance: Provenance | None = None) -> tuple[xr.Dataset, Provenance]:
     """Scale an intermediate dataset to ``target`` following :func:`plan`."""
+    from forkairos.schema import IncompatibleFormat, format_problem
+    if (fp := format_problem(src)) is not None:
+        raise IncompatibleFormat(fp)
     opts = opts or ScalingOptions()
     decisions, diag = plan(src, target, opts)
     missing = [d for d in decisions if d.method == "missing"]

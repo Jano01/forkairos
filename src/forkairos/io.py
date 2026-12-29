@@ -1,12 +1,116 @@
-"""Write the intermediate format to NetCDF, with its provenance record."""
+"""Read and write the intermediate format (NetCDF with its provenance record)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import xarray as xr
 
 from forkairos import schema
 from forkairos.provenance import Provenance
+
+# adapters whose pressure-level hur was ECMWF's mixed phase before format 2 (IFS convention:
+# CDS "r", ECMWF Open Data "r", ARCO derived with the IFS saturation)
+_MIXED_PHASE_ADAPTERS = ("era5", "era5_arco", "ecmwf_open")
+
+
+def open_intermediate(path: str | Path) -> xr.Dataset:
+    """Open an intermediate file of the current format; any other version is refused
+    (:class:`forkairos.schema.IncompatibleFormat`), never reinterpreted."""
+    ds = xr.open_dataset(path)
+    if (fp := schema.format_problem(ds)) is not None:
+        ds.close()
+        raise schema.IncompatibleFormat(f"{Path(path).name}: {fp}")
+    return ds
+
+
+def migrate_v1(path: str | Path, out: str | Path) -> Path:
+    """Convert a format-1 file to format 2 only where its provenance (``path.json``)
+    establishes the original conventions; otherwise raise, recommending to regenerate it.
+
+    - Scaled files (provenance with scaling decisions) are refused: their values came from
+      methods that changed, not only from conventions.
+    - Local files with start-labelled accumulations processed by the old, wrong shift are
+      refused.
+    - ``hur`` (pressure levels): already over water if the provenance says it was converted;
+      converted from the mixed phase if the adapter is an ECMWF one; refused otherwise
+      (Open-Meteo, local files: convention unknown).
+    - Time: only whole days of end-labelled intervals already in the file are kept (nothing
+      is invented); a gap inside them is refused.
+    Writes ``out`` (never over ``path``) and ``out.json`` with the migration noted."""
+    from forkairos.adapters.base import coverage_problems
+    from forkairos.units import relative_humidity_mixed_to_water
+
+    path, out = Path(path), Path(out)
+    if out.resolve() == path.resolve():
+        raise ValueError("migrate_v1 writes a new file; give another output path")
+    meta = Path(str(path) + ".json")
+    if not meta.exists():
+        raise schema.IncompatibleFormat(f"{path.name}: no provenance record ({meta.name}); the conventions "
+                                        "cannot be established. Regenerate it from its source product")
+    prov = json.loads(meta.read_text(encoding="utf-8"))
+    ds = xr.open_dataset(path).load()
+    if str(ds.attrs.get("forkairos_format")) != "1":
+        raise ValueError(f"{path.name} is not a format-1 file (forkairos_format "
+                         f"{ds.attrs.get('forkairos_format')!r})")
+    notes = list(prov.get("notes", []))
+    cfg = prov.get("config", {})
+    adapter = cfg.get("adapter")
+    refuse = lambda why: schema.IncompatibleFormat(f"{path.name}: {why}. Regenerate it from its source product")
+    if prov.get("scaling"):
+        raise refuse("it was scaled with methods that changed since (sky view factor, shortwave geometry, "
+                     "humidity from levels), not only conventions")
+    spec = cfg.get("spec") or {}
+    if adapter == "local" and spec.get("accumulation_label") == "start" and \
+            any("shifted to end-of-interval" in n for n in notes):
+        raise refuse("its start-labelled accumulations were shifted the wrong way by the old local adapter")
+    done = []
+    if "hur" in ds:
+        if any("mixed-phase" in n for n in notes):
+            done.append("hur already over liquid water (provenance)")
+        elif adapter in _MIXED_PHASE_ADAPTERS:
+            if "ta" not in ds:
+                raise refuse("hur needs ta to be converted from the mixed phase")
+            ds["hur"] = relative_humidity_mixed_to_water(ds["hur"], ds["ta"]).assign_attrs(ds["hur"].attrs)
+            done.append(f"hur converted from ECMWF's mixed phase to over liquid water (adapter {adapter})")
+        else:
+            raise refuse(f"the convention of its pressure-level hur (adapter {adapter!r}) is not established")
+
+    t = pd.DatetimeIndex(ds["time"].values)
+    if len(t) < 2:
+        raise refuse("fewer than 2 time steps")
+    step = pd.Series(t[1:] - t[:-1]).mode().iloc[0]
+    per_day = int(pd.Timedelta("1D") / step)
+    if pd.Timedelta("1D") % step:
+        raise refuse(f"time step {step} does not divide a day")
+    start_of = (t - step).floor("D")                       # day each interval belongs to
+    counts = pd.Series(1, index=start_of).groupby(level=0).sum()
+    whole = counts[counts == per_day].index
+    if len(whole) == 0:
+        raise refuse("no whole day of end-labelled intervals in the file")
+    days = pd.date_range(whole[0], whole[-1], freq="D")
+    if len(days) != len(whole):
+        raise refuse(f"incomplete days inside the period {whole[0].date()}..{whole[-1].date()}")
+    expected = pd.date_range(days[0] + step, days[-1] + pd.Timedelta("1D"), freq=step)
+    keep = t.isin(expected)
+    dropped = int((~keep).sum())
+    ds = ds.isel(time=np.where(keep)[0])
+    if coverage_problems(ds["time"].values, expected):
+        raise refuse("its time stamps are not on the end-labelled grid of whole days")
+    done.append(f"kept the whole days {days[0].date()}..{days[-1].date()} ({len(expected)} stamps); "
+                f"{dropped} stamp(s) outside whole days dropped, none added")
+    ds.attrs.update(forkairos_format=schema.FORMAT_VERSION, forkairos_migrated_from="1",
+                    time_coverage_start=days[0].isoformat(),
+                    time_coverage_end=(days[-1] + pd.Timedelta("1D")).isoformat(),
+                    time_coverage_resolution=f"PT{int(step.total_seconds() // 3600)}H"
+                    if step.total_seconds() % 3600 == 0 else f"PT{int(step.total_seconds())}S")
+    new = Provenance(product=prov.get("product", ds.attrs.get("product", "")))
+    new.add_input(path=path)
+    new.config = {"migrated_from": str(path), "original_provenance": prov}
+    new.notes = [f"Migrated from format 1: {d}" for d in done]
+    return write_intermediate(ds, out, new)
 
 
 def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
