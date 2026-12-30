@@ -36,7 +36,7 @@ HISTORY_ATTR = "forkairos_history"
 # a variable that already went through one of these is not corrected again by default
 REPEAT_GUARDED = ("elevation", "terrain_radiation")
 HISTORY_CATEGORIES = ("native", "bias_corrected_external", "derived", "horizontal_interpolation", "regrid",
-                      "elevation", "terrain_radiation", "parameterized")
+                      "elevation", "terrain_radiation", "parameterized", "humidity_clip")
 
 
 def history(da: xr.DataArray) -> list[str]:
@@ -151,12 +151,15 @@ def finalize(ds: xr.Dataset, product: str, **global_attrs: str) -> xr.Dataset:
     return ds
 
 
-def validate(ds: xr.Dataset, require: tuple[str, ...] = ()) -> Report:
+def validate(ds: xr.Dataset, require: tuple[str, ...] = (), humidity: str = "error") -> Report:
     """Check structure, metadata, units and physical ranges of an intermediate dataset.
 
     Parameters
     ----------
     require : variable names that must be present (e.g. ``vocabulary.SNOW_MODEL_CORE``).
+    humidity : ``"error"`` (default) or ``"clip"`` (:mod:`forkairos.humidity`). With ``"clip"``,
+        ``hurs`` above the accepted range is a warning, not an error: the file keeps the
+        product's values and the forcing prepared from it limits them to 100 %.
     """
     rep = Report()
 
@@ -240,9 +243,16 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = ()) -> Report:
         if finite.size:
             lo, hi = var.valid_range
             vmin, vmax = float(finite.min()), float(finite.max())
-            if vmin < lo or vmax > hi:
+            if name == "hurs" and humidity == "clip" and vmin >= lo and vmax > hi:
+                n_hi = int((finite > hi).sum())
+                rep.add("warning", name,
+                        f"{n_hi} values above {hi:g} % (maximum {vmax:.4g} %), kept as the product gives them; "
+                        "humidity policy 'clip': limited to 100 % when a forcing is prepared")
+            elif vmin < lo or vmax > hi:
                 rep.add("error", name,
-                        f"Values {vmin:.4g} to {vmax:.4g} outside the accepted range {lo:g} to {hi:g} {var.units}")
+                        f"Values {vmin:.4g} to {vmax:.4g} outside the accepted range {lo:g} to {hi:g} {var.units}"
+                        + (" (humidity above saturation in the product: humidity policy 'clip' limits it to "
+                           "100 %, see forkairos.humidity)" if name == "hurs" and vmax > hi and vmin >= lo else ""))
     _cross_checks(ds, rep)
     return rep
 

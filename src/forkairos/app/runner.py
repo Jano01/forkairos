@@ -88,7 +88,7 @@ def run(job_dir: Path, dem_opener=None) -> Path | None:
     else:
         raise ValueError(f"Unknown provider kind {job['kind']!r}")
     from forkairos.io import write_intermediate
-    out = write_intermediate(f.ds, job_dir / RESULT, f.provenance)
+    out = write_intermediate(f.ds, job_dir / RESULT, f.provenance, humidity=job.get("humidity", "error"))
     print(f"[forkairos] written {out.name}: {dict(f.ds.sizes)}", flush=True)
     return out
 

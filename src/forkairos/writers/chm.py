@@ -42,7 +42,7 @@ UNDEFINED_DIRECTION = ("error", "persist")
 
 def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: float | None = None,
           dtype: str = "float64", undefined_direction: str | float = "error",
-          allow_corrected: bool = False) -> Path:
+          allow_corrected: bool = False, humidity: str = "error") -> Path:
     """Write ``ds`` (dims time/lat/lon) as a CHM 1.5 forcing file.
 
     ``lapse_rate`` (K m-1): constant ``t_lapse_rate`` when the dataset has none.
@@ -55,7 +55,12 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
     direction (the next one before the first); a number (degrees) puts that value. The cases
     are counted in the provenance. With a null vector the direction does not move air, so
     the choice matters only to CHM's wind modules.
+
+    ``humidity``: ``"error"`` (default) refuses ``hurs`` above 105 %; ``"clip"`` limits it to
+    100 % in the file written, recorded in the provenance (:func:`forkairos.humidity.apply_policy`).
     """
+    from forkairos.humidity import apply_policy
+    ds = apply_policy(ds, humidity, provenance)
     rep = schema.validate(ds, require=REQUIRED)
     rep.raise_if_errors()
     if not {"lat", "lon"} <= set(ds.dims):

@@ -385,14 +385,18 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
             pressure_levels: list[int] | None = None, local_path: str | None = None,
             cache_root: str | Path | None = None, dem_product: str | None = None,
             dem_resolution: float | None = None, dem_only: bool = False,
-            dem_missing_sea: bool = False, max_mb: float | None = 2000.0) -> Path:
+            dem_missing_sea: bool = False, max_mb: float | None = 2000.0, humidity: str = "error") -> Path:
     """Write a job folder (configuration + basin); :func:`launch` runs it.
 
     ``dem_product`` (a key of :data:`forkairos.dem.PRODUCTS`) also downloads a DEM of the
     domain into ``<job>/dem/``; with ``dem_only`` the job downloads nothing else. A tile
     absent at the provider stops the DEM unless ``dem_missing_sea`` confirms it is ocean.
     ``max_mb`` limits a WRF-SAAG download (None: the user confirmed the estimate).
+    ``humidity`` (:data:`HUMIDITY_OPTIONS`): with "clip" the result keeps ``hurs`` above 105 %
+    as the product gives it (a warning instead of an error); exports then limit it to 100 %.
     """
+    from forkairos.humidity import check_policy
+    check_policy(humidity)
     if dem_only and not dem_product:
         raise ValueError("dem_only needs a dem_product")
     if dem_product and dem_product not in dem.PRODUCTS:
@@ -413,7 +417,7 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
                      "open_meteo": str(cache_root / ".cache_openmeteo"),
                      "wrf_saag": str(cache_root / ".cache_wrf_saag"),
                      "cr2met": str(cache_root / ".cache_cr2met")},
-           "max_mb": max_mb,
+           "max_mb": max_mb, "humidity": humidity,
            "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only),
                     "missing_tiles": "sea" if dem_missing_sea else "error"}
                    if dem_product else None),
@@ -927,11 +931,30 @@ def _provenance(record: dict, result: Path):
     return prov
 
 
+HUMIDITY_OPTIONS = {
+    "error": "Rechazar humedad sobre la saturación (predeterminado)",
+    "clip": "Limitar la humedad relativa a 100 % al preparar el forzante (queda registrado)",
+}
+DIRECTION_OPTIONS = {
+    "error": "Rechazar (predeterminado)",
+    "persist": "Usar la última dirección definida de la celda",
+}
+
+
+def humidity_status(ds: xr.Dataset, record: dict | None = None) -> dict:
+    """Humidity above saturation in a result, and the policy its download used."""
+    from forkairos.humidity import above_saturation
+    out = above_saturation(ds)
+    out["download_policy"] = (record or {}).get("config", {}).get("humidity_policy_intermediate", "error")
+    return out
+
+
 GRID_OPTIONS = {"native": "Nativa del producto", "cr2met": "CR2MET (0,05°)", "custom": "Otra (°)"}
 
 
 def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float = 0.0065,
-               out_dir: str | Path | None = None, grid: str | float = "native") -> tuple[Path, list[str]]:
+               out_dir: str | Path | None = None, grid: str | float = "native", humidity: str = "error",
+               undefined_direction: str | float = "error") -> tuple[Path, list[str]]:
     """Write a result of the app as a CHM 1.5 forcing (native grid, CHM scales by itself).
 
     ``lapse`` gives ``t_lapse_rate`` (needed by CHM's ``Dist_tlapse``): "constant"
@@ -939,6 +962,8 @@ def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float =
     (:func:`forkairos.scaling.methods.lapse_rate_from_levels`), "product" or "none".
     ``grid``: "native", "cr2met" or a spacing in degrees (centres at (k + 0.5) * spacing):
     resampled with :func:`forkairos.regrid.regrid` (no information added).
+    ``humidity`` and ``undefined_direction`` go to :func:`forkairos.writers.chm.write` (the
+    humidity policy is applied after resampling, to the values written). The result is not modified.
     Returns the file and the provenance notes."""
     from forkairos.scaling.methods import lapse_rate_from_levels
     from forkairos.writers import chm
@@ -984,7 +1009,8 @@ def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float =
             f"Resampled from {n0} product cells to {ds.sizes['lat']} x {ds.sizes['lon']} cells of the "
             f"{g.label or g.spacing} grid ({how}): no detail added")
     out = Path(out_dir) if out_dir else result.parent / "chm"
-    path = chm.write(ds, out / "forcing_chm.nc", prov, **kw)
+    path = chm.write(ds, out / "forcing_chm.nc", prov, humidity=humidity,
+                     undefined_direction=undefined_direction, **kw)
     return path, prov.notes
 
 

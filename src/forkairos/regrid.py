@@ -238,10 +238,10 @@ def regrid_projected(ds: xr.Dataset, grid: LatLonGrid | str) -> xr.Dataset:
         if not {"y", "x"} <= set(da.dims):
             out[v] = da
             continue
+        if v in derived and ({"uas", "vas"} <= set(src) if v != "tdps" else {"tas", "hurs"} <= set(src)):
+            continue        # recomputed below: an undefined direction (calm) in the source does not matter
         if bool(da.isnull().any()):
             raise ValueError(f"{v} has missing values in the projected source: regrid refuses to spread them")
-        if v in derived and ({"uas", "vas"} <= set(src) if v != "tdps" else {"tas", "hurs"} <= set(src)):
-            continue
         rest = [d for d in da.dims if d not in ("y", "x")]
         if v in CONSERVATIVE:
             a = da.transpose(*rest, "y", "x").values

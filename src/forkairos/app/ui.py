@@ -310,6 +310,16 @@ with tab_jobs:
                 max_mb = None
             else:
                 problems.append(f"WRF-SAAG bajaría ~{big:,.1f} GB: confírmalo o acorta el período")
+    humidity = "error"
+    if not dem_only:
+        humidity = st.radio(
+            "Humedad relativa sobre la saturación", list(core.HUMIDITY_OPTIONS),
+            format_func=core.HUMIDITY_OPTIONS.get, horizontal=True, key="job_humidity",
+            help="WRF-SAAG puede traer humedad sobresaturada (Q2 sobre la saturación a T2) en horas frías en "
+                 "altura. «Rechazar» detiene la descarga si supera 105 %. «Limitar» guarda el resultado con "
+                 "los valores del producto (con una advertencia) y los forzantes que prepares desde él la "
+                 "limitan a 100 %, recalculando el punto de rocío y la humedad específica; queda en la "
+                 "procedencia.")
     dem_text = f" · DEM {core.dem.PRODUCTS[dem_key].label} a {dem_res:g} m" if dem_key != "none" else ""
     if dem_only:
         st.write(f"**Solo DEM** · {basin_name} (+{buffer_km} km){dem_text}")
@@ -322,7 +332,8 @@ with tab_jobs:
         job = core.new_job(work, prov, basin, basin_name, buffer_km, str(start), str(end), variables,
                            levels, local_path, cache_root=Path.cwd(),
                            dem_product=None if dem_key == "none" else dem_key,
-                           dem_resolution=dem_res, dem_only=dem_only, dem_missing_sea=dem_sea, max_mb=max_mb)
+                           dem_resolution=dem_res, dem_only=dem_only, dem_missing_sea=dem_sea, max_mb=max_mb,
+                           humidity=humidity)
         core.launch(job)
         st.success(f"Descarga lanzada en segundo plano: {job.name}. Puedes cerrar la app; "
                    "sigue corriendo y el resultado queda en la carpeta de trabajo.")
@@ -475,7 +486,7 @@ with tab_stats:
                                                                for m, v in comp.items()))
         else:
             st.subheader("Validación del formato")
-            rep = schema.validate(ds)
+            rep = schema.validate(ds, humidity=core.humidity_status(ds, provenance)["download_policy"])
             (st.success if rep.ok else st.error)(str(rep) or "Sin problemas.")
         with st.expander("Procedencia (provenance)"):
             st.json(provenance or {"nota": "Sin archivo .json junto al NetCDF."})
@@ -518,10 +529,23 @@ with tab_stats:
                                     "o para dar a CHM más puntos de forzante.")
         spacing = g2.number_input("Paso (°)", value=0.05, min_value=0.005, step=0.01, format="%.3f",
                                   disabled=grid_choice != "custom")
+        hum = core.humidity_status(ds, provenance)
+        h1, h2 = st.columns(2)
+        if hum["above_100"]:
+            h1.warning(f"Humedad relativa sobre 100 % en {hum['above_100']:,} valores (máximo "
+                       f"{hum['max']:.1f} %; {hum['above_105']:,} sobre 105 %): viene así del producto.")
+        chm_humidity = h1.radio("Humedad sobre la saturación", list(core.HUMIDITY_OPTIONS),
+                                index=list(core.HUMIDITY_OPTIONS).index(hum["download_policy"]),
+                                format_func=core.HUMIDITY_OPTIONS.get, key="chm_humidity")
+        chm_direction = h2.radio("Dirección del viento indefinida (calma)", list(core.DIRECTION_OPTIONS),
+                                 format_func=core.DIRECTION_OPTIONS.get, key="chm_direction",
+                                 help="CHM necesita vw_dir en todas partes; una calma no tiene dirección. "
+                                      "Los casos quedan contados en la procedencia.")
         if st.button("Escribir forzante CHM", type="primary"):
             try:
                 grid = spacing if grid_choice == "custom" else grid_choice
-                out, notes = core.export_chm(path, lapse, value, grid=grid)
+                out, notes = core.export_chm(path, lapse, value, grid=grid, humidity=chm_humidity,
+                                             undefined_direction=chm_direction)
                 st.session_state.chm_export = (str(out), notes)
             except Exception as exc:
                 st.error(f"{type(exc).__name__}: {exc}")

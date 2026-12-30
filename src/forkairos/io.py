@@ -142,13 +142,19 @@ def migrate_v1(path: str | Path, out: str | Path) -> Path:
 
 
 def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
-                       require: tuple[str, ...] = (), allow_errors: bool = False) -> Path:
+                       require: tuple[str, ...] = (), allow_errors: bool = False,
+                       humidity: str = "error") -> Path:
     """Validate, write ``path`` (float32, compressed, unlimited time) and ``path.json``.
 
     Refuses to write an invalid dataset unless ``allow_errors``; the validation
-    report goes into the provenance either way.
+    report goes into the provenance either way. ``humidity="clip"`` accepts ``hurs`` above
+    105 % (written unchanged, with a warning): see :mod:`forkairos.humidity`.
     """
-    report = schema.validate(ds, require=require)
+    from forkairos.humidity import check_policy
+    check_policy(humidity)
+    report = schema.validate(ds, require=require, humidity=humidity)
+    if humidity != "error":
+        provenance.config["humidity_policy_intermediate"] = humidity
     provenance.notes.extend(f"validation: {i}" for i in report.issues)
     if not allow_errors:
         report.raise_if_errors()
