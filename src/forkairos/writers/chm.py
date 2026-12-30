@@ -17,6 +17,7 @@ import numpy as np
 import xarray as xr
 
 from forkairos import schema
+from forkairos.units import fill_forward_backward
 from forkairos.io import atomic_target
 from forkairos.provenance import WRITE_ID_ATTR, Provenance, new_write_id
 
@@ -112,7 +113,7 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
             raise ValueError(f"{n} undefined wind directions (calm or null mean vector): CHM needs vw_dir "
                              "everywhere; pass undefined_direction='persist' or a value in degrees")
         if undefined_direction == "persist":
-            d = ds["sfcWindDir"].ffill("time").bfill("time")
+            d = fill_forward_backward(ds["sfcWindDir"], "time")
             if bool(d.isnull().any()):
                 raise ValueError("undefined_direction='persist': some cells have no defined direction at all")
             how_ = "the last defined direction of the cell (the next one before the first)"

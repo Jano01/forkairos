@@ -401,3 +401,22 @@ def test_dew_point_of_dry_air():
     out = td(t, xr.DataArray([0.0, 1e-6, 50.0]))
     assert np.isnan(out[0]) and float(out[1]) < 173.0 and 245 < float(out[2]) < 255   # undefined, very low, ordinary
     assert np.isnan(td(260.0, 0.0)) and np.isfinite(td(260.0, 10.0))
+
+
+def test_fill_forward_backward_without_bottleneck():
+    """Same as xarray's ffill().bfill(), which needs bottleneck (absent on NLHPC)."""
+    from forkairos.units import fill_forward_backward
+    rng = np.random.default_rng(3)
+    a = rng.uniform(0, 360, (3, 9, 4))
+    a[rng.random(a.shape) < 0.4] = np.nan
+    a[1, :, 2] = np.nan                                  # a cell with no defined value
+    a[0, :3, 0] = np.nan                                 # leading gap: the next value
+    da = xr.DataArray(a, dims=("y", "time", "x"))
+    got = fill_forward_backward(da, "time")
+    exp = np.empty_like(a)
+    for i in range(3):
+        for k in range(4):
+            s = pd.Series(a[i, :, k]).ffill().bfill().to_numpy()
+            exp[i, :, k] = s
+    np.testing.assert_array_equal(got.values, exp)
+    assert got.dims == da.dims and np.isnan(got.values[1, :, 2]).all()

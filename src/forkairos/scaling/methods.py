@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from forkairos import units
 from forkairos.units import saturation_vapour_pressure
 
 G0 = 9.80665       # m s-2
@@ -346,7 +347,7 @@ def cloud_fraction_crawford_duchon(rsds: xr.DataArray, toa: xr.DataArray, z: xr.
     s = rsds.groupby(day.rename("day")).mean()
     s0 = toa.groupby(day.rename("day")).mean() * (0.75 + 2e-5 * z)
     c = (1.0 - s / s0).where(s0 > min_toa_daily * 0.75).clip(0.0, 1.0)
-    c = c.interpolate_na("day").ffill("day").bfill("day")
+    c = units.fill_forward_backward(c.interpolate_na("day"), "day")
     return c.sel(day=day).drop_vars("day")
 
 

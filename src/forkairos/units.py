@@ -134,3 +134,19 @@ def dewpoint_from_relative_humidity(t_k: xr.DataArray, rh_pct: xr.DataArray) -> 
         np.where(np.asarray(rh_pct) > 0, rh_pct, np.nan)
     gamma = np.log(rh / 100.0) + 17.625 * tc / (tc + 243.04)
     return 243.04 * gamma / (17.625 - gamma) + T0
+
+
+def fill_forward_backward(da, dim: str):
+    """The last defined value along ``dim`` (the next one before the first), as
+    ``da.ffill(dim).bfill(dim)`` but in plain numpy: xarray's version needs bottleneck or
+    numbagg, which forkairos does not require. A series with no defined value stays NaN."""
+    ax = da.get_axis_num(dim)
+    a = np.moveaxis(np.asarray(da.values, dtype=float), ax, -1)
+
+    def forward(x):
+        idx = np.where(np.isnan(x), 0, np.arange(x.shape[-1]))
+        np.maximum.accumulate(idx, axis=-1, out=idx)
+        return np.take_along_axis(x, idx, axis=-1)
+
+    a = forward(forward(a)[..., ::-1])[..., ::-1]
+    return da.copy(data=np.moveaxis(a, -1, ax))
