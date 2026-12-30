@@ -34,7 +34,7 @@ installed. Each case below is marked:
 | `gdal_conservation` | `gdal_conservation.py` | whether GDAL resampling conserves mass (v0.3) | none | [C] `results/gdal_conservation.json` |
 | `hres_archive_live` | `hres_archive_live.py` | archive: resume, no duplicates, integrity (v0.3) | ECMWF Open Data, ~18 MB | [C] `results/hres_archive_live.json` |
 | `hres_archive_estimates` | `python -m forkairos.hres_archive estimate` + one measured run at 0.1 degree | archive: traffic, storage, mirror history (v0.3) | ECMWF Open Data, ~57 MB | [C] `results/hres_archive_estimates.json` |
-| `chm_acceptance_wrf` | `chm_acceptance_wrf.py` + `chm/aceptacion.sh` | model compatibility with a projected source (v0.3) | NCAR GDEX ~1.3 GB; NLHPC | [C] runs, with a test-only humidity clip; refused without it `results/chm_acceptance_wrf*.json` |
+| `chm_acceptance_wrf` | `chm_acceptance_wrf.py` + `chm/aceptacion.sh` | model compatibility with a projected source (v0.3) | NCAR GDEX ~1.3 GB; NLHPC | [C] runs through the app path with the humidity policy `clip`; SWE extremes traced to CHM's avalanches, mass balance closed `results/chm_acceptance_wrf*.json` |
 
 ## Data (`local_data.json`)
 
@@ -401,30 +401,51 @@ Recorded on 29-dic-2026: El Yeso, 0.25 degree, steps 0–12 h, 8 fields.
 ## chm_acceptance_wrf: CHM 1.5.4 with a WRF-SAAG forcing (v0.3)
 
 ```
-python verification/chm_acceptance_wrf.py OUT [START END] [--clip-hurs-for-test]
+python verification/chm_acceptance_wrf.py WORK [START END] [--compare OLD.nc]     # the app path only
+python verification/wrf_forcing_checks.py CACHE RESULT.nc FORCING.nc [HRES.nc] OUT.json
+python3 chm/armar_json_fk.py W_wrf.json W_diag FORCING W_diag/W_diag.json --outputs swe,p_snow,...
+python3 chm/balance_ugrid.py W_diag/W_diag.nc --json balance.json
 ```
 
-A bounded functional test, authorised by the user. WRF-SAAG 2020-06-17..19 over the CHM mesh
-(30 × 24 Lambert cells, about 1.3 GB of byte ranges, one GDEX timeout resumed from the cache) was
-regridded to 0.04 degree (25 × 24 cells) and written with a constant lapse rate.
+Authorised by the user. WRF-SAAG 2020-06-17..19 over the CHM mesh of El Yeso (30 × 24 Lambert
+cells), prepared **only with the operational path** (the app's download job, then
+`app.core.export_chm`): 0.04 degree (25 × 24 cells), constant lapse rate 0.0065 K/m.
 
-- **Without changes, forkairos refuses the file.** `hurs` reaches 144 % over liquid water in the
-  native grid: 689 of 51,840 values are above 105 %, between 1294 and 5129 m. A hand computation
-  from `Q2`, `T2` and `PSFC` gives the same, so `Q2` is supersaturated in the product itself
-  (`results/chm_acceptance_wrf_refused.json`). forkairos does not clip; that is the user's
-  decision.
-- **With `--clip-hurs-for-test`** (a clip to 100 % in the script only, recorded in the provenance)
-  the run went ahead. CHM 1.5.4 ran the case A configuration over the WRF dates (job 19867115,
-  93 s, clean exit). It read `t`, `t_lapse_rate`, `rh`, `p`, `u`, `vw_dir`, `press`, `Qsi` and
-  `Qli` on the 24 × 25 grid.
-- **Output:** no NaN and no negative SWE (criteria B.1–B.2). Criterion B.3 cannot be decided from
-  `swe` alone, because the transport is not written.
-- **Observation [H].** One-hour SWE gains reach 3.65 m (182 mm with HRES in the same hours), with a
-  maximum SWE of 9.5 m. This is consistent with wind transport under much stronger WRF-SAAG winds
-  (10 m wind up to 55 m/s, against 20 m/s for HRES). Not validated.
-
-This shows that CHM reads a forcing that forkairos regridded from a projected source. It says
-nothing about the quality of WRF-SAAG. Result: `results/chm_acceptance_wrf.json`.
+- **Humidity.** `Q2` is supersaturated in the product: `hurs` over liquid water reaches 144 %
+  (689 of 51,840 native values above 105 %, between 1294 and 5129 m; a hand computation from `Q2`,
+  `T2`, `PSFC` agrees: `results/chm_acceptance_wrf_refused.json`). With the default humidity policy
+  `error` the download job stops and names the policy `clip`. With `clip` the result keeps the
+  product's values (md5 unchanged by the export) and the forcing has `rh` ≤ 100 %: 2572 of 43,200
+  values limited, recorded in the provenance. One calm hour: `undefined_direction="persist"`.
+  The forcing equals the earlier one made with a test-only clip within 4e-6 (float32 of the
+  intermediate file) (`results/chm_acceptance_wrf_forcing.json`).
+- **The forcing against the raw WRF-SAAG files** (`results/chm_acceptance_wrf_forcing_checks.json`,
+  read with netCDF4, not the adapter): precipitation 103.5 mm raw and 103.2 mm in the forcing over
+  the mesh box, hourly correlation 0.9999 at lag 0 (0.955 at ±1 h); wind 57.2 m/s raw and 54.3 m/s
+  in the forcing (bilinear smooths, does not amplify); no correction added by forkairos. HRES in
+  the same hours: 33.5 mm and 19.4 m/s.
+- **CHM runs on NLHPC** (`results/chm_acceptance_wrf.json`), all clean exits, empty error output,
+  nothing written in SnowDA7:
+  - `W2_op` (job 19875293, 144 s): the case A configuration with the WRF dates. Same as the earlier
+    W run within CHM's 4-digit output quantization (largest `swe` difference 2.1 mm on 9.5 m);
+    no NaN, no negative SWE.
+  - `W_diag` and `A_diag` (jobs 19876304-5): the same configuration with more outputs (snowfall,
+    transport, avalanche, wind), for WRF and for the HRES forcing of case A in the same hours.
+    A first attempt also asked for `sum_melt` and `sum_snowpack_subl`, which no module of this
+    configuration gives: CHM refused at start (kept in `~/forkairos_aceptacion/fallidos`).
+- **The extreme SWE increases (up to 3.65 m in an hour) are the model's behaviour with this
+  forcing, not an error of the preparation.**
+  - Mass balance over the 970 km² mesh: the SWE change, 134.80 mm, equals snowfall 126.59 mm plus
+    wind transport 8.13 mm (residual 0.07 mm). HRES: 37.04 = 36.16 + 0.05 (residual 0.83 mm).
+  - In the face-hours rising more than 100 mm (0.2 %; 4338 faces, 2.9 % of the area, 2460-6108 m)
+    snowfall explains 3 % of the rise and wind transport 10 %; the other 87 % is in face-hours
+    where CHM's `snow_slide` reports an avalanche deposit. With HRES this happens in one face.
+  - Why with WRF: 3.5 times the snowfall of HRES on the mesh, and stronger wind, which CHM's
+    WindNinja (`Max_spdup` 100000 in this configuration) raises on the mesh to 110 m/s (HRES 41).
+  - Not established: whether those deposits are realistic [H], and the unit of
+    `delta_avalanche_mass`, which is signed but does not equal the SWE change of the face [T].
+    Choosing CHM's parameters (WindNinja speed-up, `snow_slide`) is the user's decision; forkairos
+    corrects neither wind nor precipitation.
 
 ## chm_run: CHM 1.5.4 on NLHPC with a forkairos forcing (case A)
 

@@ -300,7 +300,60 @@ comun = regrid.regrid(f.ds, "cr2met")                        # grilla lat-lon de
         con el solapamiento exacto de las celdas; el resto se interpola de forma bilineal.
   \item \textbf{MuSA.} No disponible: el escalamiento al DEM desde una grilla proyectada no está
         implementado.
+  \item \textbf{Humedad sobre la saturación.} En horas frías y en altura, el \code{Q2} de WRF-SAAG
+        puede quedar sobresaturado respecto de \code{T2}: la humedad relativa sobre agua líquida llegó
+        a 144~\% en El Yeso (17--19 de junio de 2020). Se elige una \emph{política de humedad}
+        (\S\ref{sec:humedad}).
 \end{itemize}
+
+\subsubsection*{Política de humedad}
+\label{sec:humedad}
+\begin{description}
+  \item[\code{error}] (predeterminada) La validación rechaza una humedad relativa sobre 105~\%: la
+        descarga se detiene con un mensaje que lo explica.
+  \item[\code{clip}] El resultado descargado guarda los valores del producto (con una advertencia en
+        la validación). Al preparar el forzante, la humedad relativa sobre 100~\% se limita a 100~\%;
+        en esos mismos valores el punto de rocío pasa a ser la temperatura y la humedad específica, la
+        de saturación a esa temperatura y presión. La temperatura y la presión no cambian. Todo queda
+        en la procedencia: cuántos valores, el máximo original y qué variables cambiaron.
+\end{description}
+\code{clip} es un límite, no un método físico: el vapor sobre la saturación se descarta. Conviene
+revisar en la procedencia qué fracción se limitó (en El Yeso, el 6~\% de los valores del forzante).
+
+\subsubsection*{De WRF-SAAG a CHM, paso a paso}
+En la aplicación:
+\begin{enumerate}
+  \item Proveedor \emph{WRF-SAAG}; cuenca con margen suficiente para cubrir toda la malla de CHM;
+        período y variables (\code{tas}, \code{hurs}, \code{pr}, \code{uas}, \code{vas},
+        \code{rsds}, \code{rlds}, \code{ps}).
+  \item En \emph{Descargas}, \emph{Humedad relativa sobre la saturación}: \emph{Limitar} (o dejar
+        \emph{Rechazar} y cambiarla solo si la descarga se detiene por la humedad). Revisar el tráfico
+        estimado y descargar.
+  \item Cargar el resultado. En \emph{Análisis}, \emph{Exportar a CHM}: gradiente constante (WRF-SAAG
+        no trae niveles), grilla \emph{Otra} con el paso en grados (0,04° en El Yeso), la política de
+        humedad (viene marcada la de la descarga) y, para la dirección indefinida,
+        \emph{Usar la última dirección definida}. \emph{Escribir forzante CHM}.
+\end{enumerate}
+En Python, lo mismo:
+\begin{lstlisting}[language=Python]
+from forkairos import regrid
+from forkairos.writers import chm
+f = wrf_saag.fetch(dom, "2020-06-17", "2020-06-19",
+                   ["tas", "hurs", "pr", "uas", "vas", "rsds", "rlds", "ps"])
+write_intermediate(f.ds, "wrf_nativo.nc", f.provenance, humidity="clip")   # valores del producto
+ds = regrid.regrid(f.ds, regrid.LatLonGrid(0.04, 0.5, "0.04°"))
+chm.write(ds, "forcing_chm.nc", f.provenance, lapse_rate=0.0065,
+          humidity="clip", undefined_direction="persist")
+\end{lstlisting}
+La función \code{forkairos.app.core.export_chm} hace lo mismo a partir de un resultado de la
+aplicación.
+
+\paragraph{Qué esperar en CHM.} En El Yeso (17--19 de junio de 2020), con la configuración de la
+prueba A de SnowDA7, WRF-SAAG trae unas 3,5 veces la nieve de HRES y vientos mucho más fuertes. El
+balance de masa cierra, pero aparecen depósitos locales de avalancha (\code{snow_slide}) de hasta
+3,6~m de SWE en una hora en pocas caras de alta montaña. No es un error del forzante: conviene
+revisar los parámetros de \code{WindNinja} y \code{snow_slide} de CHM para este forzante. Esa
+elección es del usuario; \fk{} no corrige el viento ni la precipitación.
 
 \subsection{CR2MET}
 Producto diario de precipitación y temperaturas extremas de 0,05° del CR2
@@ -379,8 +432,8 @@ Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectad
       \item el tráfico es alto y depende de un solo servidor (NCAR GDEX por HTTPS);
       \item no tiene niveles de presión;
       \item su humedad puede quedar sobresaturada en horas frías y altas (hasta 144~\% en El Yeso,
-            en junio de 2020). La validación rechaza el archivo y \fk{} no la recorta: hay que
-            decidir cómo tratarla antes de usarla en un modelo;
+            en junio de 2020). Por omisión se rechaza; con la política \code{clip} se limita a
+            100~\% al preparar el forzante, y queda registrado (\S\ref{sec:humedad});
       \item no hay escalamiento al DEM, así que no hay MuSA;
       \item el remuestreo solo va a grillas lat-lon.
     \end{itemize}
@@ -415,6 +468,11 @@ Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectad
         el período, pedir menos variables o subir \code{max_mb} conscientemente.
   \item[El CDS no responde o tarda horas] Es la cola del servicio. ERA5 por ARCO entrega los mismos
         datos sin cola.
+  \item[«[hurs] Values … outside the accepted range 0 to 105 \%»] El producto trae humedad sobre la
+        saturación (WRF-SAAG en horas frías y altas). Se repite la descarga con la política de humedad
+        \code{clip} (\S\ref{sec:humedad}); lo ya descargado está en la caché.
+  \item[«undefined wind directions»] Hay calmas: se exporta con \code{undefined_direction="persist"}
+        (en la aplicación, \emph{Usar la última dirección definida}).
   \item[«CHM needs a regular lat-lon grid»] El resultado está en una grilla proyectada (WRF-SAAG). Hay
         que exportar eligiendo una grilla lat-lon.
   \item[La cuenca no queda entre los centros de celda] Hay que volver a descargar con más margen.

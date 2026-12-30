@@ -94,13 +94,23 @@ Con autorización del autor se corrió CHM 1.5.4 en el NLHPC con un forzante de 
 preparado por \fk{}: la extensión de la malla de El Yeso, del 17 al 19 de junio de 2020,
 remuestreada a 0,04°.
 \begin{itemize}
-\item Sin cambios, \fk{} rechazó el archivo, porque la humedad del producto llega a 144~\%.
-\item Con un recorte a 100~\% hecho solo en el script de prueba y registrado, CHM leyó las nueve
-  variables (incluida \code{Qli}) y terminó sin errores ni NaN.
-\item Los aumentos de SWE en una hora llegan a 3,6~m, contra 0,18~m con HRES en las mismas horas.
-  Es coherente con vientos de WRF-SAAG de hasta 55~m/s a 10~m \mH, pero no se validó.
+\item El forzante se preparó solo por la vía de la aplicación (descarga y exportación a CHM). Con la
+  política de humedad \code{error} la descarga se detiene, porque la humedad del producto llega a
+  144~\%; con \code{clip}, 2572 de 43\,200 valores del forzante se limitaron a 100~\%, registrados.
+\item Contra los archivos crudos de WRF-SAAG, la precipitación del forzante coincide en cantidad
+  (103~mm) y en hora (correlación 0,9999 sin desfase), el viento no se amplifica y \fk{} no agregó
+  ninguna corrección.
+\item CHM leyó las nueve variables (incluida \code{Qli}) y terminó sin errores ni NaN.
+\item Los aumentos de SWE llegan a 3,6~m en una hora, contra 0,18~m con HRES. Una corrida de
+  diagnóstico con más salidas muestra que el balance de masa cierra (el cambio de SWE, 134,80~mm,
+  es la nieve caída, 126,59~mm, más el transporte por viento, 8,13~mm) y que el 87~\% de esos
+  aumentos ocurre donde el módulo \code{snow_slide} de CHM deposita avalanchas. WRF-SAAG trae 3,5
+  veces la nieve de HRES y más viento, que WindNinja eleva en la malla hasta 110~m/s. Es el
+  comportamiento del modelo con este forzante y esta configuración, no un error del forzante; su
+  realismo no se validó \mH.
 \end{itemize}
-La prueba demuestra que el formato es compatible. No dice nada de la calidad del producto.
+La prueba demuestra que el forzante se puede preparar y usar operacionalmente. No dice nada de la
+calidad del producto.
 
 \section{Lo que se comprobó y lo que no}
 
@@ -134,8 +144,13 @@ La prueba demuestra que el formato es compatible. No dice nada de la calidad del
 \item No hay escalado al DEM desde una grilla proyectada (por ejemplo, WRF-SAAG a MuSA), y el
   remuestreo solo va a grillas lat-lon regulares.
 \item La humedad de WRF-SAAG puede quedar sobresaturada en horas frías y altas (hasta 144~\% en
-  El Yeso, 17--19 de junio de 2020): viene de \code{Q2} del producto. La validación rechaza el
-  archivo, y \fk{} no la recorta sin una decisión del usuario.
+  El Yeso, 17--19 de junio de 2020): viene de \code{Q2} del producto. Por omisión (política
+  \code{error}) la validación rechaza el archivo. Con la política \code{clip}, elegida por el
+  usuario en la API o en la aplicación, el resultado descargado guarda los valores del producto y el
+  forzante preparado limita \code{hurs} a 100~\%, con \code{tdps} y \code{huss} recalculados en esos
+  valores (\code{tdps} = \code{tas}; \code{huss} de saturación a \code{tas} y \code{ps}) y todo
+  registrado (\code{forkairos.humidity}). Es un límite, no un método físico: el vapor sobre la
+  saturación se descarta.
 \item El tráfico de WRF-SAAG depende de los bloques del archivo: unos 0,4~GB por día con las
   variables que necesita CHM, sin importar el tamaño de la cuenca.
 \item CR2MET es una referencia diaria aparte: no entra al formato horario.

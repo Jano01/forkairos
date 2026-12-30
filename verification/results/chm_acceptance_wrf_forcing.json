@@ -3,118 +3,157 @@
   "2020-06-17",
   "2020-06-19"
  ],
- "hurs_diagnosis": {
-  "hurs_native_range": [
-   0.13931363378697548,
-   144.15111135996563
-  ],
-  "values": 51840,
-  "above_100": 4089,
-  "above_105": 689,
-  "tas_C_where_above_105": [
-   -27.748876953124977,
-   3.2407470703125227
-  ],
-  "orog_m_where_above_105": [
-   1294.020751953125,
-   5129.0361328125
-  ],
-  "origin": "WRF-SAAG Q2 supersaturated with respect to T2 (checked by hand from Q2, T2, PSFC); not introduced by forkairos",
-  "test_clip": {
-   "clipped_values_after_regrid": 2572
+ "bbox": [
+  -70.45,
+  -34.05,
+  -69.65,
+  -33.15
+ ],
+ "path": "forkairos.app.core.new_job + runner.main, then forkairos.app.core.export_chm (no other step)",
+ "policy_error": {
+  "exit": 1,
+  "state": "failed",
+  "error": "ValueError: Invalid forkairos dataset:\nERROR: [hurs] Values 0.1393 to 144.2 outside the accepted range 0 to 105 % (humidity above saturation in the product: humidity policy 'clip' limits it to 100 %, see forkairos.humidity)"
+ },
+ "result": {
+  "sizes": {
+   "time": 72,
+   "y": 30,
+   "x": 24
+  },
+  "humidity": {
+   "values": 51840,
+   "above_100": 4089,
+   "above_105": 689,
+   "max": 144.15110778808594,
+   "download_policy": "clip"
+  },
+  "md5": "d1507c82c29a358127e812444d6b37dc",
+  "download": {
+   "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+   "files": 0,
+   "seconds": 0.0
   }
  },
- "written": true,
- "download": {
-  "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
-  "files": 0,
-  "seconds": 0.0
+ "forcing": {
+  "result_unchanged": true,
+  "humidity_policy": {
+   "policy": "clip",
+   "limit_percent": 100.0,
+   "values": 43200,
+   "clipped": 2572,
+   "clipped_fraction": 0.059537037037037034,
+   "above_105_before": 330,
+   "max_before": 134.65371386473785,
+   "changed": [
+    "hurs",
+    "tdps"
+   ]
+  },
+  "notes": [
+   "Resampled from 720 product cells to 25 x 24 cells of the 0.04\u00b0 grid (precipitation conservative by the exact overlap of the cells in the source projection, the rest bilinear in the source x/y): no detail added",
+   "Humidity policy 'clip': hurs above 100 % set to 100 % in 2572 of 43200 values (5.95 %; maximum before 134.7 %, 330 values above 105 %); made consistent: hurs, tdps; tas and ps unchanged. The input data keep the product's values",
+   "vw_dir: 1 undefined directions (0.00231 %) set to the last defined direction of the cell (the next one before the first) (undefined_direction='persist')"
+  ],
+  "chm_sizes": {
+   "time": 72,
+   "latitude": 25,
+   "longitude": 24
+  },
+  "lat_range": [
+   -34.1,
+   -33.14
+  ],
+  "lon_range": [
+   -70.5,
+   -69.58
+  ],
+  "covers_mesh": true,
+  "time": [
+   "2020-06-17T01:00",
+   "2020-06-20T00:00",
+   72
+  ],
+  "variables": {
+   "Qli": {
+    "units": "W m-2",
+    "min": 118.95765468295014,
+    "max": 353.340317072724,
+    "nan": 0
+   },
+   "Qsi": {
+    "units": "W m-2",
+    "min": 0.0,
+    "max": 636.3074983624573,
+    "nan": 0
+   },
+   "p": {
+    "units": "mm/hr",
+    "min": 0.0,
+    "max": 15.172876555489726,
+    "nan": 0
+   },
+   "press": {
+    "units": "Pa",
+    "min": 52103.90156358938,
+    "max": 90559.93353739887,
+    "nan": 0
+   },
+   "rh": {
+    "units": "%",
+    "min": 7.835246853224351,
+    "max": 100.0,
+    "nan": 0
+   },
+   "t": {
+    "units": "C",
+    "min": -26.97532237600933,
+    "max": 12.630494912964707,
+    "nan": 0
+   },
+   "t_lapse_rate": {
+    "units": "C/m",
+    "min": 0.0065,
+    "max": 0.0065,
+    "nan": 0
+   },
+   "u": {
+    "units": "m/s",
+    "min": 0.3449159390423516,
+    "max": 55.13921548063868,
+    "nan": 0
+   },
+   "vw_dir": {
+    "units": "degree",
+    "min": 0.004638171760177556,
+    "max": 359.9969604939581,
+    "nan": 0
+   },
+   "z": {
+    "units": "m",
+    "min": 1021.7649936329883,
+    "max": 5216.231971625453,
+    "nan": 0
+   }
+  },
+  "md5": "b6a8ec6e0d812fe973584de1f0edfc80",
+  "size_MB": 2.59
  },
- "native_sizes": {
-  "y": 30,
-  "x": 24
- },
- "chm_sizes": {
-  "time": 72,
-  "latitude": 25,
-  "longitude": 24
- },
- "lat_range": [
-  -34.1,
-  -33.14
- ],
- "lon_range": [
-  -70.5,
-  -69.58
- ],
- "covers_mesh": true,
- "time": [
-  "2020-06-17T01:00",
-  "2020-06-20T00:00",
-  72
- ],
- "variables": {
-  "Qli": {
-   "units": "W m-2",
-   "min": 118.95765515576751,
-   "max": 353.3403289211615,
-   "nan": 0
+ "compare_with_earlier": {
+  "file": "forcing_chm_wrf.nc",
+  "same_variables_and_sizes": true,
+  "max_abs_diff": {
+   "t": 0.0,
+   "rh": 3.8039483456486778e-06,
+   "p": 5.176763835379461e-07,
+   "u": 1.8589867281093575e-06,
+   "vw_dir": 2.9620769396387914e-05,
+   "press": 0.0,
+   "Qsi": 2.848307292424579e-05,
+   "Qli": 1.4241536518966313e-05,
+   "t_lapse_rate": 0.0,
+   "z": 1.3642420526593924e-12
   },
-  "Qsi": {
-   "units": "W m-2",
-   "min": 0.0,
-   "max": 636.3074961545393,
-   "nan": 0
-  },
-  "p": {
-   "units": "mm/hr",
-   "min": 0.0,
-   "max": 15.172876834147234,
-   "nan": 0
-  },
-  "press": {
-   "units": "Pa",
-   "min": 52103.90156358938,
-   "max": 90559.93353739887,
-   "nan": 0
-  },
-  "rh": {
-   "units": "%",
-   "min": 7.835246980343888,
-   "max": 100.0,
-   "nan": 0
-  },
-  "t": {
-   "units": "C",
-   "min": -26.97532237600933,
-   "max": 12.630494912964707,
-   "nan": 0
-  },
-  "t_lapse_rate": {
-   "units": "C/m",
-   "min": 0.0065,
-   "max": 0.0065,
-   "nan": 0
-  },
-  "u": {
-   "units": "m/s",
-   "min": 0.3449159471277183,
-   "max": 55.139215906883926,
-   "nan": 0
-  },
-  "vw_dir": {
-   "units": "degree",
-   "min": 0.00463852738425885,
-   "max": 359.996960354776,
-   "nan": 0
-  },
-  "z": {
-   "units": "m",
-   "min": 1021.7649936329883,
-   "max": 5216.231971625453,
-   "nan": 0
-  }
- },
- "md5": "d6c2d0309255595c333ee6c3a15191f4",
- "size_MB": 2.59
+  "same_times": true
+ }
 }

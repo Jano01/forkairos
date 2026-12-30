@@ -340,7 +340,7 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
 | Funcionales (sin red) | WRF-SAAG: grilla, conversiones, baldes, rotación, lector por bloques contra h5py, caché, procedencia, ida y vuelta del formato, rechazos, guarda del escalado. Remuestreo proyectado: conservación de masa, pesos contra un cálculo independiente, campos constantes y lineales, marcas de tiempo, viento y punto de rocío recalculados, rechazos, CHM. CR2MET: listado, plan, composición de best, decodificación int16, caché, días o meses faltantes, grilla ajena. HRES: corridas y pasos, reanudación, sin duplicados, faltantes, bloqueo, integridad, estimación, línea de comandos. Aplicación: proveedores, celdas, estimaciones, trabajos, exportaciones, interfaz | `tests/test_adapter_wrf_saag.py`, `test_regrid_projected.py`, `test_adapter_cr2met.py`, `test_hres_archive.py`, `test_app_v03.py` |
 | Con datos reales | WRF-SAAG un día en El Yeso (~210 MB), WRF-SAAG a la grilla de CR2MET y a CHM (~390 MB), CR2MET 7 meses (~130 MB), HRES una corrida (~18 MB) y la medición a 0,1° (~57 MB) | `verification/providers_wrf_saag.py`, `regrid_wrf_saag.py`, `providers_cr2met.py`, `hres_archive_live.py`; resultados en `verification/results/` |
 | Sin red, sobre un método | Conservación de GDAL frente al solapamiento exacto | `verification/gdal_conservation.py` |
-| Con un modelo | CHM 1.5.4 en NLHPC con un forzante de WRF-SAAG remuestreado (17–19 jun 2020, malla de El Yeso). Sin cambios, forkairos rechaza el archivo por la humedad sobresaturada del producto. Con un recorte a 100 % hecho solo en el script de prueba, CHM lee las nueve variables y corre sin errores ni NaN. Los saltos locales de SWE son grandes, coherentes con el transporte por viento [H] | `verification/chm_acceptance_wrf.py`; `results/chm_acceptance_wrf*.json` |
+| Con un modelo | CHM 1.5.4 en NLHPC con un forzante de WRF-SAAG preparado solo por la vía de la aplicación (17–19 jun 2020, malla de El Yeso). Con la política `error` la descarga se detiene por la humedad; con `clip`, CHM lee las nueve variables y corre sin errores ni NaN. El balance de masa cierra (cambio de SWE 134,80 mm = nieve 126,59 + transporte 8,13). Los saltos de SWE de hasta 3,6 m/h son depósitos de avalancha de `snow_slide` (87 % del aumento en las horas extremas), con 3,5 veces la nieve de HRES: comportamiento del modelo, no error del forzante. Su realismo no está validado [H] | `verification/chm_acceptance_wrf.py`; `results/chm_acceptance_wrf*.json` |
 | Validación científica | **No realizada** (fuera de alcance) | — |
 
 ## 10. Limitaciones
@@ -358,9 +358,14 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
     grilla nativa: 689 de 51 840 valores sobre 105 % y 4089 sobre 100 %, entre 1294 y 5129 m.
     El cálculo a mano desde `Q2`, `T2` y `PSFC` da lo mismo, así que viene del producto (`Q2`
     sobresaturado respecto de `T2` en horas frías) y no de forkairos. La validación rechaza el
-    archivo, como debe. forkairos **no recorta** la humedad: tratarlo (rechazar, recortar a 100 %
-    registrándolo, u otra opción) es una decisión del usuario
-    (`verification/results/chm_acceptance_wrf_refused.json`).
+    archivo, como debe (`verification/results/chm_acceptance_wrf_refused.json`).
+    **Política de humedad (decisión del usuario, 29-dic-2026):** `error` por omisión; `clip`
+    limita `hurs` a 100 % al preparar el forzante, recalcula `tdps` (= `tas`) y `huss`
+    (saturación a `tas` y `ps`) en esos valores, no toca `tas` ni `ps`, conserva los valores del
+    producto en el resultado intermedio y lo registra (historia `humidity_clip` y
+    `config.humidity_policy` en la procedencia). Disponible en `chm.write`, `write_intermediate`,
+    `forkairos.humidity.apply_policy` y la aplicación (descarga y exportación a CHM). Solo se aplica
+    a los forzantes de CHM; MuSA no recibe WRF-SAAG (no hay escalamiento desde grillas proyectadas).
 - **CR2MET:**
   - La ventana del día no está documentada [T] (ver §1); no se aplica ningún desfase.
   - Sus temperaturas diarias no se convierten a `tas` horaria.

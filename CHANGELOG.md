@@ -1,5 +1,38 @@
 # Changelog
 
+## WRF-SAAG for CHM, operational — 2026-12-29 (branch `v0.3`, not tagged)
+
+### Verified
+
+- CHM 1.5.4 on NLHPC with WRF-SAAG prepared through the app path only (17-19 Jun 2020, El Yeso):
+  clean runs; the forcing agrees with the raw WRF-SAAG files; the mass balance closes; the large
+  one-hour SWE increases are avalanche deposits of CHM's `snow_slide`, not a forcing error
+  (`verification/results/chm_acceptance_wrf*.json`).
+
+### Added
+
+- **Humidity policy** (`forkairos.humidity`), in the API and the app. `"error"` (default) refuses
+  `hurs` above 105 %, as before. `"clip"` keeps the product's values in the intermediate file
+  (a validation warning instead of an error) and limits `hurs` to 100 % when a CHM forcing is
+  prepared; `tdps` and `huss` are recomputed at those values, `tas` and `ps` are not touched,
+  and the history (`humidity_clip`) and the provenance record every change. Parameters:
+  `schema.validate(humidity=)`, `io.write_intermediate(humidity=)`, `chm.write(humidity=)`,
+  `app.core.new_job(humidity=)`, `app.core.export_chm(humidity=, undefined_direction=)`.
+- App: the humidity policy in the download form and the CHM export (preset to the download's
+  policy, with the count of values above 100 %), and the choice for undefined wind directions.
+- `verification/wrf_forcing_checks.py`, `verification/chm/balance_ugrid.py`, and
+  `armar_json_fk.py --outputs` for diagnostic CHM runs.
+
+### Fixed
+
+- `regrid_projected` refused a projected source with an undefined wind direction (a calm), although
+  the direction is recomputed from the regridded `uas`/`vas`. Found exporting WRF-SAAG to CHM.
+
+### Changed
+
+- `verification/chm_acceptance_wrf.py` now uses only the app's path (job + `export_chm`); the
+  test-only `--clip-hurs-for-test` is gone.
+
 ## Acceptance — 2026-12-29 (still 0.2.0rc1, not tagged)
 
 ### Verified

@@ -1,0 +1,76 @@
+{
+ "hours": [
+  "2020-06-17 01:00:00",
+  "2020-06-20 00:00:00",
+  72
+ ],
+ "cells_inside_mesh_box": {
+  "raw_wrf": 301,
+  "forcing": 323
+ },
+ "precipitation_mm_per_hour": {
+  "raw_PREC_ACC_NC": {
+   "max": 13.84686279296875,
+   "p99": 8.96535598754884,
+   "mean": 1.4373464584350586
+  },
+  "forcing_p": {
+   "max": 13.190700257157584,
+   "p99": 8.812698106737857,
+   "mean": 1.433258304335594
+  },
+  "total_mm_mean_of_cells": {
+   "raw": 103.48894500732422,
+   "forcing": 103.19459791216276
+  },
+  "correlation_of_hourly_box_means_by_lag_h": {
+   "-1": 0.9559942062775819,
+   "0": 0.9998920198063519,
+   "1": 0.9549457709376497
+  }
+ },
+ "wind_speed_m_s": {
+  "raw_hypot_U10_V10": {
+   "max": 57.16117477416992,
+   "p99": 40.03113891601571,
+   "mean": 12.615503311157227
+  },
+  "forcing_u": {
+   "max": 54.34978345121113,
+   "p99": 37.38582827823384,
+   "mean": 12.385065354587633
+  }
+ },
+ "result_histories": {
+  "tas": "native",
+  "ps": "native",
+  "hurs": "native",
+  "uas": "native",
+  "vas": "native",
+  "pr": "native",
+  "rsds": "native",
+  "rlds": "native",
+  "orog": "native",
+  "tdps": "derived: from tas and hurs",
+  "sfcWind": "derived: from uas and vas",
+  "sfcWindDir": "derived: from uas and vas",
+  "time_bnds": "",
+  "crs": ""
+ },
+ "corrections_in_result": [],
+ "forcing_scaling_decisions": [],
+ "hres_same_hours": {
+  "cells_inside_mesh_box": 210,
+  "precipitation_mm_per_hour": {
+   "max": 4.082636243203083,
+   "p99": 2.649604604334646,
+   "mean": 0.46534564838943865
+  },
+  "total_mm_mean_of_cells": 33.50488668403959,
+  "wind_speed_m_s": {
+   "max": 19.379561194596135,
+   "p99": 13.045764220747886,
+   "mean": 4.354450851206326
+  }
+ }
+}
