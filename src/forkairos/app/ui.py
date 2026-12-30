@@ -331,8 +331,9 @@ with tab_jobs:
             help="WRF-SAAG puede traer humedad sobresaturada (Q2 sobre la saturación a T2) en horas frías en "
                  "altura. «Rechazar» detiene la descarga si supera 105 %. «Limitar» guarda el resultado con "
                  "los valores del producto (con una advertencia) y los forzantes que prepares desde él la "
-                 "limitan a 100 %, recalculando el punto de rocío y la humedad específica; queda en la "
-                 "procedencia.")
+                 "limitan a 100 %, recalculando el punto de rocío y la humedad específica. «Conservar» "
+                 "mantiene los valores del producto también en los forzantes (CHM 1.5.4 limita a 100 % en "
+                 "cada cara después de interpolar). Todo queda en la procedencia.")
     dem_text = f" · DEM {core.dem.PRODUCTS[dem_key].label} a {dem_res:g} m" if dem_key != "none" else ""
     if dem_only:
         st.write(f"**Solo DEM** · {basin_name} (+{buffer_km} km){dem_text}")

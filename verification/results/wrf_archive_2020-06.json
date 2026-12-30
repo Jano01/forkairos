@@ -1,0 +1,611 @@
+{
+ "case": "wrf_archive",
+ "period": [
+  "2020-06-01",
+  "2020-06-30"
+ ],
+ "jobs": {
+  "download": 19893211,
+  "remaining_domains": 19893879
+ },
+ "node": "NLHPC mn015, partition main, 5 cores, 4 GB",
+ "code": "forkairos v0.3 3ff5384 (clone of origin/v0.3)",
+ "slurm": {
+  "download_elapsed": "00:42:30",
+  "download_MaxRSS_MB": 1308,
+  "prepare_elapsed": "00:03:58",
+  "prepare_MaxRSS_MB": 440,
+  "note": "the download job ended FAILED because a domain was refused (negative Q2): the download itself finished"
+ },
+ "estimate": {
+  "window": [
+   597,
+   791,
+   434,
+   478
+  ],
+  "files": 722,
+  "MB_to_download": 14314.6,
+  "MB_if_each_basin_alone": 128831.4
+ },
+ "download": {
+  "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+  "files": 722,
+  "cached": 0,
+  "downloaded": 722,
+  "cut_from_cache": 0,
+  "waited_for_other_process": 0,
+  "seconds": 2447.2,
+  "workers": 8,
+  "metadata_processes": 4,
+  "MB": 12251.6,
+  "MB_per_s": 5.01,
+  "requests": 23474,
+  "failed_attempts": 53,
+  "bytes_metadata": 970915840,
+  "bytes_chunks": 11875784235,
+  "seconds_metadata": 9729.5,
+  "window": [
+   597,
+   791,
+   434,
+   478
+  ],
+  "estimated_MB": 14314.6
+ },
+ "domain_jobs": [
+  {
+   "job": "4301002_la_laguna/trabajo/jobs/20261230-103136_camels_cl_4301002_wrf_saag_18a9",
+   "state": "done",
+   "result": "4301002_la_laguna/trabajo/jobs/20261230-103136_camels_cl_4301002_wrf_saag_18a9/result.nc",
+   "error": null,
+   "seconds": 28
+  },
+  {
+   "job": "4311001_estero_derecho/trabajo/jobs/20261230-103205_camels_cl_4311001_wrf_saag_5c4a",
+   "state": "done",
+   "result": "4311001_estero_derecho/trabajo/jobs/20261230-103205_camels_cl_4311001_wrf_saag_5c4a/result.nc",
+   "error": null,
+   "seconds": 28
+  },
+  {
+   "job": "5401003_juncal/trabajo/jobs/20261230-103235_camels_cl_5401003_wrf_saag_57eb",
+   "state": "failed",
+   "result": null,
+   "error": "ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -1.213e-06 to 0.005422 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -0.0743 to 159.4 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 167.4 to 274.8 outside the accepted range 173 to 323 K",
+   "seconds": 29
+  },
+  {
+   "job": "5704002_maipo_san_alfonso/trabajo/jobs/20261230-103506_camels_cl_5704002_wrf_saag_5fa4",
+   "state": "failed",
+   "result": null,
+   "error": "ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -8.146e-05 to 0.008556 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -1.152 to 162.1 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 172 to 283.5 outside the accepted range 173 to 323 K",
+   "seconds": 36
+  },
+  {
+   "job": "5706001_olivares/trabajo/jobs/20261230-103543_camels_cl_5706001_wrf_saag_8691",
+   "state": "failed",
+   "result": null,
+   "error": "ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -1.147e-06 to 0.006997 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -0.0743 to 162.1 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 167.4 to 279.8 outside the accepted range 173 to 323 K",
+   "seconds": 36
+  },
+  {
+   "job": "7303000_maule_los_banos/trabajo/jobs/20261230-103620_camels_cl_7303000_wrf_saag_bea1",
+   "state": "done",
+   "result": "7303000_maule_los_banos/trabajo/jobs/20261230-103620_camels_cl_7303000_wrf_saag_bea1/result.nc",
+   "error": null,
+   "seconds": 38
+  },
+  {
+   "job": "7350003_longavi/trabajo/jobs/20261230-103659_camels_cl_7350003_wrf_saag_52b9",
+   "state": "done",
+   "result": "7350003_longavi/trabajo/jobs/20261230-103659_camels_cl_7350003_wrf_saag_52b9/result.nc",
+   "error": null,
+   "seconds": 37
+  },
+  {
+   "job": "8130001_renegado/trabajo/jobs/20261230-103738_camels_cl_8130001_wrf_saag_e190",
+   "state": "done",
+   "result": "8130001_renegado/trabajo/jobs/20261230-103738_camels_cl_8130001_wrf_saag_e190/result.nc",
+   "error": null,
+   "seconds": 42
+  },
+  {
+   "job": "el_yeso_malla_chm/trabajo/jobs/20261230-103822_el_yeso_malla_chm_wrf_saag_0d80",
+   "state": "failed",
+   "result": null,
+   "error": "ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -0.0001746 to 0.009051 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -1.652 to 162.1 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 167.4 to 285 outside the accepted range 173 to 323 K",
+   "seconds": 40
+  }
+ ],
+ "archive_check": {
+  "window": [
+   597,
+   791,
+   434,
+   478
+  ],
+  "hours_expected": 721,
+  "hours_present": 721,
+  "missing": [],
+  "bad": [],
+  "outside_plausible_range": {
+   "Q2": {
+    "range": [
+     0.0,
+     0.05
+    ],
+    "hours": 27,
+    "values": 55,
+    "min": -0.001365864765830338,
+    "max": 0.011202400550246239,
+    "first": "2020-06-05 20:00:00",
+    "cells": 32,
+    "last": "2020-06-26 15:00:00",
+    "cell_list": [
+     [
+      627,
+      449
+     ],
+     [
+      643,
+      450
+     ],
+     [
+      682,
+      445
+     ],
+     [
+      682,
+      446
+     ],
+     [
+      682,
+      448
+     ],
+     [
+      688,
+      455
+     ],
+     [
+      692,
+      477
+     ],
+     [
+      698,
+      475
+     ],
+     [
+      701,
+      452
+     ],
+     [
+      701,
+      474
+     ],
+     [
+      704,
+      442
+     ],
+     [
+      705,
+      441
+     ],
+     [
+      708,
+      442
+     ],
+     [
+      709,
+      464
+     ],
+     [
+      711,
+      451
+     ],
+     [
+      717,
+      446
+     ],
+     [
+      719,
+      440
+     ],
+     [
+      719,
+      445
+     ],
+     [
+      719,
+      446
+     ],
+     [
+      719,
+      465
+     ],
+     [
+      722,
+      445
+     ],
+     [
+      722,
+      446
+     ],
+     [
+      722,
+      464
+     ],
+     [
+      730,
+      464
+     ],
+     [
+      731,
+      464
+     ],
+     [
+      734,
+      443
+     ],
+     [
+      734,
+      462
+     ],
+     [
+      734,
+      463
+     ],
+     [
+      735,
+      443
+     ],
+     [
+      737,
+      448
+     ],
+     [
+      744,
+      441
+     ],
+     [
+      765,
+      440
+     ]
+    ]
+   }
+  },
+  "static": [
+   "saag_static_597_791_434_478.nc"
+  ],
+  "leftover_lock_or_part": [],
+  "raw_fields": [
+   "ACLWDNB",
+   "ACSWDNB",
+   "I_ACLWDNB",
+   "I_ACSWDNB",
+   "PREC_ACC_NC",
+   "PSFC",
+   "Q2",
+   "SNOW_ACC_NC",
+   "T2",
+   "U10",
+   "V10"
+  ],
+  "window_files_MB": 184.4,
+  "cache_files": 7221,
+  "cache_MB": 537.1,
+  "period": [
+   "2020-06-01",
+   "2020-06-30"
+  ],
+  "basins": [
+   {
+    "basin": "4301002_la_laguna",
+    "result": "trabajo/jobs/20261230-103136_camels_cl_4301002_wrf_saag_18a9/result.nc",
+    "MB": 6.21,
+    "first": "2020-06-01 01:00:00",
+    "last": "2020-07-01 00:00:00",
+    "steps": 720,
+    "hours_missing": 0,
+    "regular_hourly": true,
+    "cells": 225,
+    "variables": [
+     "hurs",
+     "huss",
+     "orog",
+     "pr",
+     "prsn",
+     "ps",
+     "rlds",
+     "rsds",
+     "sfcWind",
+     "sfcWindDir",
+     "tas",
+     "tdps",
+     "uas",
+     "vas"
+    ],
+    "nan_fraction": {
+     "tas": 0.0,
+     "ps": 0.0,
+     "huss": 0.0,
+     "hurs": 0.0,
+     "uas": 0.0,
+     "vas": 0.0,
+     "pr": 0.0,
+     "prsn": 0.0,
+     "rsds": 0.0,
+     "rlds": 0.0,
+     "tdps": 0.0,
+     "sfcWind": 0.0,
+     "sfcWindDir": 0.0
+    },
+    "polygon_inside_cells": true,
+    "humidity": {
+     "values": 162000,
+     "above_100": 5868,
+     "above_105": 2643,
+     "max": 163.87461853027344,
+     "download_policy": "clip"
+    },
+    "download": {
+     "files": 722,
+     "cached": 0,
+     "downloaded": 0,
+     "cut_from_cache": 722,
+     "MB": 0.0,
+     "requests": 0
+    }
+   },
+   {
+    "basin": "4311001_estero_derecho",
+    "result": "trabajo/jobs/20261230-103205_camels_cl_4311001_wrf_saag_5c4a/result.nc",
+    "MB": 5.79,
+    "first": "2020-06-01 01:00:00",
+    "last": "2020-07-01 00:00:00",
+    "steps": 720,
+    "hours_missing": 0,
+    "regular_hourly": true,
+    "cells": 210,
+    "variables": [
+     "hurs",
+     "huss",
+     "orog",
+     "pr",
+     "prsn",
+     "ps",
+     "rlds",
+     "rsds",
+     "sfcWind",
+     "sfcWindDir",
+     "tas",
+     "tdps",
+     "uas",
+     "vas"
+    ],
+    "nan_fraction": {
+     "tas": 0.0,
+     "ps": 0.0,
+     "huss": 0.0,
+     "hurs": 0.0,
+     "uas": 0.0,
+     "vas": 0.0,
+     "pr": 0.0,
+     "prsn": 0.0,
+     "rsds": 0.0,
+     "rlds": 0.0,
+     "tdps": 0.0,
+     "sfcWind": 0.0,
+     "sfcWindDir": 1.3e-05
+    },
+    "polygon_inside_cells": true,
+    "humidity": {
+     "values": 151200,
+     "above_100": 3009,
+     "above_105": 1247,
+     "max": 156.04164123535156,
+     "download_policy": "clip"
+    },
+    "download": {
+     "files": 722,
+     "cached": 0,
+     "downloaded": 0,
+     "cut_from_cache": 722,
+     "MB": 0.0,
+     "requests": 0
+    }
+   },
+   {
+    "basin": "5401003_juncal",
+    "error": "last job 20261230-103235_camels_cl_5401003_wrf_saag_57eb failed: ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -1.213e-06 to 0.005422 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -0.0743 to 159.4 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 167.4 to 274.8 outside the accepted range 173 to 323 K"
+   },
+   {
+    "basin": "5704002_maipo_san_alfonso",
+    "error": "last job 20261230-103506_camels_cl_5704002_wrf_saag_5fa4 failed: ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -8.146e-05 to 0.008556 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -1.152 to 162.1 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 172 to 283.5 outside the accepted range 173 to 323 K"
+   },
+   {
+    "basin": "5706001_olivares",
+    "error": "last job 20261230-103543_camels_cl_5706001_wrf_saag_8691 failed: ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -1.147e-06 to 0.006997 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -0.0743 to 162.1 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 167.4 to 279.8 outside the accepted range 173 to 323 K"
+   },
+   {
+    "basin": "7303000_maule_los_banos",
+    "result": "trabajo/jobs/20261230-103620_camels_cl_7303000_wrf_saag_bea1/result.nc",
+    "MB": 9.71,
+    "first": "2020-06-01 01:00:00",
+    "last": "2020-07-01 00:00:00",
+    "steps": 720,
+    "hours_missing": 0,
+    "regular_hourly": true,
+    "cells": 360,
+    "variables": [
+     "hurs",
+     "huss",
+     "orog",
+     "pr",
+     "prsn",
+     "ps",
+     "rlds",
+     "rsds",
+     "sfcWind",
+     "sfcWindDir",
+     "tas",
+     "tdps",
+     "uas",
+     "vas"
+    ],
+    "nan_fraction": {
+     "tas": 0.0,
+     "ps": 0.0,
+     "huss": 0.0,
+     "hurs": 0.0,
+     "uas": 0.0,
+     "vas": 0.0,
+     "pr": 0.0,
+     "prsn": 0.0,
+     "rsds": 0.0,
+     "rlds": 0.0,
+     "tdps": 0.0,
+     "sfcWind": 0.0,
+     "sfcWindDir": 4e-06
+    },
+    "polygon_inside_cells": true,
+    "humidity": {
+     "values": 259200,
+     "above_100": 23535,
+     "above_105": 4556,
+     "max": 140.46218872070312,
+     "download_policy": "clip"
+    },
+    "download": {
+     "files": 722,
+     "cached": 0,
+     "downloaded": 0,
+     "cut_from_cache": 722,
+     "MB": 0.0,
+     "requests": 0
+    }
+   },
+   {
+    "basin": "7350003_longavi",
+    "result": "trabajo/jobs/20261230-103659_camels_cl_7350003_wrf_saag_52b9/result.nc",
+    "MB": 5.31,
+    "first": "2020-06-01 01:00:00",
+    "last": "2020-07-01 00:00:00",
+    "steps": 720,
+    "hours_missing": 0,
+    "regular_hourly": true,
+    "cells": 180,
+    "variables": [
+     "hurs",
+     "huss",
+     "orog",
+     "pr",
+     "prsn",
+     "ps",
+     "rlds",
+     "rsds",
+     "sfcWind",
+     "sfcWindDir",
+     "tas",
+     "tdps",
+     "uas",
+     "vas"
+    ],
+    "nan_fraction": {
+     "tas": 0.0,
+     "ps": 0.0,
+     "huss": 0.0,
+     "hurs": 0.0,
+     "uas": 0.0,
+     "vas": 0.0,
+     "pr": 0.0,
+     "prsn": 0.0,
+     "rsds": 0.0,
+     "rlds": 0.0,
+     "tdps": 0.0,
+     "sfcWind": 0.0,
+     "sfcWindDir": 0.0
+    },
+    "polygon_inside_cells": true,
+    "humidity": {
+     "values": 129600,
+     "above_100": 21921,
+     "above_105": 775,
+     "max": 123.37847137451172,
+     "download_policy": "clip"
+    },
+    "download": {
+     "files": 722,
+     "cached": 0,
+     "downloaded": 0,
+     "cut_from_cache": 722,
+     "MB": 0.0,
+     "requests": 0
+    }
+   },
+   {
+    "basin": "8130001_renegado",
+    "result": "trabajo/jobs/20261230-103738_camels_cl_8130001_wrf_saag_e190/result.nc",
+    "MB": 3.78,
+    "first": "2020-06-01 01:00:00",
+    "last": "2020-07-01 00:00:00",
+    "steps": 720,
+    "hours_missing": 0,
+    "regular_hourly": true,
+    "cells": 117,
+    "variables": [
+     "hurs",
+     "huss",
+     "orog",
+     "pr",
+     "prsn",
+     "ps",
+     "rlds",
+     "rsds",
+     "sfcWind",
+     "sfcWindDir",
+     "tas",
+     "tdps",
+     "uas",
+     "vas"
+    ],
+    "nan_fraction": {
+     "tas": 0.0,
+     "ps": 0.0,
+     "huss": 0.0,
+     "hurs": 0.0,
+     "uas": 0.0,
+     "vas": 0.0,
+     "pr": 0.0,
+     "prsn": 0.0,
+     "rsds": 0.0,
+     "rlds": 0.0,
+     "tdps": 0.0,
+     "sfcWind": 0.0,
+     "sfcWindDir": 1.2e-05
+    },
+    "polygon_inside_cells": true,
+    "humidity": {
+     "values": 84240,
+     "above_100": 15776,
+     "above_105": 498,
+     "max": 126.76173400878906,
+     "download_policy": "clip"
+    },
+    "download": {
+     "files": 722,
+     "cached": 0,
+     "downloaded": 0,
+     "cut_from_cache": 722,
+     "MB": 0.0,
+     "requests": 0
+    }
+   },
+   {
+    "basin": "el_yeso_malla_chm",
+    "error": "last job 20261230-103822_el_yeso_malla_chm_wrf_saag_0d80 failed: ValueError: Invalid forkairos dataset:\nERROR: [huss] Values -0.0001746 to 0.009051 outside the accepted range 0 to 0.05 1\nERROR: [hurs] Values -1.652 to 162.1 outside the accepted range 0 to 105 %\nERROR: [tdps] Values 167.4 to 285 outside the accepted range 173 to 323 K"
+   }
+  ],
+  "ok": false
+ }
+}

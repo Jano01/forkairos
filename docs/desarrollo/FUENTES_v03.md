@@ -353,6 +353,12 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
   - El acceso depende de un solo servidor (GDEX por HTTPS): THREDDS, OPeNDAP y AWS no
     respondieron.
   - No hay niveles de presión (solo se leen archivos 2D).
+  - **`Q2` negativo (hallazgo de uso, 30-dic-2026).** En junio de 2020, en la ventana de las 8
+    cuencas y El Yeso: 55 valores en 27 horas y 32 celdas, hasta −0,00137 kg/kg
+    (`verification/results/wrf_archive_2020-06.json`). La validación rechaza `huss`, `hurs` y
+    `tdps` resultantes con cualquier política de humedad: Juncal, Maipo en San Alfonso, Olivares
+    y la malla de El Yeso no se pudieron preparar para ese mes. Sin tratamiento [T]: decisión del
+    usuario.
   - **Humedad sobresaturada (hallazgo de uso, 29-dic-2026).** En la extensión de la malla de CHM
     de El Yeso, del 17 al 19 de junio de 2020, `hurs` sobre agua líquida llega a 144 % en la
     grilla nativa: 689 de 51 840 valores sobre 105 % y 4089 sobre 100 %, entre 1294 y 5129 m.
@@ -366,6 +372,13 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
     `config.humidity_policy` en la procedencia). Disponible en `chm.write`, `write_intermediate`,
     `forkairos.humidity.apply_policy` y la aplicación (descarga y exportación a CHM). Solo se aplica
     a los forzantes de CHM; MuSA no recibe WRF-SAAG (no hay escalamiento desde grillas proyectadas).
+    **`preserve` (pedido del usuario, 30-dic-2026):** conserva `hurs` sobre 100 % en el resultado y
+    en el forzante, no recalcula `tdps` ni `huss`, comprueba su consistencia con `hurs` y registra
+    la sobresaturación (procedencia, validación, `SupersaturationWarning`). CHM 1.5.4 limita `rh`
+    a 10–100 % en cada cara después de interpolar la presión de vapor (`rh_from_obs`), y su
+    saturación de MeteoIO es sobre hielo bajo 0 °C, mientras forkairos escribe `rh` sobre agua
+    líquida [C: lectura del código de CHM 1.5.4, eec931d, y de MeteoIO]. Su efecto en una
+    corrida: `verification/README.md`, caso `chm_humidity_preserve`.
 - **CR2MET:**
   - La ventana del día no está documentada [T] (ver §1); no se aplica ningún desfase.
   - Sus temperaturas diarias no se convierten a `tas` horaria.

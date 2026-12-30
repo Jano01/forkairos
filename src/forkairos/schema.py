@@ -157,9 +157,10 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = (), humidity: str = "err
     Parameters
     ----------
     require : variable names that must be present (e.g. ``vocabulary.SNOW_MODEL_CORE``).
-    humidity : ``"error"`` (default) or ``"clip"`` (:mod:`forkairos.humidity`). With ``"clip"``,
-        ``hurs`` above the accepted range is a warning, not an error: the file keeps the
-        product's values and the forcing prepared from it limits them to 100 %.
+    humidity : ``"error"`` (default), ``"clip"`` or ``"preserve"`` (:mod:`forkairos.humidity`).
+        With ``"clip"`` or ``"preserve"``, ``hurs`` above the accepted range is a warning, not an
+        error: the file keeps the product's values; with ``"clip"`` the forcing prepared from it
+        limits them to 100 %, with ``"preserve"`` it keeps them too.
     """
     rep = Report()
 
@@ -243,16 +244,17 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = (), humidity: str = "err
         if finite.size:
             lo, hi = var.valid_range
             vmin, vmax = float(finite.min()), float(finite.max())
-            if name == "hurs" and humidity == "clip" and vmin >= lo and vmax > hi:
+            if name == "hurs" and humidity in ("clip", "preserve") and vmin >= lo and vmax > hi:
                 n_hi = int((finite > hi).sum())
                 rep.add("warning", name,
                         f"{n_hi} values above {hi:g} % (maximum {vmax:.4g} %), kept as the product gives them; "
-                        "humidity policy 'clip': limited to 100 % when a forcing is prepared")
+                        + ("humidity policy 'clip': limited to 100 % when a forcing is prepared" if humidity == "clip"
+                           else "humidity policy 'preserve': kept in the forcings too (supersaturated air)"))
             elif vmin < lo or vmax > hi:
                 rep.add("error", name,
                         f"Values {vmin:.4g} to {vmax:.4g} outside the accepted range {lo:g} to {hi:g} {var.units}"
                         + (" (humidity above saturation in the product: humidity policy 'clip' limits it to "
-                           "100 %, see forkairos.humidity)" if name == "hurs" and vmax > hi and vmin >= lo else ""))
+                           "100 %, 'preserve' keeps it; see forkairos.humidity)" if name == "hurs" and vmax > hi and vmin >= lo else ""))
     _cross_checks(ds, rep)
     return rep
 

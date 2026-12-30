@@ -147,8 +147,8 @@ def write_intermediate(ds: xr.Dataset, path: str | Path, provenance: Provenance,
     """Validate, write ``path`` (float32, compressed, unlimited time) and ``path.json``.
 
     Refuses to write an invalid dataset unless ``allow_errors``; the validation
-    report goes into the provenance either way. ``humidity="clip"`` accepts ``hurs`` above
-    105 % (written unchanged, with a warning): see :mod:`forkairos.humidity`.
+    report goes into the provenance either way. ``humidity="clip"`` or ``"preserve"`` accepts
+    ``hurs`` above 105 % (written unchanged, with a warning): see :mod:`forkairos.humidity`.
     """
     from forkairos.humidity import check_policy
     check_policy(humidity)

@@ -1,5 +1,35 @@
 # Changelog
 
+## Humidity policy `preserve`; June 2020 archive — 2026-12-30 (branch `v0.3`, not tagged)
+
+### Added
+
+- Humidity policy `"preserve"` (`forkairos.humidity`), with `"error"` and `"clip"`, in the API,
+  the command line (`--humidity preserve`) and the app: `hurs` above 100 % stays as the product
+  gives it in the intermediate file and in the forcing; `tdps` and `huss` are not recomputed;
+  the consistency of the humidity variables is checked and recorded with the supersaturation;
+  a validation warning and a `SupersaturationWarning`.
+- `verification/wrf_archive_check.py`: integrity (every hour, every raw field, finite values,
+  accumulations, MD5 manifest) and coverage of each basin of a WRF-SAAG archive.
+
+### Verified
+
+- WRF-SAAG June 2020 for the 8 basins and the El Yeso mesh on NLHPC, one download of their
+  window: 722 files, 12.25 GB in 41 min (5.0 MB/s, 8 requests), 53 failed attempts retried, the
+  archive complete and readable; 5 basins prepared from the cache with no traffic
+  (`verification/results/wrf_archive_2020-06.json`).
+
+### Found in use
+
+- **WRF-SAAG `Q2` is negative in places** (June 2020: 55 values in 27 hours and 32 cells of the
+  window, down to -0.00137 kg/kg): the validation refuses `huss`, `hurs` and `tdps` there, under
+  every humidity policy. Juncal, Maipo en San Alfonso, Olivares and the El Yeso mesh could not
+  be prepared for June 2020. Not treated: the user's decision.
+- CHM 1.5.4 limits the relative humidity of each mesh face to 10-100 % after interpolating the
+  vapour pressure (`rh_from_obs`, `kunkel_rh`, `rh_no_lapse`), and its MeteoIO saturation is over
+  ice below 0 °C, while forkairos writes `rh` over liquid water (user guide, "Cómo usa CHM 1.5.4
+  la humedad del forzante").
+
 ## Large downloads — 2026-12-30 (branch `v0.3`, not tagged)
 
 ### Verified

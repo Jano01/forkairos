@@ -35,6 +35,8 @@ installed. Each case below is marked:
 | `hres_archive_live` | `hres_archive_live.py` | archive: resume, no duplicates, integrity (v0.3) | ECMWF Open Data, ~18 MB | [C] `results/hres_archive_live.json` |
 | `hres_archive_estimates` | `python -m forkairos.hres_archive estimate` + one measured run at 0.1 degree | archive: traffic, storage, mirror history (v0.3) | ECMWF Open Data, ~57 MB | [C] `results/hres_archive_estimates.json` |
 | `bench_wrf_download` | `bench_wrf_download.py` + `slurm/bench_wrf_download.sh` | performance and reliability of downloads (v0.3) | NCAR GDEX ~2.3 GB per run; NLHPC | [C] 2, 4 and 8 simultaneous requests; equivalence, resume, reuse `results/bench_wrf_download.json` |
+| `wrf_archive` | `wrf_archive_check.py` | integrity and coverage of a downloaded archive (v0.3) | NCAR GDEX 12.3 GB; NLHPC | [C] June 2020, 8 basins and El Yeso: archive complete; 5 basins prepared, 4 refused by negative `Q2` `results/wrf_archive_2020-06.json` |
+| `chm_humidity_preserve` | `chm/aceptacion.sh` (cases `C_rh`, `P_rh`) | how CHM uses `rh` above 100 % (v0.3) | NLHPC | code read [C]; the two runs queued (jobs 19893401-2) [T] |
 | `chm_acceptance_wrf` | `chm_acceptance_wrf.py` + `chm/aceptacion.sh` | model compatibility with a projected source (v0.3) | NCAR GDEX ~1.3 GB; NLHPC | [C] runs through the app path with the humidity policy `clip`; SWE extremes traced to CHM's avalanches, mass balance closed `results/chm_acceptance_wrf*.json` |
 
 ## Data (`local_data.json`)
@@ -498,6 +500,64 @@ Two versions were measured (`results/bench_wrf_download.json`, `first` and `seco
   latitudes and longitudes 7 MB once.
 - Not measured: more than one job at once (not advised: the limit is per address), days far
   apart in the period, other sites.
+
+## wrf_archive: WRF-SAAG June 2020 for 8 basins and El Yeso, on NLHPC (v0.3)
+
+```
+sbatch --mail-type=BEGIN,END,FAIL --mail-user=YOU descarga_wrf_saag.sh      # cluster folder, not in the repo
+python verification/wrf_archive_check.py CACHE 2020-06-01 2020-06-30 597,791,434,478 --basins ROOT \
+    --json OUT.json --manifest md5.txt
+```
+
+Authorised by the user, 30-dic-2026. Code: a clone of `origin/v0.3` at 3ff5384 on the cluster;
+the job follows `examples/slurm_wrf_saag.sh` (one job, 8 requests, `forkairos prefetch-wrf`, then
+`forkairos fetch` of each domain from the cache with `--max-mb 0` and the humidity policy
+`clip`). Shared cache in the user's home (GPFS, quota 2 TB as the user states; no scratch).
+
+- **Download** (job 19893211, node mn015, 5 cores): the window of the 9 domains (rows 597-791,
+  columns 434-478), the 10 default variables, 722 files (2020-06-01 00:00 to 07-01 00:00 and the
+  static fields). 12,252 MB in 2447 s (5.0 MB/s): 926 MB of HDF5 structure and 11,326 MB of
+  chunks, 23,474 requests, 53 failed attempts, all retried. Estimated before: 14,315 MB (the
+  estimate is on the safe side); each domain alone would have been 128,831 MB. Peak memory
+  (Slurm MaxRSS) 1.3 GB.
+- **Integrity** (`wrf_archive_check.py`, read only): 721 of 721 hours, every file opens and has
+  the 11 raw fields with the window's shape, its stamp and finite values; the accumulated
+  radiation never decreases; no `.lock` or `.part` left; an MD5 manifest of the 721 files (kept
+  on the cluster, for backups).
+- **Storage**: the window's files 184 MB for the month; the cache, with the files cut for each
+  domain, 616 MB (2889 files).
+- **Each domain from the cache** (722 files cut, 0 MB and 0 requests each, 28-42 s):
+  La Laguna, Estero Derecho, Maule en Los Baños, Longaví and Renegado: 720 hours from
+  2020-06-01 01:00 to 07-01 00:00, none missing, no missing values (only `sfcWindDir` in a
+  few calms), the cells cover the polygon (117-360 cells). `hurs` above 100 % in all of them
+  (max. 123-164 %), kept in the result with the policy `clip`.
+- **Found: negative `Q2` in the product.** 55 values in 27 hours (2020-06-05 20:00 to 06-26
+  15:00) and 32 cells of the window, down to -0.00137 kg/kg. The validation refuses the `huss`,
+  `hurs` and `tdps` that follow from them, under any humidity policy: **Juncal, Maipo en San
+  Alfonso, Olivares and the El Yeso mesh were not prepared for June 2020.** The download job
+  ended `FAILED` for that reason (the download had finished); job 19893879 prepared the rest. How
+  to treat negative `Q2` is the user's decision [T]; nothing was changed.
+
+## chm_humidity_preserve: what CHM 1.5.4 does with `rh` above 100 % (v0.3)
+
+Asked by the user with the humidity policy `preserve`. CHM is not modified.
+
+- **Code** [C] (CHM tag `1.5.4`, commit eec931d; MeteoIO `Atmosphere::vaporSaturationPressure`):
+  - the forcing's `rh` enters the stations unchanged;
+  - `rh_from_obs` (the module of the El Yeso configuration) takes `e = rh/100 · e_s(T)` at each
+    station, fits `e` against altitude, interpolates `e` to each face (IDW, 4 stations),
+    converts back with the face's temperature and then limits `rh` to 10-100 %. `kunkel_rh` and
+    `rh_no_lapse` limit to 10-100 % too; `Kunkel_monthlyTd_rh` not read in detail [T];
+  - FSM (`Qa = rh/100 · Qs`, Magnus over water), PBSM3D (over water), `Sicart_ilwr` (MeteoIO) and
+    `Walcek_cloud` (bounds `rh_700` to 0-1) use the face's `rh`;
+  - `e_s` of MeteoIO is over ice below 0 °C; forkairos writes `rh` over liquid water. Below 0 °C
+    CHM's vapour pressure is then lower than the product's: 5 % at -5 °C, 9 % at -10 °C, 18 % at
+    -20 °C. This concerns every forkairos forcing (and SnowDA7's file it was checked against), not
+    only `preserve` [T: the user's decision].
+- **Runs** [T]: the case W configuration (W_diag, 17-19 Jun 2020) with `rh`, `t` and `ilwr` as
+  outputs, with the `clip` forcing (`C_rh`) and with the `preserve` one (`P_rh`; the same file but
+  `rh`: 2572 of 43,200 values above 100 %, max. 134.7 %, `tdps` consistent within 3e-13). Queued
+  on NLHPC (expected start 30-dic-2026 18:55).
 
 ## chm_run: CHM 1.5.4 on NLHPC with a forkairos forcing (case A)
 

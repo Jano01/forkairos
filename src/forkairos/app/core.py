@@ -402,8 +402,9 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
     domain into ``<job>/dem/``; with ``dem_only`` the job downloads nothing else. A tile
     absent at the provider stops the DEM unless ``dem_missing_sea`` confirms it is ocean.
     ``max_mb`` limits a WRF-SAAG download (None: the user confirmed the estimate).
-    ``humidity`` (:data:`HUMIDITY_OPTIONS`): with "clip" the result keeps ``hurs`` above 105 %
-    as the product gives it (a warning instead of an error); exports then limit it to 100 %.
+    ``humidity`` (:data:`HUMIDITY_OPTIONS`): with "clip" or "preserve" the result keeps ``hurs``
+    above 105 % as the product gives it (a warning instead of an error); with "clip" exports then
+    limit it to 100 %, with "preserve" they keep it.
     ``workers``: simultaneous requests of a WRF-SAAG download (default
     :data:`forkairos.adapters.wrf_saag.DEFAULT_WORKERS`, at most ``MAX_STREAMS``).
     ``cache_root``: where the ``.cache_*`` folders are (default: ``$FORKAIROS_CACHE``, else the
@@ -952,6 +953,7 @@ def _provenance(record: dict, result: Path):
 HUMIDITY_OPTIONS = {
     "error": "Rechazar humedad sobre la saturación (predeterminado)",
     "clip": "Limitar la humedad relativa a 100 % al preparar el forzante (queda registrado)",
+    "preserve": "Conservar los valores del producto, también sobre 100 % (con advertencias)",
 }
 DIRECTION_OPTIONS = {
     "error": "Rechazar (predeterminado)",

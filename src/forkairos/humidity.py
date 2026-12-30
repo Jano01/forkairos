@@ -17,10 +17,21 @@ Policies (:data:`POLICIES`):
   dataset is not modified (a new one is returned), and an intermediate file is always written
   with the values of the product.
 
+- ``"preserve"``: nothing changes, in the intermediate file or in the forcing: ``hurs`` above
+  100 % (and above 105 %) is written as the product gives it. ``tdps`` and ``huss`` are not
+  recomputed either, so the humidity variables stay as consistent as the product made them;
+  that is checked (``hurs`` recomputed from ``huss``, ``ps``, ``tas`` and from ``tdps``, ``tas``)
+  and recorded with the supersaturation (counts, maximum, the largest disagreement), a
+  validation warning and a Python warning (:class:`SupersaturationWarning`).
+
 ``clip`` is a limit, not a physical method: it removes the vapour above saturation and keeps
-no record of where it went.
+no record of where it went. ``preserve`` leaves to the model what to do with supersaturated
+air: CHM 1.5.4, for one, limits the relative humidity of each mesh face to 100 % after
+interpolating the vapour pressure (``rh_from_obs``; see the user guide).
 """
 from __future__ import annotations
+
+import warnings
 
 import numpy as np
 import xarray as xr
@@ -28,9 +39,14 @@ import xarray as xr
 from forkairos import schema, vocabulary
 from forkairos.units import saturation_vapour_pressure
 
-POLICIES = ("error", "clip")
+POLICIES = ("error", "clip", "preserve")
 LIMIT = 100.0          # %, saturation over liquid water
 DEPENDENT = ("tdps", "huss")
+CONSISTENT_PCT = 0.5   # %: largest disagreement of hurs with huss or tdps taken as consistent (float32, rounding)
+
+
+class SupersaturationWarning(UserWarning):
+    """Relative humidity above saturation kept as the product gives it (policy ``preserve``)."""
 
 
 def check_policy(policy: str) -> str:
@@ -50,6 +66,23 @@ def above_saturation(ds: xr.Dataset) -> dict:
             "max": float(h.max()) if finite.any() else None}
 
 
+def consistency(ds: xr.Dataset) -> dict:
+    """Largest absolute difference (percentage points) between ``hurs`` and the relative humidity
+    recomputed from ``huss``/``ps``/``tas`` and from ``tdps``/``tas`` (Magnus over water), where
+    those variables are present."""
+    out = {}
+    if "hurs" not in ds or "tas" not in ds:
+        return out
+    if "huss" in ds and "ps" in ds:
+        e = ds["huss"] * ds["ps"] / (0.622 + 0.378 * ds["huss"])
+        out["huss"] = float(np.nanmax(np.abs(100 * e / saturation_vapour_pressure(ds["tas"]) - ds["hurs"])))
+    if "tdps" in ds:
+        # not units.relative_humidity_from_dewpoint, which limits to 100 %
+        rh = 100 * saturation_vapour_pressure(ds["tdps"]) / saturation_vapour_pressure(ds["tas"])
+        out["tdps"] = float(np.nanmax(np.abs(rh - ds["hurs"])))
+    return out
+
+
 def vocab_upper() -> float:
     """Upper bound of ``hurs`` accepted by the validation (105 %)."""
     return vocabulary.VARIABLES["hurs"].valid_range[1]
@@ -65,6 +98,8 @@ def apply_policy(ds: xr.Dataset, policy: str = "error", provenance=None) -> xr.D
         if provenance is not None and "hurs" in ds:
             provenance.config["humidity_policy"] = {"policy": policy}
         return ds
+    if policy == "preserve":
+        return _preserve(ds, provenance)
     if "huss" in ds and "ps" not in ds:
         raise ValueError("humidity policy 'clip': huss must be recomputed with ps, which is missing")
     if {"tdps", "huss"} & set(ds.data_vars) and "tas" not in ds:
@@ -107,3 +142,30 @@ def apply_policy(ds: xr.Dataset, policy: str = "error", provenance=None) -> xr.D
             f"{info['above_105']} values above {vocab_upper():g} %); made consistent: "
             f"{', '.join(record['changed'])}; tas and ps unchanged. The input data keep the product's values")
     return out
+
+
+def _preserve(ds: xr.Dataset, provenance=None) -> xr.Dataset:
+    """Policy ``preserve``: the dataset unchanged; the supersaturation and the consistency of the
+    humidity variables recorded, with a warning if there is any value above 100 %."""
+    info = above_saturation(ds)
+    agree = consistency(ds)
+    record = {"policy": "preserve", "values": info["values"], "above_100": info["above_100"],
+              "above_100_fraction": info["above_100"] / info["values"] if info["values"] else 0.0,
+              "above_105": info["above_105"], "max": info["max"],
+              "consistency_max_difference_pct": agree, "consistent": all(v <= CONSISTENT_PCT for v in agree.values())}
+    if provenance is not None:
+        provenance.config["humidity_policy"] = record
+    if info["above_100"]:
+        msg = (f"Humidity policy 'preserve': hurs above {LIMIT:g} % kept as the product gives it in "
+               f"{info['above_100']} of {info['values']} values ({100 * record['above_100_fraction']:.3g} %; "
+               f"maximum {info['max']:.4g} %, {info['above_105']} values above {vocab_upper():g} %); "
+               "tdps and huss not recomputed")
+        if agree:
+            msg += "; largest disagreement of hurs with " + ", ".join(f"{k} {v:.2g} points" for k, v in agree.items())
+        if provenance is not None:
+            provenance.notes.append(msg)
+        warnings.warn(msg, SupersaturationWarning, stacklevel=3)
+    if agree and not record["consistent"]:
+        warnings.warn(f"Humidity policy 'preserve': hurs disagrees with {agree} (percentage points) in the "
+                      "product itself; nothing was changed", SupersaturationWarning, stacklevel=3)
+    return ds

@@ -88,6 +88,7 @@ def cmd_prefetch_wrf(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from forkairos import humidity
     from forkairos.adapters import wrf_saag
     ap = argparse.ArgumentParser(prog="forkairos", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -111,7 +112,9 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--workers", type=int, default=wrf_saag.DEFAULT_WORKERS,
                    help=f"WRF-SAAG requests at once, 1-{wrf_saag.MAX_STREAMS} (NCAR GDEX limit per user)")
     f.add_argument("--max-mb", type=_max_mb, default=2000.0, help="WRF-SAAG traffic limit (MB, or 'none')")
-    f.add_argument("--humidity", choices=("error", "clip"), default="error")
+    f.add_argument("--humidity", choices=humidity.POLICIES, default="error",
+                   help="hurs above saturation: error (refuse), clip (limit to 100 %% in forcings), "
+                        "preserve (keep, with warnings)")
     f.set_defaults(func=cmd_fetch)
 
     r = sub.add_parser("resume", help="run a job again (the cache is reused)")

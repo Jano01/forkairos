@@ -317,9 +317,43 @@ comun = regrid.regrid(f.ds, "cr2met")                        # grilla lat-lon de
         en esos mismos valores el punto de rocío pasa a ser la temperatura y la humedad específica, la
         de saturación a esa temperatura y presión. La temperatura y la presión no cambian. Todo queda
         en la procedencia: cuántos valores, el máximo original y qué variables cambiaron.
+  \item[\code{preserve}] \vtres{} Nada cambia: ni el resultado descargado ni el forzante. La humedad
+        relativa sobre 100~\% (y sobre 105~\%) queda como la da el producto, y el punto de rocío y la
+        humedad específica tampoco se recalculan, así que siguen siendo consistentes entre sí como
+        lo eran en el producto. \fk{} lo comprueba (la humedad relativa recalculada desde la humedad
+        específica y desde el punto de rocío) y registra en la procedencia cuántos valores superan
+        100~\% y 105~\%, el máximo y la mayor diferencia; además emite una advertencia de Python
+        (\code{forkairos.humidity.SupersaturationWarning}) y una de la validación.
 \end{description}
 \code{clip} es un límite, no un método físico: el vapor sobre la saturación se descarta. Conviene
 revisar en la procedencia qué fracción se limitó (en El Yeso, el 6~\% de los valores del forzante).
+\code{preserve} deja la decisión al modelo; para CHM, ver lo que sigue. En la línea de comandos:
+\code{--humidity error|clip|preserve}; en Python, \code{humidity=} en \code{write_intermediate},
+\code{chm.write}, \code{core.new_job} y \code{core.export_chm}.
+
+\subsubsection*{Cómo usa CHM 1.5.4 la humedad del forzante}
+\label{sec:chm_rh}
+Leído en el código de CHM 1.5.4 (etiqueta \code{1.5.4}, commit \code{eec931d}) y de MeteoIO, sin
+modificarlos:
+\begin{itemize}
+  \item \textbf{No la recorta al leerla.} \code{rh} entra tal cual a las estaciones del forzante.
+  \item \textbf{\code{rh\_from\_obs}} (el módulo de la configuración de El Yeso) convierte la humedad
+        de cada estación en presión de vapor ($e = rh \cdot e_s(T)$), ajusta una recta de $e$ con la
+        altura entre las estaciones, interpola $e$ a cada cara y la vuelve a humedad relativa con
+        la temperatura de la cara. \textbf{Después la limita a 10--100~\%.} Con \code{preserve}, el
+        vapor sobre la saturación entra al ajuste y a la interpolación, pero ninguna cara recibe más
+        de 100~\%; los demás módulos (FSM, PBSM3D, \code{Sicart\_ilwr}, \code{Walcek\_cloud}) usan
+        la humedad de la cara. \code{kunkel\_rh} y \code{rh\_no\_lapse} también limitan a 10--100~\%;
+        \code{Kunkel\_monthlyTd\_rh} no se revisó en detalle [T].
+  \item \textbf{Base de la saturación (incompatibilidad con cualquier política).} \fk{} escribe
+        \code{rh} respecto del \emph{agua líquida}. MeteoIO, que usa \code{rh\_from\_obs} y
+        \code{Sicart\_ilwr}, calcula $e_s$ sobre \emph{hielo} bajo 0~°C. CHM toma entonces el valor
+        como si fuera respecto del hielo: bajo 0~°C la presión de vapor que deduce es menor que la del
+        producto (un 5~\% a $-5$~°C, un 9~\% a $-10$~°C, un 18~\% a $-20$~°C, con las fórmulas de MeteoIO). FSM, en cambio, usa la humedad de la
+        cara con la saturación sobre agua. Afecta a todos los forzantes de \fk{} (y al archivo de
+        SnowDA7 con el que se comprobó la equivalencia), no solo a WRF-SAAG. \fk{} no lo corrige: sería
+        cambiar la convención del forzante, y es decisión del usuario [T].
+\end{itemize}
 
 \subsubsection*{De WRF-SAAG a CHM, paso a paso}
 En la aplicación:
@@ -509,7 +543,13 @@ Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectad
       \item no tiene niveles de presión;
       \item su humedad puede quedar sobresaturada en horas frías y altas (hasta 144~\% en El Yeso,
             en junio de 2020). Por omisión se rechaza; con la política \code{clip} se limita a
-            100~\% al preparar el forzante, y queda registrado (\S\ref{sec:humedad});
+            100~\% al preparar el forzante; con \code{preserve} se conserva y CHM la limita en
+            cada cara (\S\ref{sec:humedad}, \S\ref{sec:chm_rh}). Queda registrado;
+      \item su \code{Q2} puede ser negativo (junio de 2020: 55 valores en 27 horas y 32 celdas de la
+            ventana de las cuencas, hasta $-0{,}00137$~kg/kg). La validación lo rechaza con cualquier
+            política de humedad, y la cuenca no se prepara para ese período (pasó con Juncal, Maipo
+            en San Alfonso, Olivares y la malla de El Yeso). Los datos quedan en la caché; cómo
+            tratarlos no está decidido [T];
       \item no hay escalamiento al DEM, así que no hay MuSA;
       \item el remuestreo solo va a grillas lat-lon.
     \end{itemize}

@@ -206,3 +206,73 @@ def test_ui_offers_the_policies(wet_archive, tmp_path, monkeypatch):
     assert any(r.label == "Dirección del viento indefinida (calma)" for r in at.radio)
     assert any("sobre 100 %" in w.value for w in at.warning)
     assert not any("outside the accepted range" in e.value for e in at.error)
+
+
+def test_preserve_keeps_the_product_values_and_records_them(tmp_path):
+    ds = _ds()
+    before = ds.copy(deep=True)
+    prov = Provenance(product="test")
+    with pytest.warns(humidity.SupersaturationWarning, match="kept as the product gives it"):
+        out = humidity.apply_policy(ds, "preserve", prov)
+    xr.testing.assert_identical(out, before)                     # nothing changed, nothing recomputed
+    rec = prov.config["humidity_policy"]
+    assert rec["policy"] == "preserve" and rec["above_100"] == 2 and rec["above_105"] == 1
+    assert rec["max"] == 144.0 and rec["consistent"]
+    assert set(rec["consistency_max_difference_pct"]) == {"huss", "tdps"}
+    assert all(v < 1e-6 for v in rec["consistency_max_difference_pct"].values())
+    assert any("Humidity policy 'preserve'" in n for n in prov.notes)
+    rep = schema.validate(ds, humidity="preserve")
+    assert rep.errors == [] and any("'preserve'" in i.message for i in rep.warnings)
+    p = io.write_intermediate(ds, tmp_path / "i.nc", Provenance(product="test"), humidity="preserve")
+    assert float(io.open_intermediate(p)["hurs"].max()) == pytest.approx(144.0)
+    prov = Provenance(product="test")
+    with pytest.warns(humidity.SupersaturationWarning):
+        c = chm.write(ds, tmp_path / "p.nc", prov, humidity="preserve")
+    with xr.open_dataset(c) as f:
+        assert float(f["rh"].max()) == pytest.approx(144.0)
+    assert prov.config["humidity_policy"]["above_100"] == 2
+
+
+def test_preserve_reports_an_inconsistent_product():
+    ds = _ds()
+    ds["tdps"] = ds["tdps"] - 2.0                                   # dew point not from the same humidity
+    prov = Provenance(product="test")
+    with pytest.warns(humidity.SupersaturationWarning, match="disagrees"):
+        out = humidity.apply_policy(ds, "preserve", prov)
+    assert out is ds and not prov.config["humidity_policy"]["consistent"]
+
+
+def test_preserve_without_supersaturation_warns_nothing(recwarn):
+    ds = _ds()
+    ds["hurs"] = ds["hurs"].clip(max=90.0)
+    ds = ds.drop_vars(["huss", "tdps"])
+    prov = Provenance(product="test")
+    assert humidity.apply_policy(ds, "preserve", prov) is ds
+    assert prov.config["humidity_policy"]["above_100"] == 0
+    assert not [w for w in recwarn if issubclass(w.category, humidity.SupersaturationWarning)]
+
+
+def test_preserve_in_the_app_path_and_cli(wet_archive, tmp_path, monkeypatch):
+    root, lat, lon = wet_archive
+    real = wrf_saag.fetch
+    monkeypatch.setattr(wrf_saag, "fetch", lambda *a, **k: real(*a, **{**k, "root": root}))
+    basin = gpd.GeoDataFrame(geometry=[box(*domain(lat, lon).bbox)], crs="EPSG:4326")
+    P = core.providers()["wrf_saag"]
+    job = core.new_job(tmp_path / "p", P, basin, "t", 0.0, DAY, DAY,
+                       ["tas", "hurs", "huss", "pr", "uas", "vas", "rsds", "rlds", "ps"], cache_root=tmp_path,
+                       humidity="preserve")
+    assert runner.main([str(job)]) == 0, core.read_job(job).get("error")
+    result = core.read_job(job)["result"]
+    ds, record = core.open_result(result, strict=True)
+    assert core.humidity_status(ds, record)["download_policy"] == "preserve"
+    with pytest.warns(humidity.SupersaturationWarning):
+        out, notes = core.export_chm(result, grid=0.02, humidity="preserve", undefined_direction="persist")
+    with xr.open_dataset(out) as c:
+        assert float(c["rh"].max()) > 140
+    rec = json.loads(out.with_name(out.name + ".json").read_text(encoding="utf-8"))
+    assert rec["config"]["humidity_policy"]["policy"] == "preserve"
+    assert "preserve" in core.HUMIDITY_OPTIONS
+    from forkairos import cli
+    with pytest.raises(SystemExit):
+        cli.main(["fetch", "wrf_saag", "--bbox", "-70", "-34", "-69", "-33", "--start", DAY, "--end", DAY,
+                  "--humidity", "keep"])

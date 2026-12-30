@@ -57,11 +57,13 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
     the choice matters only to CHM's wind modules.
 
     ``humidity``: ``"error"`` (default) refuses ``hurs`` above 105 %; ``"clip"`` limits it to
-    100 % in the file written, recorded in the provenance (:func:`forkairos.humidity.apply_policy`).
+    100 % in the file written; ``"preserve"`` writes it as it is, with a warning. Both are recorded
+    in the provenance (:func:`forkairos.humidity.apply_policy`). CHM 1.5.4's ``rh_from_obs``
+    limits the humidity of each face to 100 % after interpolating the vapour pressure.
     """
     from forkairos.humidity import apply_policy
     ds = apply_policy(ds, humidity, provenance)
-    rep = schema.validate(ds, require=REQUIRED)
+    rep = schema.validate(ds, require=REQUIRED, humidity="preserve" if humidity == "preserve" else "error")
     rep.raise_if_errors()
     if not {"lat", "lon"} <= set(ds.dims):
         raise ValueError("CHM needs a regular lat-lon grid (dims lat, lon): write the product's native grid")
