@@ -282,10 +282,11 @@ def static_from_time(da: xr.DataArray, time_dim: str = "time", tol: float = 1e-3
     return first.drop_vars(time_dim, errors="ignore")
 
 
-def complete_derived(ds: xr.Dataset) -> xr.Dataset:
+def complete_derived(ds: xr.Dataset, dewpoint: bool = True) -> xr.Dataset:
     """Add the variables that can be derived exactly from the others.
 
-    - ``hurs`` from ``tas`` and ``tdps`` (and ``tdps`` from ``tas`` and ``hurs``);
+    - ``hurs`` from ``tas`` and ``tdps`` (and ``tdps`` from ``tas`` and ``hurs``, unless
+      ``dewpoint`` is False);
     - ``sfcWind``/``sfcWindDir`` from ``uas``/``vas``, and the reverse.
     """
     from forkairos.schema import with_history
@@ -297,7 +298,7 @@ def complete_derived(ds: xr.Dataset) -> xr.Dataset:
         ds.attrs["forkairos_hurs_basis"] = "liquid water (derived from the 2 m dew point with Magnus over water)"
     elif "hurs" in ds and "forkairos_hurs_basis" not in ds.attrs:
         ds.attrs["forkairos_hurs_basis"] = "as given by the product (convention not verified)"
-    if "tdps" not in ds and {"tas", "hurs"} <= set(ds.data_vars):
+    if dewpoint and "tdps" not in ds and {"tas", "hurs"} <= set(ds.data_vars):
         ds["tdps"] = der(units.dewpoint_from_relative_humidity(ds["tas"], ds["hurs"]), "from tas and hurs")
     if "sfcWind" not in ds and {"uas", "vas"} <= set(ds.data_vars):
         spd, dirn = units.wind_speed_direction(ds["uas"], ds["vas"])

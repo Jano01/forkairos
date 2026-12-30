@@ -902,7 +902,8 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
     validation refuses the ``huss``/``hurs`` that follow; ``"clip_zero"`` sets it to 0;
     ``"interpolate"`` fills runs of at most ``max_gap_h`` hours linearly in time. Before
     ``huss`` and ``hurs`` are derived, so every humidity variable follows from the same ``Q2``;
-    recorded in the history and the provenance (``config["negative_humidity"]``)."""
+    recorded in the history and the provenance (``config["negative_humidity"]``). Positive
+    values are never changed, however small. The result has no ``tdps`` (not needed by CHM)."""
     from forkairos.humidity import treat_negative
     static_req = next(r for r in requests if r.kind == "static")
     hours = [r for r in requests if r.kind == "hour"]
@@ -983,7 +984,13 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
         f"Read from: {attrs.get('source', '?')}; license {LICENSE}",
     ]
     out = base.clip_small_negatives(out, prov)
-    out = base.complete_derived(out)
+    # no dew point (decision of the user, 30-dic-2026): CHM does not use it, and WRF-SAAG's Q2 can be
+    # zero or almost zero (June 2020: 188 values <= 1e-7 kg/kg), where it is undefined or meaningless
+    out = base.complete_derived(out, dewpoint=False)
+    if "hurs" in out:
+        prov.notes.append("tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew "
+                          "point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where "
+                          "hurs is 0")
     out = base.order_dims(out)
     out = schema.finalize(out, product=PRODUCT, crs=crs_proj4(), **{schema.HEIGHTS_ATTR: "2 10"},
                           source="NCAR GDEX d616000 (WRF-SAAG), doi:10.5065/6XQW-ZB02, CC BY 4.0")

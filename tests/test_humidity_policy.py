@@ -317,6 +317,9 @@ def negative_archive(archive):  # noqa: F811
                 nc["Q2"][0, 3, 3] = -0.0012
             if 10 <= k <= 14:
                 nc["Q2"][0, 5, 2] = -0.0004
+            if k == 8:                                   # positive but almost no vapour, and none at all
+                nc["Q2"][0, 2, 4] = 1.05e-10
+                nc["Q2"][0, 2, 5] = 0.0
     return root, lat, lon
 
 
@@ -347,7 +350,11 @@ def test_negative_q2_through_the_app_path(negative_archive, tmp_path, monkeypatc
     assert neg["negative"] == 7 and neg["changed"] == 7 and neg["after_min"] > 0
     assert "humidity_negative" in schema.history_categories(ds["huss"])
     assert "humidity_negative" in schema.history_categories(ds["hurs"])
-    assert float(ds["huss"].min()) > 0 and float(ds["hurs"].min()) > 0
+    assert float(ds["huss"].min()) == 0.0 and float(ds["hurs"].min()) == 0.0    # the product's zero, kept
+    assert "tdps" not in ds                                # not derived for WRF-SAAG (CHM does not use it)
+    assert any("tdps not derived" in n for n in rec["notes"])
+    # the tiny positive value is not changed (huss = Q2 / (1 + Q2))
+    assert bool(np.isclose(ds["huss"].values, 1.05e-10 / (1 + 1.05e-10), rtol=1e-5, atol=0).any())
     code, st = run("z", negative_humidity="clip_zero")
     z_ok = code == 0
     if z_ok:
@@ -386,3 +393,11 @@ def test_rh_basis_meteoio_keeps_the_vapour_pressure(tmp_path):
     assert rec["basis"] == "meteoio" and rec["factor_min"] > 1 and rec["above_100_after"] > 0
     with pytest.raises(ValueError, match="rh_basis"):
         chm.write(ds, tmp_path / "x.nc", Provenance(product="test"), humidity="clip", rh_basis="ice")
+
+
+def test_dew_point_of_dry_air():
+    from forkairos.units import dewpoint_from_relative_humidity as td
+    t = xr.DataArray([260.0, 260.0, 260.0])
+    out = td(t, xr.DataArray([0.0, 1e-6, 50.0]))
+    assert np.isnan(out[0]) and float(out[1]) < 173.0 and 245 < float(out[2]) < 255   # undefined, very low, ordinary
+    assert np.isnan(td(260.0, 0.0)) and np.isfinite(td(260.0, 10.0))

@@ -124,7 +124,13 @@ def relative_humidity_from_dewpoint(t_k: xr.DataArray, td_k: xr.DataArray) -> xr
 
 
 def dewpoint_from_relative_humidity(t_k: xr.DataArray, rh_pct: xr.DataArray) -> xr.DataArray:
-    """Dew point (K) from temperature (K) and relative humidity (%)."""
+    """Dew point (K) from temperature (K) and relative humidity (%).
+
+    Air with no water vapour (``rh_pct`` <= 0) has no dew point: NaN there (it used to be the
+    value at 0.001 %, which has no physical meaning). Very dry air gives very low dew points
+    (below 173 K, the lower bound of the validation, under about 0.001 % at -20 °C)."""
     tc = t_k - T0
-    gamma = np.log(np.maximum(rh_pct, 1e-3) / 100.0) + 17.625 * tc / (tc + 243.04)
+    rh = xr.where(rh_pct > 0, rh_pct, np.nan) if isinstance(rh_pct, xr.DataArray) else \
+        np.where(np.asarray(rh_pct) > 0, rh_pct, np.nan)
+    gamma = np.log(rh / 100.0) + 17.625 * tc / (tc + 243.04)
     return 243.04 * gamma / (17.625 - gamma) + T0

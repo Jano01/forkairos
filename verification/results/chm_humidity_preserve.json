@@ -1,0 +1,273 @@
+{
+ "case": "chm_humidity_preserve",
+ "jobs": {
+  "C_rh": 19894461,
+  "P_rh": 19894462
+ },
+ "node": "NLHPC mn016, 44 ranks",
+ "model": "CHM 1.5.4 (chm/1.5.4-mpi-zen4-j, MeteoIO 2.8.0)",
+ "configuration": "W_diag of chm_acceptance_wrf (El Yeso mesh, 17-19 Jun 2020) with rh, t, ilwr as outputs; only the forcing differs",
+ "forcings": {
+  "C_rh": "forcing_chm_wrf_op.nc (humidity policy clip)",
+  "P_rh": "forcing_chm_wrf_preserve.nc (preserve: 2572 of 43,200 rh values above 100 %, max 134.7 %)"
+ },
+ "comparison": {
+  "times": [
+   "2020-06-17T01:00",
+   "2020-06-19T23:00",
+   71
+  ],
+  "faces": 88872,
+  "rh": {
+   "clip_max": 100.00195312499999,
+   "preserve_max": 100.00195312499999,
+   "clip_mean": 77.63642931295027,
+   "preserve_mean": 77.69848139321667,
+   "max_abs_diff": 55.419921875,
+   "values_differing": 518427,
+   "values": 6309912,
+   "mean_diff_area_weighted": 0.062052080266400196,
+   "clip_at_100": 503630,
+   "preserve_at_100": 540434,
+   "preserve_above_100": 0
+  },
+  "t": {
+   "clip_max": 8.924804687499998,
+   "preserve_max": 8.924804687499998,
+   "clip_mean": -8.863011941858659,
+   "preserve_mean": -8.863011941858659,
+   "max_abs_diff": 0.0,
+   "values_differing": 0,
+   "values": 6309912,
+   "mean_diff_area_weighted": 0.0
+  },
+  "ilwr": {
+   "clip_max": 357.11718749999994,
+   "preserve_max": 357.11718749999994,
+   "clip_mean": 201.74670803425437,
+   "preserve_mean": 201.7913488524028,
+   "max_abs_diff": 56.40625,
+   "values_differing": 509140,
+   "values": 6309912,
+   "mean_diff_area_weighted": 0.0446408181484292
+  },
+  "swe": {
+   "clip_max": 9544.249999999998,
+   "preserve_max": 9540.249999999998,
+   "clip_mean": 53.73217217283484,
+   "preserve_mean": 53.731008770417056,
+   "max_abs_diff": 5138.843749999999,
+   "values_differing": 3953251,
+   "values": 6309912,
+   "mean_diff_area_weighted": -0.0011634024177868004,
+   "last_step_clip_mean": 134.81183334234527,
+   "last_step_preserve_mean": 134.79378597859332,
+   "last_step_max_abs_diff": 2115.875
+  },
+  "snowdepthavg_vert": {
+   "clip_max": 20.555664062499996,
+   "preserve_max": 22.220214843749996,
+   "clip_mean": 0.40912669869599594,
+   "preserve_mean": 0.40913638761602056,
+   "max_abs_diff": 15.708251953124996,
+   "values_differing": 3879237,
+   "values": 6309912,
+   "mean_diff_area_weighted": 9.688920024708416e-06,
+   "last_step_clip_mean": 0.9064715432958442,
+   "last_step_preserve_mean": 0.9064044018817657,
+   "last_step_max_abs_diff": 6.356689453125
+  },
+  "sum_subl": {
+   "clip_max": 0.0,
+   "preserve_max": 0.0,
+   "clip_mean": -19.64275391762894,
+   "preserve_mean": -19.63547799792107,
+   "max_abs_diff": 14.1796875,
+   "values_differing": 2639689,
+   "values": 6309912,
+   "mean_diff_area_weighted": 0.0072759197078767985,
+   "last_step_clip_mean": -52.46745697691954,
+   "last_step_preserve_mean": -52.454899582699014,
+   "last_step_max_abs_diff": 13.611328125
+  },
+  "sum_drift": {
+   "clip_max": 7311.999999999999,
+   "preserve_max": 7311.999999999999,
+   "clip_mean": 2.317805513898097,
+   "preserve_mean": 2.3152512377611285,
+   "max_abs_diff": 143.0,
+   "values_differing": 2836827,
+   "values": 6309912,
+   "mean_diff_area_weighted": -0.002554276136968444,
+   "last_step_clip_mean": 8.138842472816789,
+   "last_step_preserve_mean": 8.127585897269517,
+   "last_step_max_abs_diff": 83.875
+  },
+  "p_snow": {
+   "clip_max": 16.511230468749996,
+   "preserve_max": 16.511230468749996,
+   "clip_mean": 1.7831198158704853,
+   "preserve_mean": 1.7831198158704853,
+   "max_abs_diff": 0.0,
+   "values_differing": 0,
+   "values": 6309912,
+   "mean_diff_area_weighted": 0.0
+  },
+  "p": {
+   "clip_max": 16.511230468749996,
+   "preserve_max": 16.511230468749996,
+   "clip_mean": 1.8461758467961389,
+   "preserve_mean": 1.8461758467961389,
+   "max_abs_diff": 0.0,
+   "values_differing": 0,
+   "values": 6309912,
+   "mean_diff_area_weighted": 0.0
+  },
+  "drift_mass": {
+   "clip_max": 559.40625,
+   "preserve_max": 559.34375,
+   "clip_mean": 0.13127159067599192,
+   "preserve_mean": 0.13109006003789186,
+   "max_abs_diff": 163.29443359374997,
+   "values_differing": 2058331,
+   "values": 6309912,
+   "mean_diff_area_weighted": -0.00018153063810005208
+  },
+  "U_R": {
+   "clip_max": 110.14648437499999,
+   "preserve_max": 110.14648437499999,
+   "clip_mean": 13.707432414816651,
+   "preserve_mean": 13.707432414816651,
+   "max_abs_diff": 0.0,
+   "values_differing": 0,
+   "values": 6309912,
+   "mean_diff_area_weighted": 0.0
+  },
+  "balance_C_rh": {
+   "run": "C_rh/C_rh.nc",
+   "faces": 88872,
+   "area_km2": 970.4853086890948,
+   "steps": 71,
+   "variables": [
+    "swe",
+    "p_snow",
+    "p",
+    "drift_mass",
+    "delta_avalanche_mass",
+    "sum_drift",
+    "sum_subl",
+    "U_R",
+    "U_2m_above_srf"
+   ],
+   "domain_mean_mm": {
+    "swe_first": 0.0012847162039874567,
+    "swe_last": 134.79725613519724,
+    "swe_change": 134.79597141899325,
+    "p_snow_sum_steps_2_to_last": 126.59099151453304,
+    "p_sum_steps_2_to_last": 131.07410605176025,
+    "drift_mass_sum_steps_2_to_last": 8.13475998867749,
+    "delta_avalanche_mass_sum_steps_2_to_last": 149.39457091088207,
+    "sum_drift_last_minus_first": 8.134763836921437,
+    "sum_drift_last": 8.134763836921437,
+    "sum_subl_last_minus_first": -52.45693349255553,
+    "sum_subl_last": -52.45693349255553,
+    "residual_swe_change_minus_snowfall_and_drift": 0.07021991578270104
+   },
+   "one_hour_increase_mm": {
+    "max": 3654.6874999999995,
+    "p99_9": 153.39032031250824,
+    "face_steps_above_100": 12573,
+    "fraction_of_face_steps": 0.0020210447127811428
+   },
+   "extreme_increases": {
+    "share_of_the_increase_by_term": {
+     "p_snow": 0.02985902968099891,
+     "drift_mass": 0.10449689389430517,
+     "remainder": 0.865644076424696,
+     "remainder_in_face_steps_with_avalanche_deposit": 1.0204444432923754,
+     "face_steps_with_avalanche_deposit": 0.8965242980991013
+    },
+    "face_altitude_m": [
+     2460.5413411458335,
+     4146.2998046875,
+     6107.868977864583
+    ],
+    "faces": 4338,
+    "area_fraction": 0.02908501567599768
+   },
+   "U_R_m_s": {
+    "max": 110.14648437499999,
+    "p99": 47.09277343749999,
+    "domain_mean": 13.70561391382264
+   },
+   "U_2m_above_srf_m_s": {
+    "max": 65.97656249999999,
+    "p99": 28.15234375,
+    "domain_mean": 8.53762741461574
+   }
+  },
+  "balance_P_rh": {
+   "run": "P_rh/P_rh.nc",
+   "faces": 88872,
+   "area_km2": 970.4853086890948,
+   "steps": 71,
+   "variables": [
+    "swe",
+    "p_snow",
+    "p",
+    "drift_mass",
+    "delta_avalanche_mass",
+    "sum_drift",
+    "sum_subl",
+    "U_R",
+    "U_2m_above_srf"
+   ],
+   "domain_mean_mm": {
+    "swe_first": 0.0012847162039874567,
+    "swe_last": 134.77919170680775,
+    "swe_change": 134.77790699060375,
+    "p_snow_sum_steps_2_to_last": 126.59099151453304,
+    "p_sum_steps_2_to_last": 131.07410605176025,
+    "drift_mass_sum_steps_2_to_last": 8.123502077955418,
+    "delta_avalanche_mass_sum_steps_2_to_last": 149.3162466943072,
+    "sum_drift_last_minus_first": 8.123504253492673,
+    "sum_drift_last": 8.123504253492673,
+    "sum_subl_last_minus_first": -52.44436424648726,
+    "sum_subl_last": -52.44436424648726,
+    "residual_swe_change_minus_snowfall_and_drift": 0.06341339811530133
+   },
+   "one_hour_increase_mm": {
+    "max": 6119.484374999999,
+    "p99_9": 153.390625,
+    "face_steps_above_100": 12548,
+    "fraction_of_face_steps": 0.0020170260921003563
+   },
+   "extreme_increases": {
+    "share_of_the_increase_by_term": {
+     "p_snow": 0.029862247012222305,
+     "drift_mass": 0.10480109438263474,
+     "remainder": 0.865336658605143,
+     "remainder_in_face_steps_with_avalanche_deposit": 1.0205040433666155,
+     "face_steps_with_avalanche_deposit": 0.895680586547657
+    },
+    "face_altitude_m": [
+     2460.5413411458335,
+     4145.988932291667,
+     6107.868977864583
+    ],
+    "faces": 4345,
+    "area_fraction": 0.029055946163008425
+   },
+   "U_R_m_s": {
+    "max": 110.14648437499999,
+    "p99": 47.09277343749999,
+    "domain_mean": 13.70561391382264
+   },
+   "U_2m_above_srf_m_s": {
+    "max": 65.97656249999999,
+    "p99": 28.15234375,
+    "domain_mean": 8.537627594539712
+   }
+  }
+ }
+}
