@@ -1003,7 +1003,7 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
             if v in out:
                 out[v] = schema.with_history(out[v], step)
         prov.notes.append(f"Negative Q2 in the product: {neg['negative']} values in {neg['hours']} hours and "
-                          f"{neg['cells']} cells (minimum {neg['min']:.4g} kg/kg), {what}; huss, hurs and tdps "
+                          f"{neg['cells']} cells (minimum {neg['min']:.4g} kg/kg), {what}; huss and hurs "
                           "derived from the treated Q2")
     elif neg and neg.get("negative"):
         prov.notes.append(f"Negative Q2 in the product: {neg['negative']} values (minimum {neg['min']:.4g} kg/kg), "

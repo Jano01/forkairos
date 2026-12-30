@@ -364,10 +364,27 @@ modificarlos:
         la cara recibe una humedad respecto del hielo, y FSM y PBSM3D la toman como si fuera respecto
         del agua: les llega más vapor que el del producto (un 10,5~\% más a $-10$~°C, un 22~\% a
         $-20$~°C). Sin la conversión ocurre lo contrario: FSM y PBSM3D reciben aproximadamente el vapor
-        del producto, y la interpolación y la onda larga de \code{Sicart\_ilwr}, menos. Como ninguna
-        base sirve para todos los módulos de CHM, \textbf{la predeterminada sigue siendo
-        \code{"water"}} y elegir es decisión del usuario [T].
+        del producto, y la interpolación y la onda larga de \code{Sicart\_ilwr}, menos. Ninguna
+        base sirve para todos los módulos de CHM. Por decisión del usuario (30-dic-2026),
+        \textbf{la predeterminada es \code{"water"}} y \code{"meteoio"} es experimental: hay que
+        elegirla explícitamente. La inconsistencia entre módulos es de CHM, no del forzante, y
+        está descrita aparte para el equipo de CHM
+        (\code{docs/desarrollo/CHM_humedad_convenciones.md}).
 \end{itemize}
+
+\textbf{\code{clip} frente a \code{preserve} en una corrida de CHM.} Mismo caso de El Yeso
+(17--19 de junio de 2020, 88\,872 caras) y misma configuración; solo cambia el forzante. Con
+\code{preserve}, 2572 valores del forzante superan 100~\%, con un máximo de 134,7~\%. Resultados:
+\begin{itemize}
+  \item \textbf{Humedad en las caras:} ninguna pasa de 100~\%. Llegan a 100~\% el 8,0~\% de las
+        caras-hora con \code{clip} y el 8,6~\% con \code{preserve}.
+  \item \textbf{Balance medio del dominio:} SWE de 134,81 y 134,79~mm, sublimación de $-52{,}47$
+        y $-52{,}45$~mm, y transporte por viento de 8,14 y 8,12~mm. Difieren en menos de 0,02~\%.
+  \item \textbf{Diferencias locales:} el SWE difiere hasta 2,1~m en algunas caras, donde las
+        avalanchas redistribuyen la nieve.
+\end{itemize}
+En CHM 1.5.4 la sobresaturación se pierde en las caras con cualquiera de las dos políticas
+(\code{verification/results/chm_humidity_preserve.json}).
 
 \subsubsection*{Humedad negativa o casi nula (\code{Q2} de WRF-SAAG)}
 \label{sec:q2neg}
@@ -379,16 +396,15 @@ independiente de la de sobresaturación:
 \begin{description}
   \item[\code{error}] (predeterminada) Nada cambia; la validación rechaza la \code{huss} y la
         \code{hurs} negativas.
-  \item[\code{clip\_zero}] \code{Q2} negativo pasa a 0: humedad nula. El punto de rocío de aire sin
-        vapor no está definido; el que se deriva (desde el mínimo de 0,001~\% de la fórmula) no tiene
-        sentido físico y queda bajo 173~K con aire frío, y entonces la validación lo rechaza.
+  \item[\code{clip\_zero}] \code{Q2} negativo pasa a 0: humedad nula. Se mantiene como
+        alternativa, pero se aleja más de los vecinos que la interpolación.
   \item[\code{interpolate}] Interpolación lineal en el tiempo, celda por celda, solo en rachas de a
         lo más \code{max\_gap\_h} horas (3 por omisión) con un valor válido justo antes y justo
         después. Si hay una racha más larga o en el borde del período, se detiene sin cambiar nada y
         dice qué haría falta.
 \end{description}
-El tratamiento se aplica a \code{Q2} antes de derivar \code{huss}, \code{hurs} y \code{tdps}, así que
-las tres quedan consistentes. La caché conserva los valores del producto, y cada cambio queda en la
+El tratamiento se aplica a \code{Q2} antes de derivar \code{huss} y \code{hurs}, así que ambas
+quedan consistentes. La caché conserva los valores del producto, y cada cambio queda en la
 historia de las variables (\code{humidity_negative}) y en la procedencia
 (\code{config.negative_humidity}: valores, celdas, horas, antes y después). En la línea de comandos:
 \code{--negative-humidity}, \code{--max-gap-h}; en Python, \code{wrf_saag.fetch(...,
@@ -400,11 +416,26 @@ tratamiento), la diferencia mediana de \code{Q2} es 1,63~g/kg con \code{clip\_ze
 \code{interpolate} (rachas de hasta 3~h, 40 de los 55 valores). En las rachas de 4 y 7~h ninguno de
 los dos se acerca (unos 2~g/kg con ambos).
 
-\textbf{Aire casi sin vapor.} Además, el producto trae \code{Q2} positivo pero casi nulo (188 valores
-$\le 10^{-7}$~kg/kg, 4 exactamente 0). En 12 de ellos, con $-25$ a $-12$~°C, el punto de rocío
-derivado queda bajo 173~K, el mínimo que acepta la validación. Por eso Juncal, Maipo en San
-Alfonso, Olivares y la malla de El Yeso siguen sin poder prepararse para junio de 2020 con cualquiera
-de las políticas. Cómo tratarlo es decisión del usuario [T]; CHM no usa el punto de rocío.
+\textbf{Aire casi sin vapor.} Además, el producto trae \code{Q2} positivo pero casi nulo: 188
+valores $\le 10^{-7}$~kg/kg, de los cuales 4 son exactamente 0. En 12 de ellos, entre $-25$ y
+$-12$~°C, el punto de rocío derivado quedaría bajo 173~K. Donde \code{Q2} es 0, el punto de rocío no
+está definido.
+
+\textbf{Decisión del usuario (30-dic-2026):}
+\begin{itemize}
+  \item \code{error} sigue siendo la predeterminada.
+  \item Para sus forzantes de WRF-SAAG: \code{interpolate} con un máximo de 3~h para \code{Q2}
+        negativo, \code{preserve} para la sobresaturación y agua líquida como base.
+  \item Los resultados de WRF-SAAG \textbf{no traen \code{tdps}}, porque CHM no lo usa.
+  \item Un \code{Q2} positivo nunca se cambia, por pequeño que sea, y el 0 se conserva. No hay
+        umbrales artificiales.
+  \item El punto de rocío sigue disponible para otros usos con la función
+        \code{dewpoint\_\allowbreak from\_\allowbreak relative\_\allowbreak humidity} de \code{forkairos.units}. Da NaN donde \code{hurs} es 0 y,
+        con aire muy seco, valores muy bajos (bajo 173~K) que son matemáticamente correctos pero no
+        tienen uso práctico.
+\end{itemize}
+Con estas decisiones se prepararon los nueve dominios de junio de 2020
+(\S\ref{sec:junio2020}).
 
 \subsubsection*{De WRF-SAAG a CHM, paso a paso}
 En la aplicación:
@@ -412,24 +443,31 @@ En la aplicación:
   \item Proveedor \emph{WRF-SAAG}; cuenca con margen suficiente para cubrir toda la malla de CHM;
         período y variables (\code{tas}, \code{hurs}, \code{pr}, \code{uas}, \code{vas},
         \code{rsds}, \code{rlds}, \code{ps}).
-  \item En \emph{Descargas}, \emph{Humedad relativa sobre la saturación}: \emph{Limitar} (o dejar
-        \emph{Rechazar} y cambiarla solo si la descarga se detiene por la humedad). Revisar el tráfico
-        estimado y descargar.
-  \item Cargar el resultado. En \emph{Análisis}, \emph{Exportar a CHM}: gradiente constante (WRF-SAAG
-        no trae niveles), grilla \emph{Otra} con el paso en grados (0,04° en El Yeso), la política de
-        humedad (viene marcada la de la descarga) y, para la dirección indefinida,
-        \emph{Usar la última dirección definida}. \emph{Escribir forzante CHM}.
+  \item En \emph{Descargas}, en \emph{Humedad negativa (Q2 < 0)}, elegir \emph{Interpolar en el
+        tiempo los vacíos cortos} y dejar el vacío máximo en 3~horas. En \emph{Humedad relativa
+        sobre la saturación}, elegir \emph{Conservar}. También se puede dejar \emph{Rechazar} en ambas
+        y cambiarlas solo si la descarga se detiene. Revisar el tráfico estimado y descargar.
+  \item Cargar el resultado. En \emph{Análisis}, \emph{Exportar a CHM}:
+        \begin{itemize}
+          \item gradiente constante, porque WRF-SAAG no trae niveles;
+          \item grilla \emph{Otra}, con el paso en grados (0,04° en El Yeso);
+          \item la política de humedad, que viene marcada la de la descarga;
+          \item base de la humedad \emph{Respecto del agua líquida};
+          \item para la dirección indefinida, \emph{Usar la última dirección definida}.
+        \end{itemize}
+        Luego, \emph{Escribir forzante CHM}.
 \end{enumerate}
 En Python, lo mismo:
 \begin{lstlisting}[language=Python]
 from forkairos import regrid
 from forkairos.writers import chm
 f = wrf_saag.fetch(dom, "2020-06-17", "2020-06-19",
-                   ["tas", "hurs", "pr", "uas", "vas", "rsds", "rlds", "ps"])
-write_intermediate(f.ds, "wrf_nativo.nc", f.provenance, humidity="clip")   # valores del producto
+                   ["tas", "hurs", "pr", "uas", "vas", "rsds", "rlds", "ps"],
+                   negative_humidity="interpolate", max_gap_h=3)
+write_intermediate(f.ds, "wrf_nativo.nc", f.provenance, humidity="preserve")
 ds = regrid.regrid(f.ds, regrid.LatLonGrid(0.04, 0.5, "0.04°"))
-chm.write(ds, "forcing_chm.nc", f.provenance, lapse_rate=0.0065,
-          humidity="clip", undefined_direction="persist")
+chm.write(ds, "forcing_chm.nc", f.provenance, lapse_rate=0.0065, humidity="preserve",
+          undefined_direction="persist", rh_basis="water")
 \end{lstlisting}
 La función \code{forkairos.app.core.export_chm} hace lo mismo a partir de un resultado de la
 aplicación.
@@ -543,10 +581,68 @@ PYTHONPATH=forkairos/src python3 -m forkairos.cli fetch ...
 wrf_saag.fetch(..., workers=4, cache_dir=...);   wrf_saag.prefetch(dominios, ...)
 \end{lstlisting}
 
-\paragraph{Con Slurm.} \code{examples/slurm_wrf_saag.sh} es un ejemplo completo: baja la ventana de
-todas las cuencas y luego prepara cada una desde la caché. Un solo trabajo de descarga a la vez,
-con \code{--workers 4} (8 si es la única descarga desde el clúster); si Slurm lo detiene por
-tiempo, se vuelve a enviar y continúa. Con cron basta llamar a los mismos comandos.
+\paragraph{Con Slurm.} \code{examples/slurm_wrf_saag.sh} es un ejemplo completo:
+\begin{enumerate}
+  \item baja una vez la ventana de todas las cuencas;
+  \item verifica la integridad y la cobertura de la caché y escribe un manifiesto MD5;
+  \item prepara cada cuenca desde la caché y escribe su forzante de CHM.
+\end{enumerate}
+Una cuenca que falla no detiene a las demás. Corre un solo trabajo de descarga a la vez, con
+\code{WORKERS=4} (8 si es la única descarga desde el clúster). Quince minutos antes del límite de
+tiempo se reencola solo y continúa donde iba. Los avisos por correo los da Slurm. Con cron basta
+llamar a los mismos comandos.
+\begin{lstlisting}
+mkdir -p logs
+START=2020-04-01 END=2021-03-31 WORKERS=8 MAX_MB=170000 \
+  sbatch --mail-type=BEGIN,END,FAIL,REQUEUE --mail-user=<correo> examples/slurm_wrf_saag.sh
+squeue -u $USER                 # estado;  tail -f logs/forkairos_wrf_<id>.out
+\end{lstlisting}
+Una cuenca sola desde la línea de comandos, con el tratamiento de humedad explícito:
+\begin{lstlisting}
+forkairos fetch wrf_saag --basin cuenca.gpkg --start 2020-06-01 --end 2020-06-30 \
+    --work-dir x/trabajo --humidity preserve --negative-humidity interpolate --max-gap-h 3 \
+    --workers 4 --max-mb 0          # 0: solo desde la caché, sin descargar
+\end{lstlisting}
+
+\paragraph{Junio de 2020 en el NLHPC: los nueve dominios.}
+\label{sec:junio2020}
+Las ocho cuencas CAMELS-CL y la caja de la malla de CHM de El Yeso se prepararon desde la caché
+compartida, sin tráfico nuevo, con el tratamiento elegido por el usuario
+(\code{verification/results/wrf_domains_2020-06.json}). Hay tres capas, separadas:
+\begin{itemize}
+  \item \textbf{Caché} (\code{~/forkairos_cache/.cache_wrf_saag}, 616~MB): los valores del
+        producto. Ningún tratamiento la cambia.
+  \item \textbf{Formato intermedio} (\code{~/forkairos_cuencas/<dominio>/trabajo/jobs/}): grilla
+        nativa, con el tratamiento y la procedencia.
+  \item \textbf{Forzante de CHM} (\code{~/forkairos_cuencas/<dominio>/chm/2020-06/forcing_chm.nc}):
+        a 0,04°, listo para CHM.
+\end{itemize}
+Todos cubren 720 horas, del 1 de junio a la 01:00 al 1 de julio a las 00:00, con 12 variables en el
+intermedio y 10 en el forzante, sin NaN.
+\begin{center}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+dominio & celdas & intermedio & forzante & Q2 interpolados & \code{hurs} > 100~\% & máximo \\
+\midrule
+La Laguna            & 225 & 6,0~MB  & 7,3~MB  & 0 & 5868  & 164~\% \\
+Estero Derecho       & 210 & 5,6~MB  & 6,8~MB  & 0 & 3009  & 156~\% \\
+Juncal               & 192 & 5,4~MB  & 6,5~MB  & 6 & 5628  & 159~\% \\
+Maipo en San Alfonso & 588 & 14,7~MB & 19,7~MB & 1 & 20452 & 162~\% \\
+Olivares             & 234 & 6,5~MB  & 7,9~MB  & 3 & 6192  & 162~\% \\
+Maule en Los Baños   & 360 & 9,5~MB  & 12,8~MB & 0 & 23535 & 140~\% \\
+Longaví              & 180 & 5,2~MB  & 6,5~MB  & 0 & 21921 & 123~\% \\
+Renegado             & 117 & 3,7~MB  & 3,8~MB  & 0 & 15776 & 127~\% \\
+El Yeso (malla CHM)  & 832 & 20,3~MB & 28,2~MB & 5 & 27431 & 162~\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+Otros detalles:
+\begin{itemize}
+  \item En El Yeso se conserva un \code{Q2} exactamente 0.
+  \item Hay entre 0 y 12 direcciones de viento indefinidas (calmas) por dominio. Se completan con
+        la última dirección definida, y queda registrado.
+\end{itemize}
 
 % ======================================================================
 \section{Revisar lo que se obtuvo}
@@ -592,15 +688,18 @@ Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectad
     \begin{itemize}
       \item el tráfico es alto y depende de un solo servidor (NCAR GDEX por HTTPS);
       \item no tiene niveles de presión;
-      \item su humedad puede quedar sobresaturada en horas frías y altas (hasta 144~\% en El Yeso,
-            en junio de 2020). Por omisión se rechaza; con la política \code{clip} se limita a
-            100~\% al preparar el forzante; con \code{preserve} se conserva y CHM la limita en
-            cada cara (\S\ref{sec:humedad}, \S\ref{sec:chm_rh}). Queda registrado;
-      \item su \code{Q2} puede ser negativo (junio de 2020: 55 valores en 27 horas y 32 celdas de la
-            ventana de las cuencas, hasta $-0{,}00137$~kg/kg). La validación lo rechaza con cualquier
-            política de humedad, y la cuenca no se prepara para ese período (pasó con Juncal, Maipo
-            en San Alfonso, Olivares y la malla de El Yeso). Los datos quedan en la caché; cómo
-            tratarlos no está decidido [T]; ver \S\ref{sec:q2neg};
+      \item su humedad puede quedar sobresaturada en horas frías y altas: hasta 164~\% en junio
+            de 2020. Por omisión se rechaza. Con \code{clip} se limita a 100~\% al preparar el
+            forzante. Con \code{preserve} se conserva, y CHM la limita en cada cara
+            (\S\ref{sec:humedad}, \S\ref{sec:chm_rh}). Todo queda registrado;
+      \item su \code{Q2} puede ser negativo: en junio de 2020, 55 valores en la ventana de las
+            cuencas. Por omisión se rechaza. Con \code{interpolate} se rellenan rachas de hasta 3~h y
+            con \code{clip\_zero} se llevan a 0. La caché conserva el producto
+            (\S\ref{sec:q2neg});
+      \item los resultados de WRF-SAAG no traen punto de rocío, que no está definido donde
+            \code{Q2} es 0;
+      \item en CHM 1.5.4, la humedad sobre agua y la de MeteoIO no coinciden bajo 0~°C. Es una
+            inconsistencia entre módulos de CHM, no del forzante (\S\ref{sec:chm_rh});
       \item no hay escalamiento al DEM, así que no hay MuSA;
       \item el remuestreo solo va a grillas lat-lon.
     \end{itemize}

@@ -968,7 +968,7 @@ NEGATIVE_HUMIDITY_OPTIONS = {
 }
 RH_BASIS_OPTIONS = {
     "water": "Respecto del agua líquida, como forkairos (predeterminado)",
-    "meteoio": "Convertida a la saturación de MeteoIO (hielo bajo 0 °C): CHM recupera la presión de vapor",
+    "meteoio": "Experimental: convertida a la saturación de MeteoIO (hielo bajo 0 °C); FSM y PBSM3D reciben más vapor",
 }
 DIRECTION_OPTIONS = {
     "error": "Rechazar (predeterminado)",

@@ -355,17 +355,26 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
   - No hay niveles de presión (solo se leen archivos 2D).
   - **`Q2` negativo (hallazgo de uso, 30-dic-2026).** En junio de 2020, en la ventana de las 8
     cuencas y El Yeso: 55 valores en 27 horas y 32 celdas, hasta −0,00137 kg/kg
-    (`verification/results/wrf_archive_2020-06.json`). La validación rechaza `huss`, `hurs` y
-    `tdps` resultantes con cualquier política de humedad: Juncal, Maipo en San Alfonso, Olivares
-    y la malla de El Yeso no se pudieron preparar para ese mes.
-    Verificado con dos archivos originales completos leídos con netCDF4: el valor está en el
-    producto [C]. Políticas disponibles (pedido del usuario, 30-dic-2026), independientes de la
-    sobresaturación: `error` (omisión), `clip_zero`, `interpolate` (lineal en el tiempo, rachas de
-    hasta `max_gap_h`, 3 h por omisión [P]). Contra los vecinos, `interpolate` queda más cerca
-    (mediana 0,45 g/kg contra 1,63 g/kg con `clip_zero`). Pero el producto también trae `Q2` casi
-    nulo (188 valores ≤ 1e-7 kg/kg) y 12 dan un punto de rocío bajo 173 K: con cualquier política
-    los cuatro dominios siguen rechazados. Tratamiento no elegido [T]: decisión del usuario
-    (`verification/README.md`, caso `q2_negative`).
+    (`verification/results/wrf_archive_2020-06.json`). Verificado con dos archivos originales
+    completos leídos con netCDF4: el valor está en el producto [C]. Políticas, independientes de la
+    sobresaturación: `error` (omisión), `clip_zero` e `interpolate` (lineal en el tiempo, rachas de
+    hasta `max_gap_h`). Contra los vecinos, `interpolate` queda más cerca (mediana 0,45 g/kg
+    contra 1,63 g/kg con `clip_zero`; caso `q2_negative`).
+    **Decisión del usuario (30-dic-2026):**
+    - `error` sigue siendo la omisión;
+    - para sus forzantes de WRF-SAAG, `interpolate` con un máximo de 3 h y solo entre valores
+      válidos;
+    - una racha más larga o en el borde del período se rechaza: no se extrapola;
+    - la caché conserva los valores del producto y la procedencia registra cada cambio.
+  - **`Q2` nulo o casi nulo (30-dic-2026).** El producto trae 188 valores ≤ 1e-7 kg/kg (4
+    exactamente 0); en 12, el punto de rocío queda bajo 173 K, y donde `Q2` = 0 no está definido.
+    **Decisión del usuario (opción C):**
+    - los resultados de WRF-SAAG no traen `tdps`, que CHM no usa;
+    - un `Q2` positivo nunca se cambia por pequeño que sea, y el 0 se conserva;
+    - `units.dewpoint_from_relative_humidity` sigue disponible y da NaN donde `hurs` ≤ 0;
+    - sin umbrales artificiales.
+    Con eso, los nueve dominios de junio de 2020 quedaron preparados (caso `wrf_domains`,
+    `verification/results/wrf_domains_2020-06.json`).
   - **Humedad sobresaturada (hallazgo de uso, 29-dic-2026).** En la extensión de la malla de CHM
     de El Yeso, del 17 al 19 de junio de 2020, `hurs` sobre agua líquida llega a 144 % en la
     grilla nativa: 689 de 51 840 valores sobre 105 % y 4089 sobre 100 %, entre 1294 y 5129 m.
@@ -385,9 +394,13 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
     a 10–100 % en cada cara después de interpolar la presión de vapor (`rh_from_obs`), y su
     saturación de MeteoIO es sobre hielo bajo 0 °C, mientras forkairos escribe `rh` sobre agua
     líquida [C: código de CHM 1.5.4, eec931d, y la función compilada de MeteoIO 2.8.0]. FSM y
-    PBSM3D usan la saturación sobre agua: ninguna base sirve para todos los módulos. Conversión
-    opcional `chm.write(rh_basis="meteoio")`, desactivada por omisión. Su efecto en una corrida:
-    `verification/README.md`, caso `chm_humidity_preserve`.
+    PBSM3D usan la saturación sobre agua: ninguna base sirve para todos los módulos.
+    **Decisión del usuario (30-dic-2026):** agua líquida por omisión; `rh_basis="meteoio"`
+    experimental, elegida explícitamente; `error`, `clip` y `preserve` se mantienen. La
+    inconsistencia de CHM está descrita aparte, para el equipo de CHM
+    (`CHM_humedad_convenciones.md`). En el caso W, `preserve` contra `clip` cambia el balance del
+    dominio en menos de 0,02 %, porque CHM limita `rh` a 100 % en las caras (caso
+    `chm_humidity_preserve`).
 - **CR2MET:**
   - La ventana del día no está documentada [T] (ver §1); no se aplica ningún desfase.
   - Sus temperaturas diarias no se convierten a `tas` horaria.
@@ -431,3 +444,38 @@ NLHPC. Sin dependencias de MPI, Slurm ni Dask: no hicieron falta (la biblioteca 
   corridas y con la versión anterior; sin bloqueos huérfanos tras SIGTERM.
 - **Pendiente [T].** Varios trabajos simultáneos (no recomendado: el límite es por dirección),
   descargas multianuales (no autorizadas todavía), y días alejados del período medido.
+
+## 12. Consolidación de la humedad y archivo de WRF-SAAG (30-dic-2026)
+
+Las decisiones de la etapa, según de dónde viene cada problema:
+
+| Origen | Hallazgo | Tratamiento en forkairos |
+|---|---|---|
+| **Producto original** (WRF-SAAG) | `Q2` negativo (55 valores en junio de 2020) | política `error` / `clip_zero` / `interpolate` (≤ 3 h); la caché no se toca |
+| | `Q2` nulo o casi nulo | se conserva; sin `tdps` en los resultados de WRF-SAAG |
+| | `hurs` sobresaturada (hasta 164 %) | política `error` / `clip` / `preserve` |
+| **Calidad de datos** (decisión de uso) | qué tratamiento aplicar | elegido por el usuario y registrado en la procedencia (`config`, historia de cada variable, notas) |
+| **Modelo consumidor** (CHM 1.5.4) | saturación de MeteoIO sobre hielo en la interpolación y `Sicart_ilwr`, sobre agua en FSM y PBSM3D; `rh` limitada a 10–100 % en las caras | `rh_basis` en el exportador (`water` por omisión, `meteoio` experimental); CHM no se modifica (`CHM_humedad_convenciones.md`) |
+| | sin bottleneck en NLHPC: el `ffill` de xarray fallaba al exportar | relleno propio en numpy, con el mismo resultado (falla de forkairos, corregida) |
+
+**Junio de 2020, los nueve dominios** (caso `wrf_domains`) [C]. Tres capas, separadas:
+1. **Caché** (`~/forkairos_cache/.cache_wrf_saag`, 616 MB): los valores del producto. Son 722
+   archivos de la ventana común (184 MB, manifiesto MD5), más los recortes de cada dominio
+   hechos desde ellos. Ningún tratamiento la cambia.
+2. **Formato intermedio** (`~/forkairos_cuencas/<dominio>/trabajo/jobs/<...>/result.nc` + `.json`):
+   grilla Lambert nativa, 12 variables, 720 horas (2020-06-01 01:00 a 07-01 00:00), con el
+   tratamiento y su procedencia. Ocupa entre 3,7 y 20,3 MB por dominio.
+3. **Forzante de CHM** (`~/forkairos_cuencas/<dominio>/chm/2020-06/forcing_chm.nc`): 0,04°,
+   10 variables de CHM, sin NaN. Ocupa entre 3,8 y 28,2 MB.
+
+**Año hidrológico 2020–2021 (preparado, no lanzado).** `~/forkairos_cuencas/descarga_periodo.sh`:
+- un solo trabajo y 8 solicitudes; se niega a partir si hay otra descarga;
+- descarga solo lo que falta en la caché (junio ya está);
+- se reencola 15 min antes del límite (hasta 3 veces) y continúa donde iba;
+- verifica integridad y cobertura y escribe un manifiesto MD5;
+- prepara y exporta los nueve dominios, y un dominio que falla no detiene a los demás;
+- los avisos por correo los da Slurm (`--mail-type`), en la línea de envío.
+
+Estimación desde junio: unas 8040 horas nuevas y unos 137 GB de tráfico efectivo (la estimación
+conservadora del adaptador da ~160 GB; tope 170 GB), unas 7,6 h a 5 MB/s. En disco quedarían
+~7,5 GB de caché y ~2 GB de resultados y forzantes, frente a una cuota de 2 TB.

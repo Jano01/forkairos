@@ -25,8 +25,9 @@ f = wrf_saag.fetch(dom, "2020-07-04", "2020-07-04",
 io.write_intermediate(f.ds, "wrf_nativo.nc", f.provenance)   # grilla Lambert
 comun = regrid.regrid(f.ds, "cr2met")                         # grilla CR2MET
 
-ds, prov = cr2met.fetch(dom, "2021-12-01", "2022-01-31", "v2.5_best", ["pr", "txn"])
-cr2met.write(ds, "cr2met_yeso.nc", prov)                      # diario, tal cual
+ds, prov = cr2met.fetch(dom, "2021-12-01", "2022-01-31", "v2.5_best",
+                        ["pr", "txn"])
+cr2met.write(ds, "cr2met_yeso.nc", prov)        # diario, tal cual
 \end{verbatim}
 
 \begin{verbatim}
@@ -55,6 +56,91 @@ En la aplicación:
   \item no se ofrece como forzante de CHM o MuSA, porque por sí solo no es un forzante completo.
   \end{itemize}
 \end{itemize}
+
+\section{Operación en el NLHPC}
+
+Las descargas grandes de WRF-SAAG corren como un solo trabajo de Slurm con 8 solicitudes, porque
+GDEX admite 10 por usuario. Bajan una vez la ventana común a todos los dominios en la caché
+compartida (\code{FORKAIROS\_CACHE}) y preparan cada dominio desde ella con \code{--max-mb 0}, sin
+tráfico. Las tres vías hacen lo mismo:
+\begin{itemize}
+\item \textbf{Aplicación}: en \emph{Descargas}, \emph{Humedad negativa} = \emph{Interpolar} (3~h)
+  y \emph{Humedad sobre la saturación} = \emph{Conservar}; en \emph{Exportar a CHM}, grilla de
+  0,04°, base \emph{Respecto del agua líquida} y \emph{Usar la última dirección definida}.
+\item \textbf{Python}:
+\begin{verbatim}
+f = wrf_saag.fetch(dom, "2020-06-01", "2020-06-30",
+                   negative_humidity="interpolate", max_gap_h=3,
+                   workers=8, max_mb=0)
+core.export_chm(resultado, "constant", 0.0065, grid=0.04,
+                humidity="preserve", undefined_direction="persist",
+                rh_basis="water")
+\end{verbatim}
+\item \textbf{Línea de comandos}:
+\begin{verbatim}
+python3 -m forkairos.cli prefetch-wrf --basin=a.gpkg --basin=b.gpkg ... \
+    --start 2020-04-01 --end 2021-03-31 --workers 8 --max-mb 170000
+python3 -m forkairos.cli fetch wrf_saag --basin a.gpkg \
+    --start 2020-04-01 --end 2021-03-31 --work-dir a/trabajo \
+    --humidity preserve \
+    --negative-humidity interpolate --max-gap-h 3 --workers 8 --max-mb 0
+\end{verbatim}
+\end{itemize}
+\code{examples/slurm\_wrf\_saag.sh} encadena esas llamadas:
+\begin{enumerate}
+\item descarga la ventana común;
+\item verifica la caché (\code{verification/wrf\_archive\_check.py}, con un manifiesto MD5);
+\item prepara cada dominio y escribe su forzante de CHM.
+\end{enumerate}
+Quince minutos antes del límite de tiempo se reencola solo y continúa donde iba. Un dominio que
+falla no detiene a los demás.
+
+\section{Humedad: origen de cada problema y tratamiento}
+\label{sec:v03_humedad}
+
+\begin{itemize}
+\item \textbf{Problemas del producto} (WRF-SAAG, comprobados con archivos originales leídos con
+  netCDF4) \mC:
+  \begin{itemize}
+  \item \code{Q2} negativo: 55 valores en junio de 2020, en rachas de 1 a 7~h;
+  \item \code{Q2} nulo o casi nulo: 188 valores $\le 10^{-7}$~kg/kg, de los cuales 4 son 0;
+  \item sobresaturación respecto de \code{T2}: \code{hurs} hasta 164~\%.
+  \end{itemize}
+\item \textbf{Tratamientos de calidad de datos}, elegidos por el usuario. Se aplican a la copia
+  que se prepara: la caché conserva el producto, y la procedencia registra cada cambio.
+  \begin{itemize}
+  \item \textbf{\code{Q2} negativo}: \code{error} (omisión), \code{clip\_zero} o \code{interpolate}.
+    Esta última es lineal en el tiempo, en rachas de hasta \code{max\_gap\_h} horas (3) con valores
+    válidos antes y después; una racha más larga o en el borde se rechaza, sin extrapolar. Contra
+    las celdas vecinas, \code{interpolate} se aleja 0,45~g/kg de mediana y \code{clip\_zero},
+    1,63~g/kg.
+  \item \textbf{Sobresaturación}: \code{error}, \code{clip} o \code{preserve}.
+  \item \textbf{Aire casi sin vapor}: ningún \code{Q2} positivo se cambia. Los resultados de
+    WRF-SAAG no traen \code{tdps}: CHM no lo usa, y donde \code{Q2} es 0 no está definido.
+    \code{units.dewpoint\_from\_relative\_humidity} da NaN donde \code{hurs} $\le 0$.
+  \end{itemize}
+\item \textbf{Incompatibilidades del modelo consumidor} (CHM 1.5.4), sin modificar CHM ni MeteoIO
+  \mC:
+  \begin{itemize}
+  \item \code{rh\_from\_obs} limita \code{rh} a 10--100~\% en cada cara;
+  \item la interpolación y \code{Sicart\_ilwr} usan la saturación de MeteoIO, que es sobre hielo
+    bajo 0~°C; FSM y PBSM3D usan la saturación sobre agua.
+  \end{itemize}
+  \fk{} escribe \code{rh} sobre agua por omisión. \code{rh\_basis="meteoio"} es experimental y
+  hay que elegirlo explícitamente. La nota para el equipo de CHM está en
+  \code{docs/desarrollo/CHM\_humedad\_convenciones.md}.
+\end{itemize}
+En el caso W, \code{preserve} frente a \code{clip} da en el dominio:
+\begin{itemize}
+\item SWE de 134,79 contra 134,81~mm;
+\item sublimación de $-52{,}45$ contra $-52{,}47$~mm.
+\end{itemize}
+La diferencia es menor al 0,02~\%, porque la sobresaturación se pierde en las caras.
+
+\textbf{Junio de 2020.} Con \code{interpolate} (3~h), \code{preserve} y agua como base, los nueve
+dominios quedaron preparados y exportados a CHM: 720~horas, sin NaN en los forzantes, y entre 0 y
+6 valores interpolados por dominio
+(\code{verification/results/wrf\_domains\_2020-06.json}).
 
 \section{Remuestreo de una grilla proyectada}
 
@@ -96,7 +182,8 @@ remuestreada a 0,04°.
 \begin{itemize}
 \item El forzante se preparó solo por la vía de la aplicación (descarga y exportación a CHM). Con la
   política de humedad \code{error} la descarga se detiene, porque la humedad del producto llega a
-  144~\%; con \code{clip}, 2572 de 43\,200 valores del forzante se limitaron a 100~\%, registrados.
+  144~\%; con \code{clip}, 2572 de 43\,200 valores del forzante se limitaron a 100~\%, registrados
+  (con \code{preserve}, ver \S\ref{sec:v03_humedad}).
 \item Contra los archivos crudos de WRF-SAAG, la precipitación del forzante coincide en cantidad
   (103~mm) y en hora (correlación 0,9999 sin desfase), el viento no se amplifica y \fk{} no agregó
   ninguna corrección.
@@ -143,14 +230,14 @@ calidad del producto.
 \begin{itemize}
 \item No hay escalado al DEM desde una grilla proyectada (por ejemplo, WRF-SAAG a MuSA), y el
   remuestreo solo va a grillas lat-lon regulares.
-\item La humedad de WRF-SAAG puede quedar sobresaturada en horas frías y altas (hasta 144~\% en
-  El Yeso, 17--19 de junio de 2020): viene de \code{Q2} del producto. Por omisión (política
-  \code{error}) la validación rechaza el archivo. Con la política \code{clip}, elegida por el
-  usuario en la API o en la aplicación, el resultado descargado guarda los valores del producto y el
-  forzante preparado limita \code{hurs} a 100~\%, con \code{tdps} y \code{huss} recalculados en esos
-  valores (\code{tdps} = \code{tas}; \code{huss} de saturación a \code{tas} y \code{ps}) y todo
-  registrado (\code{forkairos.humidity}). Es un límite, no un método físico: el vapor sobre la
-  saturación se descarta.
+\item La humedad de WRF-SAAG trae valores negativos, nulos y sobresaturados que vienen del
+  producto. Por omisión, la validación los rechaza. Los tratamientos elegidos por el usuario están
+  en \S\ref{sec:v03_humedad}. \code{clip} y \code{clip\_zero} son límites, no métodos físicos.
+  \code{interpolate} solo cubre rachas cortas.
+\item En CHM 1.5.4 ninguna base de \code{rh} sirve para todos los módulos bajo 0~°C. El efecto de
+  elegir la base de MeteoIO no se corrió \mT.
+\item \fk{} no necesita bottleneck. El relleno de las direcciones indefinidas usa numpy, porque
+  el de xarray falló en el NLHPC.
 \item El tráfico de WRF-SAAG depende de los bloques del archivo: unos 0,4~GB por día con las
   variables que necesita CHM, sin importar el tamaño de la cuenca.
 \item CR2MET es una referencia diaria aparte: no entra al formato horario.

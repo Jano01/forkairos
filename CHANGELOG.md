@@ -1,5 +1,42 @@
 # Changelog
 
+## Humidity consolidation; June 2020 domains prepared — 2026-12-30 (branch `v0.3`, not tagged)
+
+Decisions of the user, 30-dic-2026: `error` stays the default of both humidity policies; for the
+user's WRF-SAAG forcings, negative `Q2` `interpolate` (at most 3 h), supersaturation `preserve`,
+`rh` over liquid water; `rh_basis="meteoio"` experimental.
+
+### Changed
+
+- WRF-SAAG results no longer carry `tdps` (CHM does not use it; there is no dew point where `Q2`
+  is 0). Positive `Q2` is never changed however small; 0 is kept.
+- `units.dewpoint_from_relative_humidity` returns NaN where `rh` <= 0 instead of the value at
+  0.001 %.
+- The app labels `rh_basis="meteoio"` as experimental.
+- `examples/slurm_wrf_saag.sh`: requeues itself before the time limit, checks the cache (MD5
+  manifest), prepares each basin with an explicit humidity treatment, writes its CHM forcing, and
+  goes on when one basin fails.
+
+### Fixed
+
+- The CHM export with `undefined_direction="persist"` (and the cloud fraction of the scaling)
+  needed bottleneck through xarray's `ffill`, which forkairos does not require; it failed on NLHPC.
+  `units.fill_forward_backward` does the same in numpy.
+
+### Verified
+
+- The nine June 2020 domains (8 CAMELS-CL basins and the El Yeso mesh), from the NLHPC cache with
+  no traffic: all prepared and exported to CHM, 720 hours, no NaN in the forcings; 0-6 negative
+  `Q2` interpolated per domain (`verification/results/wrf_domains_2020-06.json`).
+- CHM 1.5.4, case W, `clip` against `preserve`: the face `rh` never exceeds 100 %; domain SWE
+  134.81 and 134.79 mm, sublimation -52.47 and -52.45 mm (`verification/results/chm_humidity_preserve.json`).
+
+### Documentation
+
+- `docs/desarrollo/CHM_humedad_convenciones.md`: the saturation bases of CHM's modules, for the CHM
+  team. Guide and manual: decisions by origin (product, data-quality treatment, consumer model),
+  NLHPC examples from the app, Python and the command line.
+
 ## Negative humidity policies; `rh` basis for CHM — 2026-12-30 (branch `v0.3`, not tagged)
 
 ### Added

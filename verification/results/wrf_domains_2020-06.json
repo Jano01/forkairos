@@ -1,0 +1,703 @@
+{
+ "case": "wrf_domains",
+ "jobs": [
+  19895212,
+  19895483
+ ],
+ "forkairos": "09548ce",
+ "treatment": {
+  "negative_humidity": "interpolate",
+  "max_gap_h": 3,
+  "humidity": "preserve",
+  "rh_basis": "water",
+  "chm_grid": "0.04 deg",
+  "lapse": "constant 0.0065 K/m",
+  "undefined_direction": "persist"
+ },
+ "layers": {
+  "cache": "the product's values: window files (722, 184 MB, MD5 in md5_2020-06.txt) and the per-domain cuts made from them; never changed by a treatment",
+  "intermediate": "forkairos format, native Lambert grid, with provenance (result.nc + .json)",
+  "chm": "CHM 1.5.4 forcings (forcing_chm.nc + provenance), regridded to 0.04 deg"
+ },
+ "period": "2020-06",
+ "cache": {
+  "dir": "~/forkairos_cache/.cache_wrf_saag",
+  "files": 7221,
+  "MB": 563.2,
+  "MB_on_disk": 616
+ },
+ "domains": {
+  "4301002_la_laguna": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/4301002_la_laguna/trabajo/jobs/20261230-121023_camels_cl_4301002_wrf_saag_2e50/result.nc",
+   "intermediate_MB": 6.02,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 225,
+   "grid": {
+    "y": 15,
+    "x": 15
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {},
+   "q2_negative": {
+    "policy": "interpolate"
+   },
+   "hurs": {
+    "min": 0.00708349235355854,
+    "max": 163.87461853027344,
+    "above_100": 5868,
+    "zero": 0,
+    "values": 162000
+   },
+   "huss_min": 1.049999838187432e-07,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "validation: WARNING: [hurs] 2643 values above 105 % (maximum 163.9 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/4301002_la_laguna/chm/2020-06/forcing_chm.nc",
+    "MB": 7.3,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 168,
+    "nan_values": 0,
+    "rh_max": 147.6488855343989,
+    "notes": [
+     "validation: WARNING: [hurs] 2643 values above 105 % (maximum 163.9 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "vw_dir: 1 undefined directions (0.000827 %) set to the last defined direction of the cell (the next one before the first) (undefined_direction='persist')"
+    ]
+   }
+  },
+  "4311001_estero_derecho": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/4311001_estero_derecho/trabajo/jobs/20261230-121038_camels_cl_4311001_wrf_saag_a658/result.nc",
+   "intermediate_MB": 5.59,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 210,
+   "grid": {
+    "y": 15,
+    "x": 14
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {
+    "sfcWindDir": 2
+   },
+   "q2_negative": {
+    "policy": "interpolate"
+   },
+   "hurs": {
+    "min": 0.00708349235355854,
+    "max": 156.04164123535156,
+    "above_100": 3009,
+    "zero": 0,
+    "values": 151200
+   },
+   "huss_min": 1.049999838187432e-07,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "validation: WARNING: [hurs] 1247 values above 105 % (maximum 156 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+    "validation: WARNING: [sfcWindDir] 2 undefined directions (0.00132 %): calm, or a practically null mean vector"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/4311001_estero_derecho/chm/2020-06/forcing_chm.nc",
+    "MB": 6.76,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 156,
+    "nan_values": 0,
+    "rh_max": 140.79945135044423,
+    "notes": [
+     "validation: WARNING: [hurs] 1247 values above 105 % (maximum 156 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "validation: WARNING: [sfcWindDir] 2 undefined directions (0.00132 %): calm, or a practically null mean vector"
+    ]
+   }
+  },
+  "5401003_juncal": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/5401003_juncal/trabajo/jobs/20261230-121050_camels_cl_5401003_wrf_saag_132b/result.nc",
+   "intermediate_MB": 5.43,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 192,
+   "grid": {
+    "y": 16,
+    "x": 12
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {},
+   "q2_negative": {
+    "policy": "interpolate",
+    "max_gap_h": 3,
+    "changed": 6,
+    "after_min": 1.0344102747694706e-06
+   },
+   "hurs": {
+    "min": 8.763068137795926e-08,
+    "max": 159.35235595703125,
+    "above_100": 5628,
+    "zero": 0,
+    "values": 138240
+   },
+   "huss_min": 2.919303470835799e-12,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "Negative Q2 in the product: 6 values in 3 hours and 2 cells (minimum -1.213e-06 kg/kg), interpolated linearly in time (runs of at most 3 h); huss, hurs and tdps derived from the treated Q2",
+    "validation: WARNING: [hurs] 2640 values above 105 % (maximum 159.4 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/5401003_juncal/chm/2020-06/forcing_chm.nc",
+    "MB": 6.45,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 143,
+    "nan_values": 0,
+    "rh_max": 147.13491257595314,
+    "notes": [
+     "validation: WARNING: [hurs] 2640 values above 105 % (maximum 159.4 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)"
+    ]
+   }
+  },
+  "5704002_maipo_san_alfonso": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/5704002_maipo_san_alfonso/trabajo/jobs/20261230-121102_camels_cl_5704002_wrf_saag_24d8/result.nc",
+   "intermediate_MB": 14.68,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 588,
+   "grid": {
+    "y": 28,
+    "x": 21
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {
+    "sfcWindDir": 2
+   },
+   "q2_negative": {
+    "policy": "interpolate",
+    "max_gap_h": 3,
+    "changed": 1,
+    "after_min": 0.0010522070806473494
+   },
+   "hurs": {
+    "min": 7.294941184454728e-08,
+    "max": 162.09130859375,
+    "above_100": 20452,
+    "zero": 0,
+    "values": 423360
+   },
+   "huss_min": 1.4854526029367543e-12,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "Negative Q2 in the product: 1 values in 1 hours and 1 cells (minimum -8.146e-05 kg/kg), interpolated linearly in time (runs of at most 3 h); huss, hurs and tdps derived from the treated Q2",
+    "validation: WARNING: [hurs] 6792 values above 105 % (maximum 162.1 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+    "validation: WARNING: [sfcWindDir] 2 undefined directions (0.000472 %): calm, or a practically null mean vector"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/5704002_maipo_san_alfonso/chm/2020-06/forcing_chm.nc",
+    "MB": 19.66,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 483,
+    "nan_values": 0,
+    "rh_max": 149.83888869501712,
+    "notes": [
+     "validation: WARNING: [hurs] 6792 values above 105 % (maximum 162.1 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "validation: WARNING: [sfcWindDir] 2 undefined directions (0.000472 %): calm, or a practically null mean vector",
+     "vw_dir: 8 undefined directions (0.0023 %) set to the last defined direction of the cell (the next one before the first) (undefined_direction='persist')"
+    ]
+   }
+  },
+  "5706001_olivares": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/5706001_olivares/trabajo/jobs/20261230-121115_camels_cl_5706001_wrf_saag_41ea/result.nc",
+   "intermediate_MB": 6.46,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 234,
+   "grid": {
+    "y": 18,
+    "x": 13
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {},
+   "q2_negative": {
+    "policy": "interpolate",
+    "max_gap_h": 3,
+    "changed": 3,
+    "after_min": 0.0001783580519258976
+   },
+   "hurs": {
+    "min": 2.000884251174284e-06,
+    "max": 162.09130859375,
+    "above_100": 6192,
+    "zero": 0,
+    "values": 168480
+   },
+   "huss_min": 1.0499999480995115e-10,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "Negative Q2 in the product: 3 values in 3 hours and 1 cells (minimum -1.147e-06 kg/kg), interpolated linearly in time (runs of at most 3 h); huss, hurs and tdps derived from the treated Q2",
+    "validation: WARNING: [hurs] 2422 values above 105 % (maximum 162.1 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/5706001_olivares/chm/2020-06/forcing_chm.nc",
+    "MB": 7.94,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 180,
+    "nan_values": 0,
+    "rh_max": 145.16406798194038,
+    "notes": [
+     "validation: WARNING: [hurs] 2422 values above 105 % (maximum 162.1 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "vw_dir: 4 undefined directions (0.00309 %) set to the last defined direction of the cell (the next one before the first) (undefined_direction='persist')"
+    ]
+   }
+  },
+  "7303000_maule_los_banos": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/7303000_maule_los_banos/trabajo/jobs/20261230-121127_camels_cl_7303000_wrf_saag_4758/result.nc",
+   "intermediate_MB": 9.45,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 360,
+   "grid": {
+    "y": 20,
+    "x": 18
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {
+    "sfcWindDir": 1
+   },
+   "q2_negative": {
+    "policy": "interpolate"
+   },
+   "hurs": {
+    "min": 1.4958164911149652e-06,
+    "max": 140.46218872070312,
+    "above_100": 23535,
+    "zero": 0,
+    "values": 259200
+   },
+   "huss_min": 1.0499999480995115e-10,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "validation: WARNING: [hurs] 4556 values above 105 % (maximum 140.5 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+    "validation: WARNING: [sfcWindDir] 1 undefined directions (0.000386 %): calm, or a practically null mean vector"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/7303000_maule_los_banos/chm/2020-06/forcing_chm.nc",
+    "MB": 12.82,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 306,
+    "nan_values": 0,
+    "rh_max": 132.78994720023437,
+    "notes": [
+     "validation: WARNING: [hurs] 4556 values above 105 % (maximum 140.5 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "validation: WARNING: [sfcWindDir] 1 undefined directions (0.000386 %): calm, or a practically null mean vector",
+     "vw_dir: 1 undefined directions (0.000454 %) set to the last defined direction of the cell (the next one before the first) (undefined_direction='persist')"
+    ]
+   }
+  },
+  "7350003_longavi": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/7350003_longavi/trabajo/jobs/20261230-121139_camels_cl_7350003_wrf_saag_8e3a/result.nc",
+   "intermediate_MB": 5.17,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 180,
+   "grid": {
+    "y": 15,
+    "x": 12
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {},
+   "q2_negative": {
+    "policy": "interpolate"
+   },
+   "hurs": {
+    "min": 1.4566047639164026e-06,
+    "max": 123.37847137451172,
+    "above_100": 21921,
+    "zero": 0,
+    "values": 129600
+   },
+   "huss_min": 1.0499999480995115e-10,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "validation: WARNING: [hurs] 775 values above 105 % (maximum 123.4 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/7350003_longavi/chm/2020-06/forcing_chm.nc",
+    "MB": 6.5,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 144,
+    "nan_values": 0,
+    "rh_max": 115.87809065138102,
+    "notes": [
+     "validation: WARNING: [hurs] 775 values above 105 % (maximum 123.4 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "vw_dir: 1 undefined directions (0.000965 %) set to the last defined direction of the cell (the next one before the first) (undefined_direction='persist')"
+    ]
+   }
+  },
+  "8130001_renegado": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/8130001_renegado/trabajo/jobs/20261230-121150_camels_cl_8130001_wrf_saag_75c9/result.nc",
+   "intermediate_MB": 3.68,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 117,
+   "grid": {
+    "y": 9,
+    "x": 13
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {
+    "sfcWindDir": 1
+   },
+   "q2_negative": {
+    "policy": "interpolate"
+   },
+   "hurs": {
+    "min": 2.2562719550478505e-06,
+    "max": 126.76173400878906,
+    "above_100": 15776,
+    "zero": 0,
+    "values": 84240
+   },
+   "huss_min": 1.0499999480995115e-10,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "validation: WARNING: [hurs] 498 values above 105 % (maximum 126.8 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+    "validation: WARNING: [sfcWindDir] 1 undefined directions (0.00119 %): calm, or a practically null mean vector"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/8130001_renegado/chm/2020-06/forcing_chm.nc",
+    "MB": 3.84,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 78,
+    "nan_values": 0,
+    "rh_max": 114.865804048477,
+    "notes": [
+     "validation: WARNING: [hurs] 498 values above 105 % (maximum 126.8 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "validation: WARNING: [sfcWindDir] 1 undefined directions (0.00119 %): calm, or a practically null mean vector"
+    ]
+   }
+  },
+  "el_yeso_malla_chm": {
+   "intermediate_state": "done",
+   "error": null,
+   "intermediate": "~/forkairos_cuencas/el_yeso_malla_chm/trabajo/jobs/20261230-121202_el_yeso_malla_chm_wrf_saag_b139/result.nc",
+   "intermediate_MB": 20.26,
+   "time": [
+    "2020-06-01 01:00",
+    "2020-07-01 00:00",
+    720
+   ],
+   "cells": 832,
+   "grid": {
+    "y": 32,
+    "x": 26
+   },
+   "variables": [
+    "hurs",
+    "huss",
+    "pr",
+    "prsn",
+    "ps",
+    "rlds",
+    "rsds",
+    "sfcWind",
+    "sfcWindDir",
+    "tas",
+    "uas",
+    "vas"
+   ],
+   "missing_values": {
+    "sfcWindDir": 1
+   },
+   "q2_negative": {
+    "policy": "interpolate",
+    "max_gap_h": 3,
+    "changed": 5,
+    "after_min": 6.837863111286424e-06
+   },
+   "hurs": {
+    "min": 0.0,
+    "max": 162.09130859375,
+    "above_100": 27431,
+    "zero": 1,
+    "values": 599040
+   },
+   "huss_min": 0.0,
+   "warnings": [
+    "tdps not derived: CHM does not use it, and Q2 can be zero or almost zero (no dew point there); forkairos.units.dewpoint_from_relative_humidity gives it, NaN where hurs is 0",
+    "Negative Q2 in the product: 5 values in 5 hours and 5 cells (minimum -0.0001746 kg/kg), interpolated linearly in time (runs of at most 3 h); huss, hurs and tdps derived from the treated Q2",
+    "validation: WARNING: [hurs] 10130 values above 105 % (maximum 162.1 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+    "validation: WARNING: [sfcWindDir] 1 undefined directions (0.000167 %): calm, or a practically null mean vector"
+   ],
+   "chm": {
+    "state": "ready",
+    "file": "~/forkairos_cuencas/el_yeso_malla_chm/chm/2020-06/forcing_chm.nc",
+    "MB": 28.17,
+    "variables": [
+     "Qli",
+     "Qsi",
+     "p",
+     "press",
+     "rh",
+     "t",
+     "t_lapse_rate",
+     "u",
+     "vw_dir",
+     "z"
+    ],
+    "time_steps": 720,
+    "points": 702,
+    "nan_values": 0,
+    "rh_max": 149.83888869501712,
+    "notes": [
+     "validation: WARNING: [hurs] 10130 values above 105 % (maximum 162.1 %), kept as the product gives them; humidity policy 'preserve': kept in the forcings too (supersaturated air)",
+     "validation: WARNING: [sfcWindDir] 1 undefined directions (0.000167 %): calm, or a practically null mean vector",
+     "vw_dir: 12 undefined directions (0.00237 %) set to the last defined direction of the cell (the next one before the first) (undefined_direction='persist')"
+    ]
+   }
+  }
+ }
+}
