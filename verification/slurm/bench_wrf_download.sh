@@ -31,12 +31,14 @@ run() {   # name workers day
   $PY "$B" run "c_$1" "$2" "$3" "${BASINS[@]}" --json "results/run_$1.json" > /dev/null
   echo "[OK] $1: $(python3 -c "import json;d=json.load(open('results/run_$1.json'));print(d['wall_s'],'s',d['download'].get('MB'),'MB')")"
 }
-# timing: a different, not yet downloaded day for each number of workers (no warm cache upstream)
-run w2 2 2020-07-01
-run w4 4 2020-07-02
-run w8 8 2020-07-03
+# timing: a different, not yet downloaded day for each number of workers (no warm cache upstream;
+# the first run, 30-dic-2026, used 2020-07-01/02/03: change the days for each new run)
+D2=${D2:-2020-08-01}; D4=${D4:-2020-08-02}; D8=${D8:-2020-08-03}
+run w2 2 "$D2"
+run w4 4 "$D4"
+run w8 8 "$D8"
 # equivalence: the day of w8 again with 2 workers
-run w2_again 2 2020-07-03
+run w2_again 2 "$D8"
 # interruption and resume: SIGTERM after 40 s, then the same command
 mkdir -p c_resume; cp latlon/saag_latlon.nc c_resume/
 timeout -s TERM 40 $PY "$B" run c_resume 4 2020-06-17 "${BASINS[@]}" > /dev/null 2> results/resume_first.log || echo "[INFO] first pass stopped: $?"
@@ -44,7 +46,7 @@ ls c_resume | grep -c "^saag_2020" > results/resume_files_after_stop.txt || true
 ls c_resume | grep -E "\.(lock|part)$" > results/resume_leftovers_after_stop.txt || true
 $PY "$B" run c_resume 4 2020-06-17 "${BASINS[@]}" --json results/run_resume.json > /dev/null
 # reuse: each basin alone, from the cache of w8, through fetch with a real HTTPS source
-$PY "$B" reuse c_w8 2020-07-03 "${BASINS[@]}" --json results/reuse.json > /dev/null
+$PY "$B" reuse c_w8 "$D8" "${BASINS[@]}" --json results/reuse.json > /dev/null
 # equivalence of the files
 $PY "$B" compare c_w8 c_w2_again --json results/compare_w8_w2.json > /dev/null
 $PY "$B" compare c_resume --old old --json results/compare_resume_old.json > /dev/null

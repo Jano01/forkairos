@@ -194,7 +194,7 @@ class _RangeFile:
     h5py to read the HDF5 metadata. Every request goes through the source, so it counts in its
     stream limit and its byte count."""
 
-    def __init__(self, source: "HttpSource", url: str, block: int = 1 << 20):
+    def __init__(self, source: "HttpSource", url: str, block: int = 1 << 16):
         self.source, self.url, self.block = source, url, block
         self.size = source._size(url)
         self.pos = 0
@@ -243,11 +243,18 @@ class HttpSource(Source):
 
     ``workers``: the most HTTP requests in flight at once, over every file and thread that use
     this source (1 to :data:`MAX_STREAMS`, the GDEX limit per user). Failed attempts are retried
-    ``retries`` times with an exponential pause; they are counted in :attr:`stats`."""
+    ``retries`` times with an exponential pause; they are counted in :attr:`stats`.
+
+    ``metadata_processes``: reading the HDF5 metadata of a file is a chain of small requests
+    (about 20, ~8 s from Chile, 30-dic-2026), and h5py runs one at a time in a process, even
+    from several threads (measured: 2 files took 20.3 s in 2 threads and 21.1 s one after the
+    other). :func:`download` reads it in that many separate processes, each with one request in
+    flight, taken from ``workers`` (the total stays within the limit). ``None``: ``workers // 2``;
+    0: in this process."""
     kind = "https"
 
     def __init__(self, base_url: str = BASE_URL, workers: int = DEFAULT_WORKERS, timeout: float = 180.0,
-                 retries: int = 5):
+                 retries: int = 5, metadata_processes: int | None = None):
         import requests
         workers = int(workers)
         if not 1 <= workers <= MAX_STREAMS:
@@ -255,6 +262,10 @@ class HttpSource(Source):
                              "streams per user (and may block an IP that floods it); use 1 to "
                              f"{MAX_STREAMS}, and fewer if other downloads share the machine or the cluster")
         self.base, self.workers, self.timeout, self.retries = base_url.rstrip("/"), workers, timeout, retries
+        mp = workers // 2 if metadata_processes is None else int(metadata_processes)
+        if not 0 <= mp <= max(workers - 1, 0):
+            raise ValueError(f"metadata_processes={mp} must leave at least one of the {workers} workers for data")
+        self.metadata_processes = mp
         self.session = requests.Session()
         self.session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=workers))
         self._streams = threading.BoundedSemaphore(workers)
@@ -360,9 +371,14 @@ class HttpSource(Source):
             b = np.frombuffer(b, np.uint8).reshape(isz, n).T.tobytes()
         return np.frombuffer(b, dtype=dtype).reshape(shape)
 
-    def read(self, path, names, window):
+    def spec(self) -> tuple[type, dict]:
+        """How to build the same source in another process (for the metadata)."""
+        return type(self), {"base_url": self.base, "timeout": self.timeout, "retries": self.retries}
+
+    def read(self, path, names, window, layout=None):
+        """``layout`` (from :meth:`_layout`, possibly read in another process) skips the metadata."""
         j0, j1, i0, i1 = window
-        layout, attrs = self._layout(path, names, window)
+        layout, attrs = layout if layout is not None else self._layout(path, names, window)
         url = self.url(path)
         jobs = [(n, p) for n, (_, _, _, parts) in layout.items() for p in parts]
         with ThreadPoolExecutor(self.workers) as pool:    # in flight: at most `workers` (the semaphore)
@@ -676,19 +692,38 @@ class _CacheLock:
             self.held = False
 
 
+def _layout_in_process(spec, path, names, window):
+    """In a separate process: the HDF5 layout of one file, and what it cost."""
+    cls, kw = spec
+    src = cls(workers=1, metadata_processes=0, **kw)
+    layout, attrs = src._layout(path, names, window)
+    return layout, attrs, dict(src.stats), src.bytes
+
+
+def _check_grid(r: Request, a: dict) -> None:
+    bad = {k: (a.get(k), GRID[k.lower()]) for k in ("TRUELAT1", "TRUELAT2", "STAND_LON", "DX", "DY")
+           if a.get(k) is None or abs(float(a[k]) - GRID[k.lower()]) > 1e-4}
+    if bad:
+        raise ValueError(f"{r.path}: not the WRF-SAAG grid (attribute: found, expected) {bad}")
+
+
 def download(requests: list[Request], source: Source | None = None, workers: int | None = None,
              wait_s: float = LOCK_STALE_S) -> dict:
     """Cut and cache the requests not cached yet. Each file is written atomically, so running
     again (after a failure or a cancellation) downloads only what is missing.
 
     - A request that a cached file of a larger window can give is cut from it (no download).
-    - A file that another process is writing at the same time (a lock next to it, for example
-      two jobs sharing the cache) is waited for, up to ``wait_s``, not downloaded twice.
-    - ``workers`` files are read at once (default: the source's ``workers``); with
-      :class:`HttpSource` the requests in flight never exceed its ``workers``.
+    - Each file is locked while it is downloaded (only while: an interrupted run leaves at most
+      the files in flight locked). A file that another process is writing (two jobs sharing the
+      cache) is waited for, up to ``wait_s``, not downloaded twice.
+    - ``workers`` files are in flight at once (default: the source's ``workers``). With
+      :class:`HttpSource` the HTTP requests in flight never exceed its ``workers``; the metadata
+      is read in ``source.metadata_processes`` separate processes, each with one request.
 
     Returns what was read, from where, how much and how fast (``MB``, ``MB_per_s``, ``requests``,
     ``failed_attempts``)."""
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+
     source = source or HttpSource()
     workers = int(workers or getattr(source, "workers", 2))
     todo = [r for r in requests if not r.target.exists()]
@@ -707,34 +742,87 @@ def download(requests: list[Request], source: Source | None = None, workers: int
         else:
             fetch_now.append(r)
 
-    def one(r: Request):              # in a worker: read only (HDF5 writes stay in this thread)
-        fields, a = source.read(r.path, r.names, r.window)
-        bad = {k: (a.get(k), GRID[k.lower()]) for k in ("TRUELAT1", "TRUELAT2", "STAND_LON", "DX", "DY")
-               if a.get(k) is None or abs(float(a[k]) - GRID[k.lower()]) > 1e-4}
-        if bad:
-            raise ValueError(f"{r.path}: not the WRF-SAAG grid (attribute: found, expected) {bad}")
-        return fields, a
+    http = isinstance(source, HttpSource)
+    procs = source.metadata_processes if http else 0
+    extra = {"requests": 0, "failed_attempts": 0, "bytes_metadata": 0, "bytes_chunks": 0, "seconds_metadata": 0.0}
+    extra_bytes = 0
 
     def mb() -> float:
-        return getattr(source, "bytes", 0) / 2**20
+        return (getattr(source, "bytes", 0) + extra_bytes) / 2**20
 
-    locks = {id(r): _CacheLock(r.target) for r in fetch_now}
-    mine = [r for r in fetch_now if locks[id(r)].acquire()]
-    others = [r for r in fetch_now if not locks[id(r)].held]
-    last = t0
+    def save(r, fields, a):
+        _check_grid(r, a)
+        _save(r, fields, {k: a[k] for k in KEEP_ATTRS if k in a} | {"source": source.describe()})
+        stats["downloaded"] += 1
+
+    others, last = [], [t0]
+
+    def report():
+        n = stats["downloaded"]
+        if n % 24 == 0 or n == len(fetch_now) or time.time() - last[0] > 60:
+            last[0], dt = time.time(), time.time() - t0
+            log.info("WRF-SAAG %d/%d files, %.0f MB, %.1f MB/s (%.0f s)", n, len(fetch_now), mb(),
+                     mb() / max(dt, 1e-9), dt)
+
+    queue = list(fetch_now)
+    held: dict[int, _CacheLock] = {}
+
+    def take():
+        """The next request this process may download (locked), or None."""
+        while queue:
+            r = queue.pop(0)
+            lk = _CacheLock(r.target)
+            if lk.acquire():
+                held[id(r)] = lk
+                return r
+            others.append(r)
+        return None
+
+    def done(r):
+        held.pop(id(r)).release()
+
+    reserved = 0
     try:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            for i, (r, (fields, a)) in enumerate(zip(mine, pool.map(one, mine)), 1):
-                _save(r, fields, {k: a[k] for k in KEEP_ATTRS if k in a} | {"source": source.describe()})
-                locks[id(r)].release()
-                stats["downloaded"] += 1
-                if i % 24 == 0 or i == len(mine) or time.time() - last > 60:
-                    last, dt = time.time(), time.time() - t0
-                    log.info("WRF-SAAG %d/%d files, %.0f MB, %.1f MB/s (%.0f s)", i, len(mine), mb(),
-                             mb() / max(dt, 1e-9), dt)
+        if procs:
+            for _ in range(procs):            # one stream for each metadata process
+                source._streams.acquire()
+                reserved += 1
+        import multiprocessing as mp
+        pp = ProcessPoolExecutor(procs, mp_context=mp.get_context("spawn")) if procs else None
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as tp:
+                meta, data = {}, {}
+                while True:
+                    while len(meta) + len(data) < workers + procs and (r := take()) is not None:
+                        if pp is not None:
+                            meta[pp.submit(_layout_in_process, source.spec(), r.path, r.names, r.window)] = r
+                        else:
+                            data[tp.submit(source.read, r.path, r.names, r.window)] = r
+                    if not meta and not data:
+                        break
+                    ready, _ = wait(list(meta) + list(data), return_when=FIRST_COMPLETED)
+                    for f in ready:
+                        if f in meta:
+                            r = meta.pop(f)
+                            layout, attrs, st, nbytes = f.result()
+                            for k in extra:
+                                extra[k] += st.get(k, 0)
+                            extra_bytes += nbytes
+                            data[tp.submit(source.read, r.path, r.names, r.window, (layout, attrs))] = r
+                        else:
+                            r = data.pop(f)
+                            fields, a = f.result()
+                            save(r, fields, a)
+                            done(r)
+                            report()
+        finally:
+            if pp is not None:
+                pp.shutdown(wait=True, cancel_futures=True)
     finally:
-        for lk in locks.values():
+        for lk in held.values():
             lk.release()
+        for _ in range(reserved):
+            source._streams.release()
     # files another process was writing: wait for them; if its lock goes without the file, fetch it
     deadline = time.time() + wait_s
     if others:
@@ -744,17 +832,16 @@ def download(requests: list[Request], source: Source | None = None, workers: int
         for r in others:
             if r.target.exists():
                 stats["waited_for_other_process"] += 1
-            elif not _CacheLock(r.target).path.exists():
-                lk = _CacheLock(r.target)
-                if lk.acquire():
-                    try:
-                        fields, a = one(r)
-                        _save(r, fields, {k: a[k] for k in KEEP_ATTRS if k in a} | {"source": source.describe()})
-                        stats["downloaded"] += 1
-                    finally:
-                        lk.release()
-                else:
-                    left.append(r)
+                continue
+            lk = _CacheLock(r.target)
+            if lk.acquire():
+                try:
+                    if not r.target.exists():
+                        save(r, *source.read(r.path, r.names, r.window))
+                    else:
+                        stats["waited_for_other_process"] += 1
+                finally:
+                    lk.release()
             else:
                 left.append(r)
         others = left
@@ -765,10 +852,12 @@ def download(requests: list[Request], source: Source | None = None, workers: int
                                    "is running, remove the .lock files and run again")
             time.sleep(5)
     stats["seconds"] = round(time.time() - t0, 1)
-    if isinstance(source, HttpSource):
+    if http:
+        stats["metadata_processes"] = procs
         stats["MB"] = round(mb(), 1)
         stats["MB_per_s"] = round(mb() / max(stats["seconds"], 1e-9), 2)
-        stats.update({k: (round(v, 1) if isinstance(v, float) else v) for k, v in source.stats.items()})
+        tot = {k: source.stats[k] + extra[k] for k in extra}
+        stats.update({k: (round(v, 1) if isinstance(v, float) else v) for k, v in tot.items()})
     return stats
 
 

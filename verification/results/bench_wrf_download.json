@@ -1,0 +1,688 @@
+{
+ "case": "bench_wrf_download",
+ "node": "NLHPC mn001 (partition main, 1 task, 4 cores, 4 GB)",
+ "domains": "union window of the 8 CAMELS-CL basins (5 km margin) and the El Yeso mesh box: 9 domains, 26 hourly files of one day, variables tas hurs pr uas vas rsds rlds ps",
+ "note": "one cold day per number of workers (GDEX traffic is cached by OSDF); peak_memory_MB is the main process, peak_memory_metadata_process_MB the largest metadata process",
+ "first": {
+  "job": 19880359,
+  "code": "c093f2d: threads only, h5py serializes metadata, 1 MB metadata blocks, all files locked at start",
+  "reuse": {
+   "reuse": [
+    {
+     "basin": "camels_cl_4301002",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 15,
+      "x": 15
+     }
+    },
+    {
+     "basin": "camels_cl_4311001",
+     "seconds": 1.2,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 15,
+      "x": 14
+     }
+    },
+    {
+     "basin": "camels_cl_5401003",
+     "seconds": 1.1,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 16,
+      "x": 12
+     }
+    },
+    {
+     "basin": "camels_cl_5704002",
+     "seconds": 1.1,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 28,
+      "x": 21
+     }
+    },
+    {
+     "basin": "camels_cl_5706001",
+     "seconds": 1.1,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 18,
+      "x": 13
+     }
+    },
+    {
+     "basin": "camels_cl_7303000",
+     "seconds": 1.1,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 20,
+      "x": 18
+     }
+    },
+    {
+     "basin": "camels_cl_7350003",
+     "seconds": 1.1,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 15,
+      "x": 12
+     }
+    },
+    {
+     "basin": "camels_cl_8130001",
+     "seconds": 1.1,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 9,
+      "x": 13
+     }
+    },
+    {
+     "basin": "bbox",
+     "seconds": 1.1,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 30,
+      "x": 24
+     }
+    }
+   ],
+   "peak_memory_MB": 359.1
+  },
+  "run_resume": {
+   "workers": 4,
+   "day": "2020-06-17",
+   "wall_s": 280.5,
+   "MB_per_s_wall": 2.42,
+   "peak_memory_MB": 418.6,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 3,
+    "downloaded": 23,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 279.8,
+    "workers": 4,
+    "MB": 678.9,
+    "MB_per_s": 2.43,
+    "requests": 575,
+    "failed_attempts": 0,
+    "bytes_metadata": 337641472,
+    "bytes_chunks": 374269792,
+    "seconds_metadata": 933.5,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 398.8
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.56,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w2": {
+   "workers": 2,
+   "day": "2020-07-01",
+   "wall_s": 244.7,
+   "MB_per_s_wall": 3.07,
+   "peak_memory_MB": 367.7,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 243.9,
+    "workers": 2,
+    "MB": 750.2,
+    "MB_per_s": 3.08,
+    "requests": 639,
+    "failed_attempts": 0,
+    "bytes_metadata": 374341632,
+    "bytes_chunks": 412253519,
+    "seconds_metadata": 374.3,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.58,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w2_again": {
+   "workers": 2,
+   "day": "2020-07-03",
+   "wall_s": 444.9,
+   "MB_per_s_wall": 1.69,
+   "peak_memory_MB": 358.2,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 444.1,
+    "workers": 2,
+    "MB": 751.9,
+    "MB_per_s": 1.69,
+    "requests": 639,
+    "failed_attempts": 2,
+    "bytes_metadata": 374341632,
+    "bytes_chunks": 414067725,
+    "seconds_metadata": 767.4,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.35,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w4": {
+   "workers": 4,
+   "day": "2020-07-02",
+   "wall_s": 406.2,
+   "MB_per_s_wall": 1.86,
+   "peak_memory_MB": 399.1,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 405.4,
+    "workers": 4,
+    "MB": 754.9,
+    "MB_per_s": 1.86,
+    "requests": 639,
+    "failed_attempts": 1,
+    "bytes_metadata": 374341632,
+    "bytes_chunks": 417207788,
+    "seconds_metadata": 1491.2,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.27,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w8": {
+   "workers": 8,
+   "day": "2020-07-03",
+   "wall_s": 207.3,
+   "MB_per_s_wall": 3.63,
+   "peak_memory_MB": 480.2,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 206.5,
+    "workers": 8,
+    "MB": 751.9,
+    "MB_per_s": 3.64,
+    "requests": 639,
+    "failed_attempts": 4,
+    "bytes_metadata": 374341632,
+    "bytes_chunks": 414067725,
+    "seconds_metadata": 1362.2,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.35,
+    "leftover_lock_or_part": []
+   }
+  },
+  "resume_files_after_stop": "25",
+  "resume_leftovers_after_stop": [
+   "saag_2020061702_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061703_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061704_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061705_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061706_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061707_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061708_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061709_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061710_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061711_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061712_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061713_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061714_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061715_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061716_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061717_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061718_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061719_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061720_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061721_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061722_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061723_597_791_434_477_68ccecc7.nc.lock",
+   "saag_2020061800_597_791_434_477_68ccecc7.nc.lock"
+  ]
+ },
+ "second": {
+  "job": 19882337,
+  "code": "pipeline: metadata in workers//2 processes, chunks in threads, 64 KB metadata blocks, a file locked only while in flight",
+  "compare_resume_old": {
+   "files": 25,
+   "same_names": true,
+   "files_per_dir": {
+    "c_resume": 25
+   },
+   "identical_bytes": true,
+   "identical_arrays": true,
+   "against_earlier_version": {
+    "dir": "old",
+    "files": 25,
+    "identical_arrays": true
+   }
+  },
+  "compare_w8_w2": {
+   "files": 25,
+   "same_names": true,
+   "files_per_dir": {
+    "c_w8": 25,
+    "c_w2_again": 25
+   },
+   "identical_bytes": true,
+   "identical_arrays": true
+  },
+  "reuse": {
+   "reuse": [
+    {
+     "basin": "camels_cl_4301002",
+     "seconds": 1.7,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 15,
+      "x": 15
+     }
+    },
+    {
+     "basin": "camels_cl_4311001",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 15,
+      "x": 14
+     }
+    },
+    {
+     "basin": "camels_cl_5401003",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 16,
+      "x": 12
+     }
+    },
+    {
+     "basin": "camels_cl_5704002",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 28,
+      "x": 21
+     }
+    },
+    {
+     "basin": "camels_cl_5706001",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 18,
+      "x": 13
+     }
+    },
+    {
+     "basin": "camels_cl_7303000",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 20,
+      "x": 18
+     }
+    },
+    {
+     "basin": "camels_cl_7350003",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 15,
+      "x": 12
+     }
+    },
+    {
+     "basin": "camels_cl_8130001",
+     "seconds": 1.5,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 9,
+      "x": 13
+     }
+    },
+    {
+     "basin": "bbox",
+     "seconds": 1.6,
+     "MB": 0.0,
+     "requests": 0,
+     "cut_from_cache": 26,
+     "cached": 0,
+     "sizes": {
+      "time": 24,
+      "y": 30,
+      "x": 24
+     }
+    }
+   ],
+   "peak_memory_MB": 359.3
+  },
+  "run_resume": {
+   "workers": 4,
+   "day": "2020-06-17",
+   "wall_s": 132.1,
+   "MB_per_s_wall": 2.91,
+   "peak_memory_MB": 420.6,
+   "peak_memory_metadata_process_MB": 359.0,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 3,
+    "downloaded": 23,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 131.4,
+    "workers": 4,
+    "metadata_processes": 2,
+    "MB": 385.0,
+    "MB_per_s": 2.93,
+    "requests": 702,
+    "failed_attempts": 1,
+    "bytes_metadata": 29425664,
+    "bytes_chunks": 374269792,
+    "seconds_metadata": 242.5,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 398.8
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.56,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w2": {
+   "workers": 2,
+   "day": "2020-08-01",
+   "wall_s": 288.5,
+   "MB_per_s_wall": 1.47,
+   "peak_memory_MB": 388.8,
+   "peak_memory_metadata_process_MB": 359.8,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 287.8,
+    "workers": 2,
+    "metadata_processes": 1,
+    "MB": 422.7,
+    "MB_per_s": 1.47,
+    "requests": 779,
+    "failed_attempts": 2,
+    "bytes_metadata": 32571392,
+    "bytes_chunks": 410628088,
+    "seconds_metadata": 275.9,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.12,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w2_again": {
+   "workers": 2,
+   "day": "2020-08-03",
+   "wall_s": 273.1,
+   "MB_per_s_wall": 1.52,
+   "peak_memory_MB": 360.0,
+   "peak_memory_metadata_process_MB": 360.0,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 272.2,
+    "workers": 2,
+    "metadata_processes": 1,
+    "MB": 415.5,
+    "MB_per_s": 1.53,
+    "requests": 770,
+    "failed_attempts": 3,
+    "bytes_metadata": 31981568,
+    "bytes_chunks": 403750441,
+    "seconds_metadata": 264.7,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.13,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w4": {
+   "workers": 4,
+   "day": "2020-08-02",
+   "wall_s": 149.5,
+   "MB_per_s_wall": 2.8,
+   "peak_memory_MB": 458.3,
+   "peak_memory_metadata_process_MB": 359.1,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 148.8,
+    "workers": 4,
+    "metadata_processes": 2,
+    "MB": 418.6,
+    "MB_per_s": 2.81,
+    "requests": 779,
+    "failed_attempts": 0,
+    "bytes_metadata": 32571392,
+    "bytes_chunks": 406349043,
+    "seconds_metadata": 278.3,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.11,
+    "leftover_lock_or_part": []
+   }
+  },
+  "run_w8": {
+   "workers": 8,
+   "day": "2020-08-03",
+   "wall_s": 76.7,
+   "MB_per_s_wall": 5.41,
+   "peak_memory_MB": 613.9,
+   "peak_memory_metadata_process_MB": 381.0,
+   "download": {
+    "source": "HTTPS byte ranges from https://data.gdex.ucar.edu/d616000",
+    "files": 26,
+    "cached": 0,
+    "downloaded": 26,
+    "cut_from_cache": 0,
+    "waited_for_other_process": 0,
+    "seconds": 75.9,
+    "workers": 8,
+    "metadata_processes": 4,
+    "MB": 415.5,
+    "MB_per_s": 5.47,
+    "requests": 770,
+    "failed_attempts": 0,
+    "bytes_metadata": 31981568,
+    "bytes_chunks": 403750441,
+    "seconds_metadata": 258.4,
+    "window": [
+     597,
+     791,
+     434,
+     477
+    ],
+    "estimated_MB": 443.5
+   },
+   "cache": {
+    "files": 27,
+    "MB": 12.13,
+    "leftover_lock_or_part": []
+   }
+  },
+  "resume_files_after_stop": "2",
+  "resume_leftovers_after_stop": [],
+  "du_MB": {
+   "c_resume": "13",
+   "c_w2": "13",
+   "c_w2_again": "13",
+   "c_w4": "13",
+   "c_w8": "26",
+   "latlon": "7"
+  }
+ }
+}

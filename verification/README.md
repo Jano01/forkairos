@@ -34,6 +34,7 @@ installed. Each case below is marked:
 | `gdal_conservation` | `gdal_conservation.py` | whether GDAL resampling conserves mass (v0.3) | none | [C] `results/gdal_conservation.json` |
 | `hres_archive_live` | `hres_archive_live.py` | archive: resume, no duplicates, integrity (v0.3) | ECMWF Open Data, ~18 MB | [C] `results/hres_archive_live.json` |
 | `hres_archive_estimates` | `python -m forkairos.hres_archive estimate` + one measured run at 0.1 degree | archive: traffic, storage, mirror history (v0.3) | ECMWF Open Data, ~57 MB | [C] `results/hres_archive_estimates.json` |
+| `bench_wrf_download` | `bench_wrf_download.py` + `slurm/bench_wrf_download.sh` | performance and reliability of downloads (v0.3) | NCAR GDEX ~2.3 GB per run; NLHPC | [C] 2, 4 and 8 simultaneous requests; equivalence, resume, reuse `results/bench_wrf_download.json` |
 | `chm_acceptance_wrf` | `chm_acceptance_wrf.py` + `chm/aceptacion.sh` | model compatibility with a projected source (v0.3) | NCAR GDEX ~1.3 GB; NLHPC | [C] runs through the app path with the humidity policy `clip`; SWE extremes traced to CHM's avalanches, mass balance closed `results/chm_acceptance_wrf*.json` |
 
 ## Data (`local_data.json`)
@@ -446,6 +447,57 @@ cells), prepared **only with the operational path** (the app's download job, the
     `delta_avalanche_mass`, which is signed but does not equal the SWE change of the face [T].
     Choosing CHM's parameters (WindNinja speed-up, `snow_slide`) is the user's decision; forkairos
     corrects neither wind nor precipitation.
+
+## bench_wrf_download: WRF-SAAG downloads with 2, 4 and 8 simultaneous requests (v0.3)
+
+```
+sbatch --mail-type=BEGIN,END,FAIL --mail-user=YOU bench_wrf_download.sh   # D2= D4= D8= choose the days
+python verification/bench_wrf_download.py run|reuse|compare ...           # what the job calls
+```
+
+Asked by the user, 30-dic-2026, NLHPC node mn001 (one task, 4 cores, 4 GB), the cluster's
+python3 3.12 (h5py, requests, xarray; no MPI, Dask or fsspec). One job: the runs go one after
+the other, never more than 8 requests to NCAR GDEX at once (its limit is 10 per user). Each run
+is one day of the eight CHM variables for the window that holds the 8 CAMELS-CL basins (5 km
+margin) and the El Yeso mesh box: 26 hourly files (the day and the next hour). Each number of
+workers gets a day not downloaded before, since GDEX is served through a cache (OSDF).
+
+Two versions were measured (`results/bench_wrf_download.json`, `first` and `second`):
+
+| | 2 | 4 | 8 | 2, same day as 8 |
+|---|---|---|---|---|
+| **first** (c093f2d; job 19880359) time | 245 s | 406 s | 207 s | 445 s |
+| traffic / failed attempts | 750 MB / 0 | 755 MB / 1 | 752 MB / 4 | 752 MB / 2 |
+| **second** (pipeline; job 19882337) time | 289 s | 150 s | 77 s | 273 s |
+| traffic / failed attempts | 423 MB / 2 | 419 MB / 0 | 416 MB / 0 | 416 MB / 3 |
+| rate | 1.5 MB/s | 2.8 MB/s | 5.5 MB/s | 1.5 MB/s |
+| peak memory: main + each metadata process | 389 + 360 MB | 458 + 2 × 359 MB | 614 + 4 × 381 MB | 360 + 360 MB |
+
+- **Why the first version did not scale.** h5py runs one call at a time even from threads, and
+  reading a file's structure is a chain of about 21 requests (about 8 s per file): the time was
+  that chain, and the workers only added waiting (the variation between servers' days hid the
+  rest). It also read the structure in 1 MB blocks: 357 of the 750 MB per day.
+- **The second.** The structure is read in `workers // 2` separate processes (stdlib
+  `ProcessPoolExecutor`, spawn; they take their share of the `workers` requests), the data blocks
+  in threads, the structure blocks are 64 KB: 31 MB of structure per day instead of 357. Time
+  falls almost in proportion to the workers (3.8 times from 2 to 8). The data itself is ~385 MB
+  per day because HDF5 chunks are 1014 × 736 cells; what is stored is 12.1 MB per day.
+- **Failed attempts** are retried (5 times, with a pause); none was left failed. No error from GDEX.
+- **Equivalence.** The day of 8 again with 2 (second): 25 hourly files identical in bytes and
+  arrays. The resumed cache (second, 2020-06-17) against a cache made by the 29-dic version for
+  the El Yeso window: 25 files, identical arrays, cut to that window.
+- **Interruption and resume.** `timeout -s TERM 40` and the same command again. First version:
+  23 locks left by the stopped process (all files were locked at the start); the second pass
+  took them over (same host, process gone) and finished. Second version: no lock left (a file is
+  locked only while it is in flight), 2 files kept, 23 downloaded and 3 cached on the second pass.
+- **Reuse for nearby basins.** Each of the 9 domains alone, through `wrf_saag.fetch` with a real
+  HTTPS source and `max_mb=0`, from the cache of 8: 0 bytes, 0 requests, the 26 files cut in
+  about 1.5 s each, with the attribute `cut_from`. A window not contained in a cached one, or
+  missing a variable, is downloaded (tests).
+- **Storage.** Each cache: 27 files, 12.1-12.6 MB (with the static fields); the window file of
+  latitudes and longitudes 7 MB once.
+- Not measured: more than one job at once (not advised: the limit is per address), days far
+  apart in the period, other sites.
 
 ## chm_run: CHM 1.5.4 on NLHPC with a forkairos forcing (case A)
 

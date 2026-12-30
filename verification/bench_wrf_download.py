@@ -14,12 +14,17 @@ and bytes left in the cache. A basin argument ending in ``.gpkg`` is read with i
 ``reuse``: each basin alone from that cache, through :func:`forkairos.adapters.wrf_saag.fetch`
 with a real HTTPS source: the traffic must be zero and every file cut from the larger window.
 
-``compare``: the hourly files of several caches must hold the same arrays (and the same bytes);
-``--old`` compares them, cut to its window, with a cache made earlier by another version.
+``compare``: the downloaded hourly files (not those cut from them by ``reuse``) that the caches
+have in common must hold the same arrays (and the same bytes); ``--old`` compares them, cut to
+its window, with a cache made earlier by another version.
+
+A SIGTERM (``timeout``, ``scancel``) ends the process as an exception would: the locks of the
+files in flight are released.
 """
 import hashlib
 import json
 import resource
+import signal
 import sys
 import time
 from pathlib import Path
@@ -51,7 +56,13 @@ def tree(path: Path) -> dict:
 
 
 def peak_mb() -> float:
-    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)      # Linux: KiB
+    """Peak resident memory of this process (Linux: ru_maxrss in KiB)."""
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+
+
+def peak_children_mb() -> float:
+    """Largest peak of the processes that ended (the metadata processes)."""
+    return round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024, 1)
 
 
 def run(cache, workers, day, items):
@@ -62,6 +73,7 @@ def run(cache, workers, day, items):
     wall = time.time() - t0
     return {"workers": int(workers), "day": day, "wall_s": round(wall, 1),
             "MB_per_s_wall": round(stats.get("MB", 0) / wall, 2), "peak_memory_MB": peak_mb(),
+            "peak_memory_metadata_process_MB": peak_children_mb(),
             "download": stats, "cache": tree(cache)}
 
 
@@ -83,11 +95,22 @@ def _arrays(f):
         return {v: ds[v].values for v in ds.data_vars}, json.loads(ds.attrs["window"])
 
 
+def downloaded(d: Path) -> set:
+    """Names of the hourly files of a cache that were downloaded, not cut from another one."""
+    out = set()
+    for p in d.glob("saag_20*.nc"):
+        with xr.open_dataset(p) as ds:
+            if "cut_from" not in ds.attrs:
+                out.add(p.name)
+    return out
+
+
 def compare(dirs, old=None):
     dirs = [Path(d) for d in dirs]
-    names = sorted(p.name for p in dirs[0].glob("saag_20*.nc"))
-    res = {"files": len(names), "same_names": all(sorted(p.name for p in d.glob("saag_20*.nc")) == names
-                                                  for d in dirs[1:])}
+    sets = [downloaded(d) for d in dirs]
+    names = sorted(set.intersection(*sets))
+    res = {"files": len(names), "same_names": all(s == sets[0] for s in sets[1:]),
+           "files_per_dir": {d.name: len(s) for d, s in zip(dirs, sets)}}
     md5 = lambda f: hashlib.md5(f.read_bytes()).hexdigest()   # noqa: E731
     res["identical_bytes"] = all(md5(dirs[0] / n) == md5(d / n) for n in names for d in dirs[1:])
     same = True
@@ -102,7 +125,7 @@ def compare(dirs, old=None):
         checked, equal = 0, True
         for f in sorted(old.glob("saag_20*.nc")):
             stamp = f.name.split("_")[1]
-            new = [p for p in dirs[0].glob(f"saag_{stamp}_*.nc")]
+            new = [dirs[0] / n for n in names if n.startswith(f"saag_{stamp}_")]
             if not new:
                 continue
             o, (j0, j1, i0, i1) = _arrays(f)
@@ -126,6 +149,9 @@ if __name__ == "__main__":
         i = args.index("--old")
         old = args[i + 1]
         del args[i:i + 2]
+    def _term(signum, frame):
+        raise SystemExit(143)
+    signal.signal(signal.SIGTERM, _term)
     import logging
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")
     cmd = args[0]

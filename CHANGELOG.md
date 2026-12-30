@@ -1,5 +1,38 @@
 # Changelog
 
+## Large downloads — 2026-12-30 (branch `v0.3`, not tagged)
+
+### Verified
+
+- NLHPC, one day of the window of 8 basins and El Yeso (26 files): 289, 150 and 77 s with 2, 4
+  and 8 simultaneous requests (first version: 245, 406, 207 s); 416-423 MB per day instead of
+  750; files identical between runs and with a cache of the earlier version; no lock left after
+  a SIGTERM; nearby basins cut from the cache with no traffic
+  (`verification/results/bench_wrf_download.json`).
+
+### Added
+
+- `forkairos` command: `fetch PROVIDER` (the app's job, without the app), `resume JOB`,
+  `prefetch-wrf` (one download for the window of several basins, `--dry-run` to estimate).
+- `workers` (simultaneous requests) in `wrf_saag.fetch`, `prefetch`, `HttpSource`,
+  `app.core.new_job` and the app (4 by default, at most 10: the NCAR GDEX limit per user).
+- Shared cache folder: `--cache-dir`, `$FORKAIROS_CACHE`, *Carpeta de caché* in the app. Two
+  processes on one cache do not download the same file twice; a file in a cached larger window
+  is cut from it (`cut_from` attribute).
+- Download statistics in the provenance: files, cached, cut, MB, MB/s, requests, failed attempts.
+- `examples/slurm_wrf_saag.sh`; `verification/bench_wrf_download.py` and its Slurm job.
+
+### Changed
+
+- WRF-SAAG over HTTPS: the HDF5 structure is read in separate processes and in 64 KB blocks
+  (h5py serializes calls in a process; 1 MB blocks were half the traffic). The `saag` extra
+  needs `h5py` and `requests` only (`fsspec` and `aiohttp` are no longer used).
+- A file is locked only while it is downloaded; the app's job ends cleanly on SIGTERM.
+
+### Fixed
+
+- Up to 24 requests could be in flight to NCAR GDEX (2 files × 12 ranges), over its limit of 10.
+
 ## WRF-SAAG for CHM, operational — 2026-12-29 (branch `v0.3`, not tagged)
 
 ### Verified

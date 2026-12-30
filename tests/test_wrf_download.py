@@ -79,9 +79,31 @@ class FakeSession:
 
 
 def http(root, workers, **k):
-    src = W.HttpSource(base_url="https://data.gdex.ucar.edu/d616000", workers=workers, retries=3)
+    """The real HttpSource on a fake session (metadata in this process: a child would not see it)."""
+    src = W.HttpSource(base_url="https://data.gdex.ucar.edu/d616000", workers=workers, retries=3,
+                       metadata_processes=0)
     src.session = FakeSession(root, **k)
     return src
+
+
+class LocalHttp(W.HttpSource):
+    """HttpSource whose "server" is a local folder (base_url): rebuilt as it is in the metadata
+    processes, so the pipeline of :func:`download` runs for real, offline."""
+
+    def _size(self, url):
+        self._count(requests=1)
+        return os.path.getsize(url)
+
+    def _range(self, url, start, size, what="chunks"):
+        with self._streams:
+            with open(url, "rb") as fh:
+                fh.seek(start)
+                b = fh.read(size)
+        self._count(requests=1)
+        with self._lock:
+            self.bytes += len(b)
+            self.stats[f"bytes_{what}"] += len(b)
+        return b
 
 
 def test_stream_limit_is_the_gdex_one():
@@ -108,6 +130,25 @@ def test_requests_in_flight_never_exceed_workers(archive, tmp_path, workers):  #
         with xr.open_dataset(a.target) as x, xr.open_dataset(b.target) as y:
             for v in a.names:
                 assert np.array_equal(x[v].values, y[v].values)
+
+
+def test_metadata_in_separate_processes(archive, tmp_path):  # noqa: F811
+    root, lat, lon = archive
+    src = LocalHttp(base_url=str(root), workers=4)
+    assert src.metadata_processes == 2
+    reqs = W.plan(domain(lat, lon), DAY, DAY, None, tmp_path / "c", W.LocalSource(root))[:6]
+    stats = W.download(reqs, src)
+    assert stats["downloaded"] == 6 and stats["metadata_processes"] == 2
+    assert stats["bytes_metadata"] > 0 and stats["bytes_chunks"] > 0      # both counted, children included
+    assert abs(stats["MB"] - (stats["bytes_metadata"] + stats["bytes_chunks"]) / 2**20) <= 0.06
+    ref = W.plan(domain(lat, lon), DAY, DAY, None, tmp_path / "ref", W.LocalSource(root))[:6]
+    W.download(ref, W.LocalSource(root))
+    for a, b in zip(reqs, ref):
+        with xr.open_dataset(a.target) as x, xr.open_dataset(b.target) as y:
+            for v in a.names:
+                assert np.array_equal(x[v].values, y[v].values)
+    with pytest.raises(ValueError, match="at least one"):
+        W.HttpSource(workers=2, metadata_processes=2)
 
 
 def test_failed_attempts_are_retried_and_counted(archive, tmp_path):  # noqa: F811

@@ -228,6 +228,22 @@ A download can also bring a DEM of the basin (`forkairos.dem`: Copernicus GLO-30
 ALOS AW3D30), first and in seconds, or only the DEM; it is saved in the job folder and can be
 downloaded from the app. The interface is in Spanish.
 
+## Without the app (scripts, Slurm, cron)
+
+```bash
+forkairos fetch wrf_saag --basin basin.gpkg --start 2020-06-17 --end 2020-06-19 \
+    --work-dir WORK --cache-dir ~/forkairos_cache --workers 4 --humidity clip
+forkairos resume WORK/jobs/<job>                 # after a failure, a time limit or scancel
+forkairos prefetch-wrf --basin a.gpkg --basin b.gpkg --start ... --end ... --dry-run
+```
+
+`fetch` makes the same job folder as the app. The cache (`--cache-dir`, else `$FORKAIROS_CACHE`)
+can be shared: nothing is downloaded twice, an interrupted download goes on where it stopped, and
+for WRF-SAAG the basins inside a window already downloaded are cut from it with no traffic.
+At most `--workers` requests go to NCAR GDEX at once (4 by default; its limit is 10 per user).
+No MPI, Slurm or Dask is needed; `examples/slurm_wrf_saag.sh` is a Slurm example. Measured on
+NLHPC: `verification/README.md`, case `bench_wrf_download`.
+
 ## Development
 
 ```bash

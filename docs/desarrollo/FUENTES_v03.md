@@ -136,7 +136,7 @@ diarias distintas; forkairos no las compara ni las corrige.
 - **Aplicación**: WRF-SAAG y CR2MET (v2.5, R1, NRT, best) como productos; ver §8.
 - **Guarda**: `scaling` sigue rechazando una fuente proyectada (la opción B no se implementa).
 
-Dependencias: `pip install "forkairos[saag]"` (h5py, fsspec, aiohttp, requests) y
+Dependencias: `pip install "forkairos[saag]"` (h5py, requests) y
 `"forkairos[cr2met]"` (requests). El archivo HRES usa `"forkairos[hres]"` (eccodes). No hay
 dependencias nuevas obligatorias.
 
@@ -385,3 +385,27 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
     otros dominios o proyecciones sin comprobarla.
 - **Aplicación:** CR2MET se ve y se descarga como referencia diaria, pero no se exporta a CHM ni
   a MuSA. WRF-SAAG se exporta a CHM previo remuestreo, y no a MuSA.
+
+## 11. Descargas grandes (30-dic-2026)
+
+Pedido del usuario: descargas no interactivas, caché compartida, sin duplicados, reanudables,
+reutilización para cuencas cercanas, límites de tráfico configurables y un benchmark acotado en
+NLHPC. Sin dependencias de MPI, Slurm ni Dask: no hicieron falta (la biblioteca estándar basta).
+
+- **Límite del proveedor [C].** NCAR GDEX: 10 descargas simultáneas por usuario; puede bloquear
+  la IP (FAQ de GDEX, consultada el 30-dic-2026). La versión anterior podía tener 24 en curso.
+  Ahora `workers` (4 por omisión, máx. 10) acota todas las solicitudes de un proceso.
+- **Por qué los hilos no bastaban [C].** h5py ejecuta una llamada a la vez aun desde hilos
+  (2 archivos: 20,3 s con 2 hilos, 21,1 s en serie), y leer la estructura de un archivo es una
+  cadena de ~21 solicitudes (~8 s). Se lee en procesos aparte (`workers // 2`), con bloques de
+  64 KB en vez de 1 MB (1,3 MB de estructura por archivo en vez de 14).
+- **Cuencas cercanas [C].** Los bloques HDF5 son de 1014 × 736 celdas; las 8 cuencas y El Yeso
+  caen en el mismo. `prefetch-wrf` baja una vez la ventana que las contiene (junio 2020: ~14 GB
+  en vez de ~115 GB por separado) y cada cuenca se recorta de ella sin tráfico, con los mismos
+  valores. Un recorte solo se hace si la ventana guardada contiene la pedida y tiene todas las
+  variables; si no, se descarga.
+- **Benchmark [C]** (`verification/README.md`, caso `bench_wrf_download`): un día, 26 archivos,
+  2/4/8 solicitudes: 289/150/77 s, ~420 MB, sin fallas finales; archivos idénticos entre
+  corridas y con la versión anterior; sin bloqueos huérfanos tras SIGTERM.
+- **Pendiente [T].** Varios trabajos simultáneos (no recomendado: el límite es por dirección),
+  descargas multianuales (no autorizadas todavía), y días alejados del período medido.

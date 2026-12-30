@@ -132,8 +132,9 @@ python -m venv ~/venvs/forkairos && source ~/venvs/forkairos/bin/activate
 pip install "forkairos[arco,hres] @ git+https://github.com/Jano01/forkairos.git@v2"
 \end{lstlisting}
 Para fijar una versión exacta, se cambia \code{@v2} por un commit o una etiqueta. Conviene correr
-desde un disco de trabajo con espacio, porque las cachés se crean en la carpeta actual. Si los
-nodos de cálculo no tienen internet, se descarga en el nodo de acceso.
+desde un disco de trabajo con espacio, porque las cachés se crean en la carpeta actual (o en
+\code{FORKAIROS_CACHE}, \S\ref{sec:masivas}). Para WRF-SAAG con la v0.3 se agrega el grupo
+\code{saag}; las descargas sin aplicación y con Slurm están en \S\ref{sec:masivas}.
 
 % ======================================================================
 \section{Elegir el producto}
@@ -386,6 +387,81 @@ python -m forkairos.hres_archive verify   archivo.yaml
 Lo caro es el tráfico, porque cada campo se baja del archivo global. Para El Yeso a 0,1°, con las
 corridas de 00 y 12~UTC hasta 144~h, son 764~MB por corrida (545~GB al año), aunque lo que se guarda
 son unos 65~MB al año.
+
+% ======================================================================
+\section{Descargas grandes, sin aplicación y en un clúster \vtres}
+\label{sec:masivas}
+
+Nada de esta sección necesita un clúster: los mismos comandos corren en un computador personal.
+Un clúster sirve para dejar una descarga larga corriendo sin el computador encendido.
+
+\paragraph{Solicitudes simultáneas.} NCAR GDEX permite \textbf{10 descargas simultáneas por
+usuario} y puede bloquear la IP de quien lo sature (FAQ de GDEX, consultada el 30-dic-2026).
+\fk{} nunca tiene más de \code{workers} solicitudes en curso (4 por omisión, 10 como máximo).
+El límite es por dirección: cuentan todas las descargas que corren a la vez desde el mismo
+computador o desde el mismo clúster, que suele salir a internet por una sola dirección. Por eso
+no conviene lanzar arreglos de trabajos (\emph{job arrays}) de descargas.
+
+\paragraph{Cuánto tarda.} Un día de las ocho variables de CHM para la ventana de las ocho cuencas
+y la malla de El Yeso (26 archivos horarios), en un nodo del NLHPC, con un día distinto en cada
+caso (30-dic-2026, \code{verification/results/bench_wrf_download.json}):
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+solicitudes simultáneas & tiempo & tráfico & velocidad & memoria máxima \\
+\midrule
+2 & 289~s & 423~MB & 1,5~MB/s & 0,4 + 0,4~GB \\
+4 & 150~s & 419~MB & 2,8~MB/s & 0,5 + 2 $\times$ 0,4~GB \\
+8 & 77~s  & 416~MB & 5,5~MB/s & 0,6 + 4 $\times$ 0,4~GB \\
+\bottomrule
+\end{tabular}
+\end{center}
+Lo que se guarda es mucho menos que lo que se transfiere (12~MB por día para esa ventana): HDF5
+obliga a bajar bloques enteros. El tiempo de un mismo número de solicitudes varía con el
+servidor (273 y 289~s con 2 en días distintos). Mientras más solicitudes, más memoria: cada
+proceso que lee la estructura de los archivos ocupa unos 0,4~GB. Con 8, pida al menos 3~GB en
+Slurm.
+
+\paragraph{Caché compartida.} Lo descargado queda en \code{.cache_*} dentro de la carpeta de
+caché: la de \code{--cache-dir}, si no la de la variable \code{FORKAIROS_CACHE}, si no la carpeta
+actual (en la aplicación, \emph{Carpeta de caché}). Una misma caché sirve a varios estudios:
+\begin{itemize}
+  \item lo que ya está no se vuelve a bajar;
+  \item dos descargas que comparten la caché no bajan dos veces el mismo archivo: la segunda espera
+        a la primera;
+  \item si una descarga se corta (falla de red, límite de tiempo, \code{scancel}), al repetirla
+        sigue donde quedó.
+\end{itemize}
+
+\paragraph{Cuencas cercanas.} WRF-SAAG se descarga en bloques enteros de $1014\times736$ celdas:
+todas las cuencas de Chile central están en el mismo bloque. Bajarlas por separado repite el
+mismo tráfico ocho veces; bajar una vez la ventana que las contiene cuesta lo de una sola, y cada
+cuenca después se recorta de ella sin descargar nada (con los mismos valores):
+\begin{lstlisting}
+forkairos prefetch-wrf --basin a.gpkg --basin b.gpkg ... --start 2020-06-01 --end 2020-06-30 --dry-run
+forkairos prefetch-wrf --basin a.gpkg --basin b.gpkg ... --start 2020-06-01 --end 2020-06-30 --max-mb 20000
+\end{lstlisting}
+El primero solo calcula: para las ocho cuencas de este trabajo, junio de 2020 son unos 14~GB juntas
+y unos 115~GB por separado.
+
+\paragraph{Sin aplicación.} \code{forkairos fetch} crea la misma carpeta de trabajo que la
+aplicación (\code{job.json}, \code{log.txt}, \code{result.nc} y su procedencia) y la corre en el
+momento; termina con código 0 si escribió el resultado, 1 si no:
+\begin{lstlisting}
+forkairos fetch wrf_saag --basin cuenca.gpkg --start 2020-06-17 --end 2020-06-19 \
+    --work-dir outputs/cuencas/x/trabajo --cache-dir ~/forkairos_cache --workers 4 --humidity clip
+forkairos resume outputs/cuencas/x/trabajo/jobs/<trabajo>
+\end{lstlisting}
+Sin instalar el paquete, y lo mismo desde Python:
+\begin{lstlisting}
+PYTHONPATH=forkairos/src python3 -m forkairos.cli fetch ...
+wrf_saag.fetch(..., workers=4, cache_dir=...);   wrf_saag.prefetch(dominios, ...)
+\end{lstlisting}
+
+\paragraph{Con Slurm.} \code{examples/slurm_wrf_saag.sh} es un ejemplo completo: baja la ventana de
+todas las cuencas y luego prepara cada una desde la caché. Un solo trabajo de descarga a la vez,
+con \code{--workers 4} (8 si es la única descarga desde el clúster); si Slurm lo detiene por
+tiempo, se vuelve a enviar y continúa. Con cron basta llamar a los mismos comandos.
 
 % ======================================================================
 \section{Revisar lo que se obtuvo}

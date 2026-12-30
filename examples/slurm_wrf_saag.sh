@@ -2,7 +2,7 @@
 #SBATCH -J forkairos_wrf
 #SBATCH -p main
 #SBATCH -n 1
-#SBATCH -c 2
+#SBATCH -c 3
 #SBATCH --mem=4G
 #SBATCH -t 04:00:00
 #SBATCH -o logs/%x_%j.out
@@ -16,7 +16,9 @@
 #
 # - ONE job downloads at a time: NCAR GDEX allows 10 simultaneous requests per user, and the
 #   nodes of a cluster usually reach the internet through the same address. Do not launch job
-#   arrays of downloads; use --workers 4 (at most 10, counting every download running).
+#   arrays of downloads; use --workers 4 (at most 10, counting every download running; 8 if this
+#   is the only download: on NLHPC one day took 150 s with 4 and 77 s with 8, and 8 needs about
+#   2.2 GB of memory and 5 cores: -c 5 --mem=4G).
 # - The cache is shared: put it where every study can read it (FORKAIROS_CACHE or --cache-dir).
 #   What is there is never downloaded again, and two jobs on the same cache wait for each other.
 # - If the job is stopped (time limit, scancel), run it again: it continues where it stopped.
