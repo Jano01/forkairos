@@ -36,7 +36,8 @@ installed. Each case below is marked:
 | `hres_archive_estimates` | `python -m forkairos.hres_archive estimate` + one measured run at 0.1 degree | archive: traffic, storage, mirror history (v0.3) | ECMWF Open Data, ~57 MB | [C] `results/hres_archive_estimates.json` |
 | `bench_wrf_download` | `bench_wrf_download.py` + `slurm/bench_wrf_download.sh` | performance and reliability of downloads (v0.3) | NCAR GDEX ~2.3 GB per run; NLHPC | [C] 2, 4 and 8 simultaneous requests; equivalence, resume, reuse `results/bench_wrf_download.json` |
 | `wrf_archive` | `wrf_archive_check.py` | integrity and coverage of a downloaded archive (v0.3) | NCAR GDEX 12.3 GB; NLHPC | [C] June 2020, 8 basins and El Yeso: archive complete; 5 basins prepared, 4 refused by negative `Q2` `results/wrf_archive_2020-06.json` |
-| `chm_humidity_preserve` | `chm/aceptacion.sh` (cases `C_rh`, `P_rh`) | how CHM uses `rh` above 100 % (v0.3) | NLHPC | code read [C]; the two runs queued (jobs 19893401-2) [T] |
+| `q2_negative` | `q2_negative_compare.py`, `wrf_archive_check.py` | product values, treatments against neighbours (v0.3) | NCAR GDEX 1.5 GB (2 original files); NLHPC | [C] negative `Q2` is in the product; treatments compared; near-zero `Q2` found `results/q2_negative_2020-06.json` |
+| `chm_humidity_preserve` | `chm/aceptacion.sh` (cases `C_rh`, `P_rh`) | how CHM uses `rh` above 100 % (v0.3) | NLHPC | code and MeteoIO 2.8.0 binary [C]; the two runs queued (jobs 19894461-2) [T] |
 | `chm_acceptance_wrf` | `chm_acceptance_wrf.py` + `chm/aceptacion.sh` | model compatibility with a projected source (v0.3) | NCAR GDEX ~1.3 GB; NLHPC | [C] runs through the app path with the humidity policy `clip`; SWE extremes traced to CHM's avalanches, mass balance closed `results/chm_acceptance_wrf*.json` |
 
 ## Data (`local_data.json`)
@@ -538,6 +539,33 @@ the job follows `examples/slurm_wrf_saag.sh` (one job, 8 requests, `forkairos pr
   ended `FAILED` for that reason (the download had finished); job 19893879 prepared the rest. How
   to treat negative `Q2` is the user's decision [T]; nothing was changed.
 
+## q2_negative: WRF-SAAG's negative and near-zero `Q2` (v0.3)
+
+Asked by the user, 30-dic-2026, before any treatment is approved. Nothing in the cache changes.
+
+- **The values are in the product** [C]. Two complete original files (2020-06-13 18:00 and
+  06-26 15:00, 754 and 746 MB, job 19894404, MD5 in the result) read with netCDF4 with masking and
+  scaling off, no forkairos code: `Q2` is `float32` with no scale or offset ("QV at 2 M", kg kg-1,
+  zlib); the 11 raw fields in the window are bit-identical to the cache. Over the whole South
+  America grid these hours have 3 and 1 negative `Q2`, all inside the basins' window, in warm
+  cells (T2 284-287 K) with positive neighbours (3x3 means 1.3-2.9 g/kg).
+- **The treatments against the neighbours** (`q2_negative_compare.py`, read only, using
+  `forkairos.humidity.treat_negative`): 55 negative values in runs of 1 h (28), 2 h (6 runs),
+  4 h (2) and 7 h (1, cell 682/448). Reference: the mean of the valid 8 neighbouring cells in the
+  same hour (no treatment uses it). Median absolute difference in `Q2`: `clip_zero` 1.63 g/kg
+  (all 55); `interpolate` 0.45 g/kg with `max_gap` 3 h (40 values), 0.59 with 6 h (48), 0.89 with
+  12 h (55). By run length (12 h): 1 h 0.46 against 1.22 for `clip_zero`; 2 h 0.38 against 0.95;
+  4 h 1.92 against 2.37; 7 h 2.06 against 2.32. In relative humidity: 13 against 17 percentage
+  points (the neighbourhood is dry and uneven: median 16.9 %).
+- **The policies on the four refused domains** (job 19894457, cache only, a test folder: the
+  domains were not prepared): `clip_zero`, `interpolate` 3, 6 and 12 h. With `interpolate`, `huss`
+  and `hurs` pass; **all 16 runs still fail**, on `tdps` below 173 K.
+- **Near-zero `Q2`** [C]: 188 values at or below 1e-7 kg/kg in the window (114 cells, 91 hours), 4
+  exactly 0, 371 at or below 1e-6. In 12 of them (11 cells, 8 hours, T2 248-261 K, `Q2` at most
+  1.8e-8) the dew point forkairos derives is below 173 K, the lower bound of the validation; only
+  2 are next to a negative value. This is what still refuses the four domains [T: the user's
+  decision; CHM does not use `tdps`].
+
 ## chm_humidity_preserve: what CHM 1.5.4 does with `rh` above 100 % (v0.3)
 
 Asked by the user with the humidity policy `preserve`. CHM is not modified.
@@ -551,13 +579,23 @@ Asked by the user with the humidity policy `preserve`. CHM is not modified.
   - FSM (`Qa = rh/100 · Qs`, Magnus over water), PBSM3D (over water), `Sicart_ilwr` (MeteoIO) and
     `Walcek_cloud` (bounds `rh_700` to 0-1) use the face's `rh`;
   - `e_s` of MeteoIO is over ice below 0 °C; forkairos writes `rh` over liquid water. Below 0 °C
-    CHM's vapour pressure is then lower than the product's: 5 % at -5 °C, 9 % at -10 °C, 18 % at
+    CHM's vapour pressure is then lower than the product's: 5 % at -5 °C, 9.5 % at -10 °C, 18 % at
     -20 °C. This concerns every forkairos forcing (and SnowDA7's file it was checked against), not
     only `preserve` [T: the user's decision].
 - **Runs** [T]: the case W configuration (W_diag, 17-19 Jun 2020) with `rh`, `t` and `ilwr` as
   outputs, with the `clip` forcing (`C_rh`) and with the `preserve` one (`P_rh`; the same file but
   `rh`: 2572 of 43,200 values above 100 %, max. 134.7 %, `tdps` consistent within 3e-13). Queued
-  on NLHPC (expected start 30-dic-2026 18:55).
+  on NLHPC (jobs 19894461-2, expected start 30-dic-2026 18:55 and 19:56).
+- **MeteoIO 2.8.0, the library linked to CHM 1.5.4 on NLHPC** (`ldd` of `CHM`), called through
+  ctypes: `vaporSaturationPressure` is over ice below 273.16 K (259.574 Pa at -10 °C, 102.806 Pa
+  at -20 °C; over water 287.0 and 126.0 Pa) [C]. `forkairos.writers.chm.meteoio_saturation`
+  reproduces it within 2e-3 Pa (test).
+- **Optional conversion** (`chm.write(rh_basis="meteoio")`, default `"water"`): writes
+  `rh * e_s,water / e_s,MeteoIO`, so `rh_from_obs` and `Sicart_ilwr` get the product's vapour
+  pressure back (test); but the face `rh` is then on an ice basis and FSM and PBSM3D, which use
+  saturation over water, get 10.5 % more vapour at -10 °C and 22 % at -20 °C. Without it they get
+  about the product's vapour and the interpolation and `Sicart_ilwr` get less. No basis is right
+  for every CHM module: the user's decision [T].
 
 ## chm_run: CHM 1.5.4 on NLHPC with a forkairos forcing (case A)
 

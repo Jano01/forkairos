@@ -893,8 +893,17 @@ def prefetch(domains: list[Domain], start: str, end: str, variables: list[str] |
 
 # --------------------------------------------------------------------------- convert
 
-def from_files(requests: list[Request], start: str | None = None, end: str | None = None) -> base.Fetched:
-    """Build the intermediate dataset (native Lambert grid, dims y/x, 2D lat/lon)."""
+def from_files(requests: list[Request], start: str | None = None, end: str | None = None,
+               negative_humidity: str = "error", max_gap_h: int = 3) -> base.Fetched:
+    """Build the intermediate dataset (native Lambert grid, dims y/x, 2D lat/lon).
+
+    ``negative_humidity`` (:data:`forkairos.humidity.NEGATIVE_POLICIES`): what to do with a
+    negative ``Q2`` (in the product: the cache keeps it). ``"error"`` (default) leaves it, so the
+    validation refuses the ``huss``/``hurs`` that follow; ``"clip_zero"`` sets it to 0;
+    ``"interpolate"`` fills runs of at most ``max_gap_h`` hours linearly in time. Before
+    ``huss`` and ``hurs`` are derived, so every humidity variable follows from the same ``Q2``;
+    recorded in the history and the provenance (``config["negative_humidity"]``)."""
+    from forkairos.humidity import treat_negative
     static_req = next(r for r in requests if r.kind == "static")
     hours = [r for r in requests if r.kind == "hour"]
     variables = hours[0].body["variables"]
@@ -928,8 +937,11 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
         out["tas"] = grid(h["T2"])
     if "ps" in variables:
         out["ps"] = grid(h["PSFC"])
+    neg = None
     if {"huss", "hurs"} & set(variables):
-        q = grid(h["Q2"] / (1.0 + h["Q2"]))
+        q2, neg = treat_negative(h["Q2"], negative_humidity, max_gap_h, name="Q2")
+        prov.config["negative_humidity"] = neg
+        q = grid(q2 / (1.0 + q2))
         if "huss" in variables:
             out["huss"] = q
         if "hurs" in variables:
@@ -975,20 +987,37 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
     out = base.order_dims(out)
     out = schema.finalize(out, product=PRODUCT, crs=crs_proj4(), **{schema.HEIGHTS_ATTR: "2 10"},
                           source="NCAR GDEX d616000 (WRF-SAAG), doi:10.5065/6XQW-ZB02, CC BY 4.0")
+    if neg and neg.get("changed"):
+        what = ("set to 0" if neg["policy"] == "clip_zero"
+                else f"interpolated linearly in time (runs of at most {neg['max_gap_h']} h)")
+        step = (f"humidity_negative: {neg['changed']} negative Q2 values {what}, policy "
+                f"'{neg['policy']}'; the cache keeps the product's values")
+        for v in ("huss", "hurs", "tdps"):
+            if v in out:
+                out[v] = schema.with_history(out[v], step)
+        prov.notes.append(f"Negative Q2 in the product: {neg['negative']} values in {neg['hours']} hours and "
+                          f"{neg['cells']} cells (minimum {neg['min']:.4g} kg/kg), {what}; huss, hurs and tdps "
+                          "derived from the treated Q2")
+    elif neg and neg.get("negative"):
+        prov.notes.append(f"Negative Q2 in the product: {neg['negative']} values (minimum {neg['min']:.4g} kg/kg), "
+                          "left as they are (negative-humidity policy 'error')")
     return base.Fetched(out, prov)
 
 
 def fetch(domain: Domain, start: str, end: str, variables: list[str] | None = None,
           cache_dir: str | Path = ".cache_wrf_saag", source: Source | None = None,
           root: str | Path | None = None, max_mb: float | None = 2000.0,
-          workers: int = DEFAULT_WORKERS) -> base.Fetched:
+          workers: int = DEFAULT_WORKERS, negative_humidity: str = "error", max_gap_h: int = 3) -> base.Fetched:
     """Download (or reuse the cache, or read local files with ``root``) and convert.
 
     ``max_mb`` stops before downloading more than that (the estimate of :func:`traffic_mb`);
     pass ``None`` to lift the limit. A month of the default variables is about 18 GB of
     transfer, whatever the size of the domain (whole chunks are fetched). ``workers``: requests
     in flight at once (1 to :data:`MAX_STREAMS`, the GDEX limit per user). The cache can be
-    shared by several studies and processes (:func:`download`)."""
+    shared by several studies and processes (:func:`download`). ``negative_humidity`` and
+    ``max_gap_h``: see :func:`from_files` (the cache is never changed)."""
+    from forkairos.humidity import check_negative_policy
+    check_negative_policy(negative_humidity)
     if root is not None:
         source = LocalSource(root)
     source = source or HttpSource(workers=workers)
@@ -998,6 +1027,6 @@ def fetch(domain: Domain, start: str, end: str, variables: list[str] | None = No
         raise ValueError(f"About {need:.0f} MB to download from NCAR GDEX (limit max_mb={max_mb:.0f}); "
                          "shorten the period, choose fewer variables, or raise max_mb")
     stats = download(reqs, source)
-    fetched = from_files(reqs, start=start, end=end)
+    fetched = from_files(reqs, start=start, end=end, negative_humidity=negative_humidity, max_gap_h=max_gap_h)
     fetched.provenance.config["download"] = stats
     return fetched

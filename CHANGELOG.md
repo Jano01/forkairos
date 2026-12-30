@@ -1,5 +1,35 @@
 # Changelog
 
+## Negative humidity policies; `rh` basis for CHM — 2026-12-30 (branch `v0.3`, not tagged)
+
+### Added
+
+- Negative-humidity policies for WRF-SAAG's `Q2` (`forkairos.humidity.treat_negative`), separate
+  from the supersaturation policy: `"error"` (default), `"clip_zero"`, `"interpolate"` (linear in
+  time, runs of at most `max_gap_h` hours, 3 by default, with valid values on both sides; refuses
+  otherwise). Applied before `huss`/`hurs`/`tdps` are derived; the cache keeps the product's
+  values; history `humidity_negative` and `config.negative_humidity` in the provenance. In
+  `wrf_saag.fetch`, `app.core.new_job`, the command line (`--negative-humidity`, `--max-gap-h`) and
+  the app.
+- `chm.write(rh_basis="meteoio")` / `core.export_chm(rh_basis=)` and the app: an optional `rh`
+  that gives CHM's MeteoIO saturation (over ice below 0 °C) the product's vapour pressure.
+  Default `"water"`, unchanged. `chm.meteoio_saturation`.
+- `verification/q2_negative_compare.py`.
+
+### Verified
+
+- The negative `Q2` is in the original WRF-SAAG files (two complete files read with netCDF4,
+  bit-identical to the cache). MeteoIO 2.8.0 (the library of CHM 1.5.4 on NLHPC), called directly,
+  saturates over ice below 273.16 K.
+
+### Found in use
+
+- WRF-SAAG has near-zero `Q2` (188 values at or below 1e-7 kg/kg in June 2020); 12 give a dew
+  point below 173 K, which the validation refuses: with any negative-humidity policy the four
+  Andean domains of June 2020 are still refused. Not treated: the user's decision.
+- CHM 1.5.4 mixes saturation bases (MeteoIO over ice in `rh_from_obs` and `Sicart_ilwr`, over
+  water in FSM and PBSM3D): no `rh` basis is right for every module.
+
 ## Humidity policy `preserve`; June 2020 archive — 2026-12-30 (branch `v0.3`, not tagged)
 
 ### Added

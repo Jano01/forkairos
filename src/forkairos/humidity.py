@@ -169,3 +169,80 @@ def _preserve(ds: xr.Dataset, provenance=None) -> xr.Dataset:
         warnings.warn(f"Humidity policy 'preserve': hurs disagrees with {agree} (percentage points) in the "
                       "product itself; nothing was changed", SupersaturationWarning, stacklevel=3)
     return ds
+
+
+# --------------------------------------------------------------------------- negative humidity
+# WRF-SAAG's Q2 (a mixing ratio) is negative at isolated cells and hours (June 2020: 55 values,
+# checked against complete original files read with netCDF4). A separate choice from the
+# supersaturation policy above.
+NEGATIVE_POLICIES = ("error", "clip_zero", "interpolate")
+MAX_GAP_H = 3          # hours: longest run of invalid values ``interpolate`` fills (an operational choice [P])
+_RECORD_CHANGES = 200  # changed values listed one by one in the provenance
+
+
+def check_negative_policy(policy: str) -> str:
+    if policy not in NEGATIVE_POLICIES:
+        raise ValueError(f"Unknown negative-humidity policy {policy!r}; choose one of {NEGATIVE_POLICIES}")
+    return policy
+
+
+def _runs(bad: np.ndarray) -> list[tuple[int, int]]:
+    """(start, stop) of the runs of True in a 1-D boolean array."""
+    d = np.diff(np.concatenate([[0], bad.astype("i1"), [0]]))
+    return list(zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]))
+
+
+def treat_negative(q: xr.DataArray, policy: str = "error", max_gap: int = MAX_GAP_H,
+                   name: str = "Q2") -> tuple[xr.DataArray, dict]:
+    """Negative values of a humidity field ``q`` (dims time + two spatial dims, hourly).
+
+    - ``"error"``: nothing changes (the validation refuses what follows from them);
+    - ``"clip_zero"``: set to 0;
+    - ``"interpolate"``: linear in time, cell by cell, only for runs of at most ``max_gap``
+      hours with a valid value just before and just after; any other run is refused (with
+      what it would need), and nothing is changed.
+
+    Returns the field and a record of every change (counts, cells, hours, the values before and
+    after, the first :data:`_RECORD_CHANGES` one by one). The input is not modified."""
+    check_negative_policy(policy)
+    a = q.values
+    bad = np.isfinite(a) & (a < 0)
+    rec = {"policy": policy, "field": name, "values": int(np.isfinite(a).sum()), "negative": int(bad.sum()),
+           "hours": int(bad.reshape(bad.shape[0], -1).any(axis=1).sum()),
+           "cells": int(bad.any(axis=0).sum()), "min": float(a[bad].min()) if bad.any() else None}
+    if policy == "error" or not bad.any():
+        return q, rec
+    t = q["time"].values
+    if policy == "clip_zero":
+        new = np.where(bad, 0.0, a)
+        idx = list(zip(*np.nonzero(bad)))
+    else:
+        rec["max_gap_h"] = int(max_gap)
+        new = a.copy()
+        idx, refused = [], []
+        for j, i in zip(*np.nonzero(bad.any(axis=0))):
+            col = a[:, j, i]
+            for s, e in _runs(bad[:, j, i]):
+                n = e - s
+                ok = n <= max_gap and s > 0 and e < len(col) and np.isfinite(col[s - 1]) and np.isfinite(col[e]) \
+                    and col[s - 1] >= 0 and col[e] >= 0
+                if not ok:
+                    refused.append({"cell": [int(j), int(i)], "first": str(t[s]), "hours": int(n),
+                                    "edge": bool(s == 0 or e == len(col))})
+                    continue
+                w = np.arange(1, n + 1) / (n + 1)
+                new[s:e, j, i] = col[s - 1] + w * (col[e] - col[s - 1])
+                idx += [(k, j, i) for k in range(s, e)]
+        if refused:
+            longest = max(r["hours"] for r in refused)
+            raise ValueError(
+                f"negative-humidity policy 'interpolate': {len(refused)} runs of negative {name} cannot be "
+                f"interpolated (longest {longest} h, max_gap {max_gap} h; at the period edge: "
+                f"{sum(r['edge'] for r in refused)}); first: {refused[0]}. Use a larger max_gap, 'clip_zero', "
+                "or a longer period")
+    rec["changed"] = len(idx)
+    rec["changes"] = [{"time": str(t[k]), "cell": [int(j), int(i)], "before": float(a[k, j, i]),
+                       "after": float(new[k, j, i])} for k, j, i in idx[:_RECORD_CHANGES]]
+    rec["after_min"], rec["after_max"] = (float(min(c["after"] for c in rec["changes"])),
+                                          float(max(c["after"] for c in rec["changes"])))
+    return q.copy(data=new), rec

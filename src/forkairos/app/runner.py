@@ -74,7 +74,9 @@ def run(job_dir: Path, dem_opener=None) -> Path | None:
         from forkairos.adapters import wrf_saag
         f = wrf_saag.fetch(domain, job["start"], job["end"], job["variables"] or None,
                            cache_dir=job["cache"]["wrf_saag"], max_mb=job.get("max_mb", 2000.0),
-                           workers=job.get("workers") or wrf_saag.DEFAULT_WORKERS)
+                           workers=job.get("workers") or wrf_saag.DEFAULT_WORKERS,
+                           negative_humidity=job.get("negative_humidity", "error"),
+                           max_gap_h=int(job.get("max_gap_h", 3)))
     elif job["kind"] == "cr2met":
         from forkairos.adapters import cr2met       # a daily reference, written as it is (not the forcing format)
         ds, prov = cr2met.fetch(domain, job["start"], job["end"], job["model"], job["variables"] or None,

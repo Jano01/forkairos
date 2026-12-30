@@ -36,7 +36,8 @@ HISTORY_ATTR = "forkairos_history"
 # a variable that already went through one of these is not corrected again by default
 REPEAT_GUARDED = ("elevation", "terrain_radiation")
 HISTORY_CATEGORIES = ("native", "bias_corrected_external", "derived", "horizontal_interpolation", "regrid",
-                      "elevation", "terrain_radiation", "parameterized", "humidity_clip")
+                      "elevation", "terrain_radiation", "parameterized", "humidity_clip",
+                      "humidity_negative")
 
 
 def history(da: xr.DataArray) -> list[str]:
@@ -254,7 +255,13 @@ def validate(ds: xr.Dataset, require: tuple[str, ...] = (), humidity: str = "err
                 rep.add("error", name,
                         f"Values {vmin:.4g} to {vmax:.4g} outside the accepted range {lo:g} to {hi:g} {var.units}"
                         + (" (humidity above saturation in the product: humidity policy 'clip' limits it to "
-                           "100 %, 'preserve' keeps it; see forkairos.humidity)" if name == "hurs" and vmax > hi and vmin >= lo else ""))
+                           "100 %, 'preserve' keeps it; see forkairos.humidity)" if name == "hurs" and vmax > hi and vmin >= lo else "")
+                        + (" (negative humidity in the product: see the negative-humidity policies "
+                           "'clip_zero' and 'interpolate', forkairos.humidity)"
+                           if name in ("huss", "hurs") and vmin < 0 else "")
+                        + (" (air with almost no water vapour: the dew point of such air is not defined; "
+                           "with the negative-humidity policy 'clip_zero' every treated value gives it)"
+                           if name == "tdps" and vmin < lo else ""))
     _cross_checks(ds, rep)
     return rep
 

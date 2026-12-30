@@ -357,8 +357,15 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
     cuencas y El Yeso: 55 valores en 27 horas y 32 celdas, hasta −0,00137 kg/kg
     (`verification/results/wrf_archive_2020-06.json`). La validación rechaza `huss`, `hurs` y
     `tdps` resultantes con cualquier política de humedad: Juncal, Maipo en San Alfonso, Olivares
-    y la malla de El Yeso no se pudieron preparar para ese mes. Sin tratamiento [T]: decisión del
-    usuario.
+    y la malla de El Yeso no se pudieron preparar para ese mes.
+    Verificado con dos archivos originales completos leídos con netCDF4: el valor está en el
+    producto [C]. Políticas disponibles (pedido del usuario, 30-dic-2026), independientes de la
+    sobresaturación: `error` (omisión), `clip_zero`, `interpolate` (lineal en el tiempo, rachas de
+    hasta `max_gap_h`, 3 h por omisión [P]). Contra los vecinos, `interpolate` queda más cerca
+    (mediana 0,45 g/kg contra 1,63 g/kg con `clip_zero`). Pero el producto también trae `Q2` casi
+    nulo (188 valores ≤ 1e-7 kg/kg) y 12 dan un punto de rocío bajo 173 K: con cualquier política
+    los cuatro dominios siguen rechazados. Tratamiento no elegido [T]: decisión del usuario
+    (`verification/README.md`, caso `q2_negative`).
   - **Humedad sobresaturada (hallazgo de uso, 29-dic-2026).** En la extensión de la malla de CHM
     de El Yeso, del 17 al 19 de junio de 2020, `hurs` sobre agua líquida llega a 144 % en la
     grilla nativa: 689 de 51 840 valores sobre 105 % y 4089 sobre 100 %, entre 1294 y 5129 m.
@@ -377,8 +384,10 @@ serie reconstruida: para una serie horaria continua está `adapters.ecmwf_open`.
     la sobresaturación (procedencia, validación, `SupersaturationWarning`). CHM 1.5.4 limita `rh`
     a 10–100 % en cada cara después de interpolar la presión de vapor (`rh_from_obs`), y su
     saturación de MeteoIO es sobre hielo bajo 0 °C, mientras forkairos escribe `rh` sobre agua
-    líquida [C: lectura del código de CHM 1.5.4, eec931d, y de MeteoIO]. Su efecto en una
-    corrida: `verification/README.md`, caso `chm_humidity_preserve`.
+    líquida [C: código de CHM 1.5.4, eec931d, y la función compilada de MeteoIO 2.8.0]. FSM y
+    PBSM3D usan la saturación sobre agua: ninguna base sirve para todos los módulos. Conversión
+    opcional `chm.write(rh_basis="meteoio")`, desactivada por omisión. Su efecto en una corrida:
+    `verification/README.md`, caso `chm_humidity_preserve`.
 - **CR2MET:**
   - La ventana del día no está documentada [T] (ver §1); no se aplica ningún desfase.
   - Sus temperaturas diarias no se convierten a `tas` horaria.

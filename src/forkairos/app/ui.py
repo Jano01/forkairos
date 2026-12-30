@@ -323,6 +323,18 @@ with tab_jobs:
                 max_mb = None
             else:
                 problems.append(f"WRF-SAAG bajaría ~{big:,.1f} GB: confírmalo o acorta el período")
+    negative_humidity, max_gap_h = "error", 3
+    if not dem_only and prov.kind == "wrf_saag":
+        negative_humidity = st.radio(
+            "Humedad negativa (Q2 < 0)", list(core.NEGATIVE_HUMIDITY_OPTIONS),
+            format_func=core.NEGATIVE_HUMIDITY_OPTIONS.get, horizontal=True, key="job_negative_humidity",
+            help="WRF-SAAG trae Q2 negativo en celdas y horas aisladas. «Rechazar» detiene la descarga. «Cero» "
+                 "lo lleva a 0 (humedad nula). «Interpolar» rellena en el tiempo, celda por celda, vacíos de "
+                 "pocas horas con valores válidos antes y después; si hay uno más largo, se detiene. La caché "
+                 "conserva los valores del producto y cada cambio queda en la procedencia.")
+        if negative_humidity == "interpolate":
+            max_gap_h = int(st.number_input("Vacío máximo a interpolar (horas)", min_value=1, max_value=24,
+                                            value=3, step=1, key="job_max_gap_h"))
     humidity = "error"
     if not dem_only:
         humidity = st.radio(
@@ -347,7 +359,8 @@ with tab_jobs:
                            levels, local_path, cache_root=cache_root,
                            dem_product=None if dem_key == "none" else dem_key,
                            dem_resolution=dem_res, dem_only=dem_only, dem_missing_sea=dem_sea, max_mb=max_mb,
-                           humidity=humidity, workers=workers)
+                           humidity=humidity, workers=workers, negative_humidity=negative_humidity,
+                           max_gap_h=max_gap_h)
         core.launch(job)
         st.success(f"Descarga lanzada en segundo plano: {job.name}. Puedes cerrar la app; "
                    "sigue corriendo y el resultado queda en la carpeta de trabajo.")
@@ -551,6 +564,13 @@ with tab_stats:
         chm_humidity = h1.radio("Humedad sobre la saturación", list(core.HUMIDITY_OPTIONS),
                                 index=list(core.HUMIDITY_OPTIONS).index(hum["download_policy"]),
                                 format_func=core.HUMIDITY_OPTIONS.get, key="chm_humidity")
+        chm_basis = h1.radio("Base de la humedad relativa en el forzante", list(core.RH_BASIS_OPTIONS),
+                             format_func=core.RH_BASIS_OPTIONS.get, key="chm_rh_basis",
+                             help="forkairos guarda la humedad respecto del agua líquida. CHM 1.5.4 la convierte "
+                                  "en presión de vapor con MeteoIO, que bajo 0 °C usa la saturación sobre hielo "
+                                  "(9,5 % menos a −10 °C). La conversión hace que CHM recupere la presión de vapor "
+                                  "del producto en rh_from_obs y Sicart_ilwr; FSM y PBSM3D usan la humedad de la "
+                                  "cara respecto del agua, así que ninguna base es exacta para todos los módulos.")
         chm_direction = h2.radio("Dirección del viento indefinida (calma)", list(core.DIRECTION_OPTIONS),
                                  format_func=core.DIRECTION_OPTIONS.get, key="chm_direction",
                                  help="CHM necesita vw_dir en todas partes; una calma no tiene dirección. "
@@ -559,7 +579,7 @@ with tab_stats:
             try:
                 grid = spacing if grid_choice == "custom" else grid_choice
                 out, notes = core.export_chm(path, lapse, value, grid=grid, humidity=chm_humidity,
-                                             undefined_direction=chm_direction)
+                                             undefined_direction=chm_direction, rh_basis=chm_basis)
                 st.session_state.chm_export = (str(out), notes)
             except Exception as exc:
                 st.error(f"{type(exc).__name__}: {exc}")

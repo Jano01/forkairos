@@ -47,7 +47,7 @@ def cmd_fetch(args) -> int:
     job = core.new_job(args.work_dir, P[args.provider], basin, name, args.buffer_km, args.start, args.end,
                        variables, pressure_levels=args.levels, local_path=args.local_path,
                        cache_root=args.cache_dir, max_mb=args.max_mb, humidity=args.humidity,
-                       workers=args.workers)
+                       workers=args.workers, negative_humidity=args.negative_humidity, max_gap_h=args.max_gap_h)
     print(f"[forkairos] job {job}", flush=True)
     code = runner.main([str(job)])
     state = core.read_job(job)
@@ -115,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--humidity", choices=humidity.POLICIES, default="error",
                    help="hurs above saturation: error (refuse), clip (limit to 100 %% in forcings), "
                         "preserve (keep, with warnings)")
+    f.add_argument("--negative-humidity", choices=humidity.NEGATIVE_POLICIES, default="error",
+                   help="WRF-SAAG Q2 < 0: error (refuse), clip_zero, interpolate (short gaps in time)")
+    f.add_argument("--max-gap-h", type=int, default=humidity.MAX_GAP_H,
+                   help="longest run of hours 'interpolate' fills (default %(default)s)")
     f.set_defaults(func=cmd_fetch)
 
     r = sub.add_parser("resume", help="run a job again (the cache is reused)")

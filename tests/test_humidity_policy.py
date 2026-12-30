@@ -276,3 +276,113 @@ def test_preserve_in_the_app_path_and_cli(wet_archive, tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         cli.main(["fetch", "wrf_saag", "--bbox", "-70", "-34", "-69", "-33", "--start", DAY, "--end", DAY,
                   "--humidity", "keep"])
+
+
+# --------------------------------------------------------------------------- negative Q2
+
+def _q(values):
+    t = pd.date_range("2020-06-13", periods=len(values), freq="h")
+    a = np.full((len(values), 2, 2), 0.003)
+    a[:, 0, 0] = values
+    return xr.DataArray(a, dims=("time", "south_north", "west_east"), coords={"time": t})
+
+
+def test_treat_negative_policies():
+    q = _q([0.002, -0.001, -0.0005, 0.004, 0.003, -0.0002])
+    same, rec = humidity.treat_negative(q, "error")
+    assert same is q and rec["negative"] == 3 and rec["hours"] == 3 and rec["cells"] == 1
+    z, rec = humidity.treat_negative(q, "clip_zero")
+    assert float(z.min()) == 0.0 and rec["changed"] == 3 and float(q.min()) < 0       # input untouched
+    with pytest.raises(ValueError, match="period edge: 1"):                          # the last hour has no "after"
+        humidity.treat_negative(q, "interpolate")
+    q = _q([0.002, -0.001, -0.0005, 0.005, 0.003])
+    f, rec = humidity.treat_negative(q, "interpolate", max_gap=3)
+    assert np.allclose(f.values[1:3, 0, 0], [0.003, 0.004])                          # linear between 0.002 and 0.005
+    assert np.array_equal(f.values[:, 1:, :], q.values[:, 1:, :]) and rec["changed"] == 2
+    assert rec["changes"][0] == {"time": "2020-06-13T01:00:00.000000000", "cell": [0, 0], "before": -0.001,
+                                 "after": pytest.approx(0.003)}
+    with pytest.raises(ValueError, match="longest 2 h, max_gap 1 h"):
+        humidity.treat_negative(q, "interpolate", max_gap=1)
+    with pytest.raises(ValueError, match="Unknown negative-humidity policy"):
+        humidity.treat_negative(q, "drop")
+
+
+@pytest.fixture
+def negative_archive(archive):  # noqa: F811
+    """Q2 negative at cell (3, 3) for 2 hours and at cell (5, 2) for 5 hours, as in WRF-SAAG."""
+    root, lat, lon = archive
+    for k, t in enumerate(pd.date_range(DAY, periods=25, freq="h")):
+        with netCDF4.Dataset(root / wrf_saag.hourly_path(t), "a") as nc:
+            if k in (6, 7):
+                nc["Q2"][0, 3, 3] = -0.0012
+            if 10 <= k <= 14:
+                nc["Q2"][0, 5, 2] = -0.0004
+    return root, lat, lon
+
+
+def test_negative_q2_through_the_app_path(negative_archive, tmp_path, monkeypatch):
+    root, lat, lon = negative_archive
+    real = wrf_saag.fetch
+    monkeypatch.setattr(wrf_saag, "fetch", lambda *a, **k: real(*a, **{**k, "root": root}))
+    basin = gpd.GeoDataFrame(geometry=[box(*domain(lat, lon).bbox)], crs="EPSG:4326")
+    want = ["tas", "hurs", "huss", "pr", "uas", "vas", "rsds", "rlds", "ps"]
+    P = core.providers()["wrf_saag"]
+
+    def run(name, **k):
+        job = core.new_job(tmp_path / name, P, basin, "t", 0.0, DAY, DAY, want, cache_root=tmp_path,
+                           humidity="clip", **k)
+        code = runner.main([str(job)])
+        return code, core.read_job(job)
+
+    code, st = run("e")
+    assert code == 1 and "'clip_zero' and 'interpolate'" in st["error"]
+    cache = sorted((tmp_path / ".cache_wrf_saag").glob("saag_2*.nc"))
+    before = {p.name: md5(p) for p in cache}
+    code, st = run("i", negative_humidity="interpolate")                 # the 5-hour run is too long
+    assert code == 1 and "cannot be interpolated" in st["error"] and "longest 5 h" in st["error"]
+    code, st = run("i6", negative_humidity="interpolate", max_gap_h=6)
+    assert code == 0, st.get("error")
+    ds, rec = core.open_result(st["result"], strict=True)
+    neg = rec["config"]["negative_humidity"]
+    assert neg["negative"] == 7 and neg["changed"] == 7 and neg["after_min"] > 0
+    assert "humidity_negative" in schema.history_categories(ds["huss"])
+    assert "humidity_negative" in schema.history_categories(ds["hurs"])
+    assert float(ds["huss"].min()) > 0 and float(ds["hurs"].min()) > 0
+    code, st = run("z", negative_humidity="clip_zero")
+    z_ok = code == 0
+    if z_ok:
+        dz, rz = core.open_result(st["result"], strict=True)
+        assert float(dz["huss"].min()) == 0.0 and rz["config"]["negative_humidity"]["changed"] == 7
+    else:                                                              # dew point of dry air below the valid range
+        assert "tdps" in st["error"]
+    assert {p.name: md5(p) for p in cache} == before                      # the cache keeps the product's values
+    with pytest.raises(ValueError, match="negative-humidity policy"):
+        core.new_job(tmp_path / "x", P, basin, "t", 0.0, DAY, DAY, want, cache_root=tmp_path,
+                     negative_humidity="mean")
+
+
+# --------------------------------------------------------------------------- rh basis for CHM
+
+def test_meteoio_saturation_matches_the_compiled_library():
+    # values returned by mio::Atmosphere::vaporSaturationPressure of MeteoIO 2.8.0 (the library of
+    # CHM 1.5.4 on NLHPC), called through ctypes on 30-dic-2026
+    lib = {10.0: 1229.008, 1.0: 657.235, 0.01: 611.730, 0.0: 611.226, -0.01: 610.722, -5.0: 401.607,
+           -10.0: 259.574, -20.0: 102.806, -30.0: 37.637}
+    for tc, es in lib.items():
+        assert float(chm.meteoio_saturation(tc + 273.15)) == pytest.approx(es, abs=2e-3)
+
+
+def test_rh_basis_meteoio_keeps_the_vapour_pressure(tmp_path):
+    ds = _ds()                                    # tas 260 K
+    prov = Provenance(product="test")
+    p = chm.write(ds, tmp_path / "m.nc", prov, humidity="clip", rh_basis="meteoio")
+    w = chm.write(ds, tmp_path / "w.nc", Provenance(product="test"), humidity="clip")
+    with xr.open_dataset(p) as m, xr.open_dataset(w) as c:
+        e_chm = m["rh"].values / 100 * chm.meteoio_saturation(m["t"].values + 273.15)
+        e_fk = c["rh"].values / 100 * saturation_vapour_pressure(c["t"].values + 273.15)
+        assert np.allclose(e_chm, e_fk, rtol=1e-9)
+        assert float(m["rh"].max()) > 100                 # saturated over water is above 100 % over ice
+    rec = prov.config["rh_basis"]
+    assert rec["basis"] == "meteoio" and rec["factor_min"] > 1 and rec["above_100_after"] > 0
+    with pytest.raises(ValueError, match="rh_basis"):
+        chm.write(ds, tmp_path / "x.nc", Provenance(product="test"), humidity="clip", rh_basis="ice")

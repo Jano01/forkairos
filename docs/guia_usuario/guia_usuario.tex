@@ -345,15 +345,66 @@ modificarlos:
         de 100~\%; los demás módulos (FSM, PBSM3D, \code{Sicart\_ilwr}, \code{Walcek\_cloud}) usan
         la humedad de la cara. \code{kunkel\_rh} y \code{rh\_no\_lapse} también limitan a 10--100~\%;
         \code{Kunkel\_monthlyTd\_rh} no se revisó en detalle [T].
-  \item \textbf{Base de la saturación (incompatibilidad con cualquier política).} \fk{} escribe
-        \code{rh} respecto del \emph{agua líquida}. MeteoIO, que usa \code{rh\_from\_obs} y
-        \code{Sicart\_ilwr}, calcula $e_s$ sobre \emph{hielo} bajo 0~°C. CHM toma entonces el valor
-        como si fuera respecto del hielo: bajo 0~°C la presión de vapor que deduce es menor que la del
-        producto (un 5~\% a $-5$~°C, un 9~\% a $-10$~°C, un 18~\% a $-20$~°C, con las fórmulas de MeteoIO). FSM, en cambio, usa la humedad de la
-        cara con la saturación sobre agua. Afecta a todos los forzantes de \fk{} (y al archivo de
-        SnowDA7 con el que se comprobó la equivalencia), no solo a WRF-SAAG. \fk{} no lo corrige: sería
-        cambiar la convención del forzante, y es decisión del usuario [T].
+  \item \textbf{Base de la saturación (incompatibilidad con cualquier política) [C].} \fk{} escribe
+        \code{rh} respecto del \emph{agua líquida}. MeteoIO 2.8.0, la biblioteca de CHM 1.5.4 en el
+        NLHPC, calcula $e_s$ sobre \emph{hielo} bajo el punto triple (comprobado llamando a la función
+        compilada: 259,57~Pa a $-10$~°C, contra 287,03~Pa sobre agua). \code{rh\_from\_obs} y
+        \code{Sicart\_ilwr} usan esa saturación, así que bajo 0~°C deducen menos vapor que el producto:
+        un 5~\% menos a $-5$~°C, un 9,5~\% a $-10$~°C y un 18~\% a $-20$~°C. FSM y PBSM3D, en cambio,
+        multiplican la humedad de la cara por su propia saturación sobre agua. Afecta a todos los
+        forzantes de \fk{} (y al archivo de SnowDA7 con el que se comprobó la equivalencia).
+  \item \textbf{Conversión opcional en el exportador.} En Python, \code{rh_basis="meteoio"} en
+        \code{chm.write} o en \code{core.export_chm}; en la aplicación, \emph{Base de la humedad
+        relativa}. Escribe
+        \[ rh_{\mathrm{CHM}} = rh \cdot e_{s,\mathrm{agua}}(T)\,/\,e_{s,\mathrm{MeteoIO}}(T), \]
+        con lo que
+        \code{rh\_from\_obs} y \code{Sicart\_ilwr} recuperan la presión de vapor del producto. Bajo
+        0~°C el valor escrito puede pasar de 100~\% (hasta 122~\% a $-20$~°C con aire saturado sobre
+        agua). No cambia el formato intermedio ni la caché, y queda en la procedencia. Pero entonces
+        la cara recibe una humedad respecto del hielo, y FSM y PBSM3D la toman como si fuera respecto
+        del agua: les llega más vapor que el del producto (un 10,5~\% más a $-10$~°C, un 22~\% a
+        $-20$~°C). Sin la conversión ocurre lo contrario: FSM y PBSM3D reciben aproximadamente el vapor
+        del producto, y la interpolación y la onda larga de \code{Sicart\_ilwr}, menos. Como ninguna
+        base sirve para todos los módulos de CHM, \textbf{la predeterminada sigue siendo
+        \code{"water"}} y elegir es decisión del usuario [T].
 \end{itemize}
+
+\subsubsection*{Humedad negativa o casi nula (\code{Q2} de WRF-SAAG)}
+\label{sec:q2neg}
+El \code{Q2} de WRF-SAAG es negativo en celdas y horas aisladas (junio de 2020, ventana de las
+ocho cuencas: 55 valores en 27 horas y 32 celdas, hasta $-0{,}00137$~kg/kg). Se comprobó con dos
+archivos originales completos leídos con netCDF4, sin el lector de \fk{}: son idénticos a la caché
+y el valor está en el producto (\code{float32}, sin factor de escala). Es una elección
+independiente de la de sobresaturación:
+\begin{description}
+  \item[\code{error}] (predeterminada) Nada cambia; la validación rechaza la \code{huss} y la
+        \code{hurs} negativas.
+  \item[\code{clip\_zero}] \code{Q2} negativo pasa a 0: humedad nula. El punto de rocío de aire sin
+        vapor no está definido; el que se deriva (desde el mínimo de 0,001~\% de la fórmula) no tiene
+        sentido físico y queda bajo 173~K con aire frío, y entonces la validación lo rechaza.
+  \item[\code{interpolate}] Interpolación lineal en el tiempo, celda por celda, solo en rachas de a
+        lo más \code{max\_gap\_h} horas (3 por omisión) con un valor válido justo antes y justo
+        después. Si hay una racha más larga o en el borde del período, se detiene sin cambiar nada y
+        dice qué haría falta.
+\end{description}
+El tratamiento se aplica a \code{Q2} antes de derivar \code{huss}, \code{hurs} y \code{tdps}, así que
+las tres quedan consistentes. La caché conserva los valores del producto, y cada cambio queda en la
+historia de las variables (\code{humidity_negative}) y en la procedencia
+(\code{config.negative_humidity}: valores, celdas, horas, antes y después). En la línea de comandos:
+\code{--negative-humidity}, \code{--max-gap-h}; en Python, \code{wrf_saag.fetch(...,
+negative_humidity=, max_gap_h=)} y \code{core.new_job(...)}.
+
+\textbf{Comparación con los vecinos (junio de 2020).} Rachas: 28 de una hora, 6 de 2, 2 de 4 y 1 de
+7. Contra la media de las 8 celdas vecinas en la misma hora (una referencia que no usa ningún
+tratamiento), la diferencia mediana de \code{Q2} es 1,63~g/kg con \code{clip\_zero} y 0,45~g/kg con
+\code{interpolate} (rachas de hasta 3~h, 40 de los 55 valores). En las rachas de 4 y 7~h ninguno de
+los dos se acerca (unos 2~g/kg con ambos).
+
+\textbf{Aire casi sin vapor.} Además, el producto trae \code{Q2} positivo pero casi nulo (188 valores
+$\le 10^{-7}$~kg/kg, 4 exactamente 0). En 12 de ellos, con $-25$ a $-12$~°C, el punto de rocío
+derivado queda bajo 173~K, el mínimo que acepta la validación. Por eso Juncal, Maipo en San
+Alfonso, Olivares y la malla de El Yeso siguen sin poder prepararse para junio de 2020 con cualquiera
+de las políticas. Cómo tratarlo es decisión del usuario [T]; CHM no usa el punto de rocío.
 
 \subsubsection*{De WRF-SAAG a CHM, paso a paso}
 En la aplicación:
@@ -549,7 +600,7 @@ Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectad
             ventana de las cuencas, hasta $-0{,}00137$~kg/kg). La validación lo rechaza con cualquier
             política de humedad, y la cuenca no se prepara para ese período (pasó con Juncal, Maipo
             en San Alfonso, Olivares y la malla de El Yeso). Los datos quedan en la caché; cómo
-            tratarlos no está decidido [T];
+            tratarlos no está decidido [T]; ver \S\ref{sec:q2neg};
       \item no hay escalamiento al DEM, así que no hay MuSA;
       \item el remuestreo solo va a grillas lat-lon.
     \end{itemize}

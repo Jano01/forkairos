@@ -395,7 +395,7 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
             cache_root: str | Path | None = None, dem_product: str | None = None,
             dem_resolution: float | None = None, dem_only: bool = False,
             dem_missing_sea: bool = False, max_mb: float | None = 2000.0, humidity: str = "error",
-            workers: int | None = None) -> Path:
+            workers: int | None = None, negative_humidity: str = "error", max_gap_h: int = 3) -> Path:
     """Write a job folder (configuration + basin); :func:`launch` runs it.
 
     ``dem_product`` (a key of :data:`forkairos.dem.PRODUCTS`) also downloads a DEM of the
@@ -405,6 +405,8 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
     ``humidity`` (:data:`HUMIDITY_OPTIONS`): with "clip" or "preserve" the result keeps ``hurs``
     above 105 % as the product gives it (a warning instead of an error); with "clip" exports then
     limit it to 100 %, with "preserve" they keep it.
+    ``negative_humidity`` (:data:`NEGATIVE_HUMIDITY_OPTIONS`) and ``max_gap_h``: what a WRF-SAAG
+    job does with a negative ``Q2`` (:func:`forkairos.adapters.wrf_saag.from_files`).
     ``workers``: simultaneous requests of a WRF-SAAG download (default
     :data:`forkairos.adapters.wrf_saag.DEFAULT_WORKERS`, at most ``MAX_STREAMS``).
     ``cache_root``: where the ``.cache_*`` folders are (default: ``$FORKAIROS_CACHE``, else the
@@ -413,8 +415,11 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
     workers = int(workers or wrf_saag.DEFAULT_WORKERS)
     if not 1 <= workers <= wrf_saag.MAX_STREAMS:
         raise ValueError(f"workers must be 1 to {wrf_saag.MAX_STREAMS} (NCAR GDEX limit per user)")
-    from forkairos.humidity import check_policy
+    from forkairos.humidity import check_negative_policy, check_policy
     check_policy(humidity)
+    check_negative_policy(negative_humidity)
+    if int(max_gap_h) < 1:
+        raise ValueError("max_gap_h must be at least 1 hour")
     if dem_only and not dem_product:
         raise ValueError("dem_only needs a dem_product")
     if dem_product and dem_product not in dem.PRODUCTS:
@@ -436,6 +441,7 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
                      "wrf_saag": str(cache_root / ".cache_wrf_saag"),
                      "cr2met": str(cache_root / ".cache_cr2met")},
            "max_mb": max_mb, "humidity": humidity, "workers": workers,
+           "negative_humidity": negative_humidity, "max_gap_h": int(max_gap_h),
            "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only),
                     "missing_tiles": "sea" if dem_missing_sea else "error"}
                    if dem_product else None),
@@ -955,6 +961,15 @@ HUMIDITY_OPTIONS = {
     "clip": "Limitar la humedad relativa a 100 % al preparar el forzante (queda registrado)",
     "preserve": "Conservar los valores del producto, también sobre 100 % (con advertencias)",
 }
+NEGATIVE_HUMIDITY_OPTIONS = {
+    "error": "Rechazar humedad negativa (predeterminado)",
+    "clip_zero": "Llevar a cero los valores negativos de Q2",
+    "interpolate": "Interpolar en el tiempo los vacíos cortos",
+}
+RH_BASIS_OPTIONS = {
+    "water": "Respecto del agua líquida, como forkairos (predeterminado)",
+    "meteoio": "Convertida a la saturación de MeteoIO (hielo bajo 0 °C): CHM recupera la presión de vapor",
+}
 DIRECTION_OPTIONS = {
     "error": "Rechazar (predeterminado)",
     "persist": "Usar la última dirección definida de la celda",
@@ -974,7 +989,7 @@ GRID_OPTIONS = {"native": "Nativa del producto", "cr2met": "CR2MET (0,05°)", "c
 
 def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float = 0.0065,
                out_dir: str | Path | None = None, grid: str | float = "native", humidity: str = "error",
-               undefined_direction: str | float = "error") -> tuple[Path, list[str]]:
+               undefined_direction: str | float = "error", rh_basis: str = "water") -> tuple[Path, list[str]]:
     """Write a result of the app as a CHM 1.5 forcing (native grid, CHM scales by itself).
 
     ``lapse`` gives ``t_lapse_rate`` (needed by CHM's ``Dist_tlapse``): "constant"
@@ -1030,7 +1045,7 @@ def export_chm(result: str | Path, lapse: str = "constant", lapse_value: float =
             f"{g.label or g.spacing} grid ({how}): no detail added")
     out = Path(out_dir) if out_dir else result.parent / "chm"
     path = chm.write(ds, out / "forcing_chm.nc", prov, humidity=humidity,
-                     undefined_direction=undefined_direction, **kw)
+                     undefined_direction=undefined_direction, rh_basis=rh_basis, **kw)
     return path, prov.notes
 
 

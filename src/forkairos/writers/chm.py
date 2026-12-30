@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import xarray as xr
 
 from forkairos import schema
@@ -38,11 +39,22 @@ REQUIRED = ("tas", "hurs", "pr", "sfcWind", "sfcWindDir", "rsds")
 
 
 UNDEFINED_DIRECTION = ("error", "persist")
+RH_BASIS = ("water", "meteoio")
+
+
+def meteoio_saturation(t_k):
+    """Saturation vapour pressure (Pa) as MeteoIO computes it (``Atmosphere::vaporSaturationPressure``):
+    over ice below the triple point (273.16 K), over water above. MeteoIO 2.8.0 is the library of
+    CHM 1.5.4 on NLHPC; checked by calling that compiled function (30-dic-2026)."""
+    t = np.asarray(t_k, dtype="f8")
+    ice = t < 273.16
+    c2, c3 = np.where(ice, 21.88, 17.27), np.where(ice, 7.66, 35.86)
+    return 611.73 * np.exp(c2 * (t - 273.16) / (t - c3))
 
 
 def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: float | None = None,
           dtype: str = "float64", undefined_direction: str | float = "error",
-          allow_corrected: bool = False, humidity: str = "error") -> Path:
+          allow_corrected: bool = False, humidity: str = "error", rh_basis: str = "water") -> Path:
     """Write ``ds`` (dims time/lat/lon) as a CHM 1.5 forcing file.
 
     ``lapse_rate`` (K m-1): constant ``t_lapse_rate`` when the dataset has none.
@@ -60,7 +72,16 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
     100 % in the file written; ``"preserve"`` writes it as it is, with a warning. Both are recorded
     in the provenance (:func:`forkairos.humidity.apply_policy`). CHM 1.5.4's ``rh_from_obs``
     limits the humidity of each face to 100 % after interpolating the vapour pressure.
+
+    ``rh_basis``: ``"water"`` (default) writes ``rh`` over liquid water, as forkairos keeps it.
+    ``"meteoio"`` writes the ``rh`` that gives back the product's vapour pressure when CHM converts
+    it with MeteoIO's saturation (over ice below 0 °C; :func:`meteoio_saturation`):
+    ``rh_written = hurs * e_s,water(T) / e_s,MeteoIO(T)``. It can exceed 100 % below 0 °C. Only the
+    file written changes; recorded in the provenance. CHM's FSM and PBSM3D take the face ``rh``
+    over water, so neither basis is right for every CHM module (user guide).
     """
+    if rh_basis not in RH_BASIS:
+        raise ValueError(f"rh_basis must be one of {RH_BASIS}")
     from forkairos.humidity import apply_policy
     ds = apply_policy(ds, humidity, provenance)
     rep = schema.validate(ds, require=REQUIRED, humidity="preserve" if humidity == "preserve" else "error")
@@ -111,6 +132,22 @@ def write(ds: xr.Dataset, path: str | Path, provenance: Provenance, lapse_rate: 
             da = ds[canon] * factor + offset
             da.attrs = {"standard_name": std, "units": units, "long_name": ds[canon].attrs.get("long_name", "")}
             out[name] = da
+    if rh_basis == "meteoio" and "rh" in out:
+        from forkairos.units import saturation_vapour_pressure
+        f = saturation_vapour_pressure(ds["tas"]) / xr.apply_ufunc(meteoio_saturation, ds["tas"])
+        attrs = out["rh"].attrs
+        out["rh"] = (out["rh"] * f).assign_attrs(attrs)
+        rec = {"basis": "meteoio", "factor_min": float(f.min()), "factor_max": float(f.max()),
+               "above_100_after": int((out["rh"] > 100).sum()), "max_after": float(out["rh"].max()),
+               "values": int(out["rh"].size)}
+        provenance.config["rh_basis"] = rec
+        provenance.notes.append(
+            f"rh written on MeteoIO's saturation basis (over ice below 0 C): rh x e_s,water/e_s,MeteoIO, factor "
+            f"{rec['factor_min']:.4f} to {rec['factor_max']:.4f}; {rec['above_100_after']} values above 100 % "
+            f"(maximum {rec['max_after']:.4g} %); CHM recovers the product's vapour pressure (rh_from_obs, "
+            "Sicart_ilwr), FSM and PBSM3D take the face rh over water")
+    else:
+        provenance.config["rh_basis"] = {"basis": "water"}
     if "t_lapse_rate" not in out:
         if lapse_rate is not None:
             out["t_lapse_rate"] = xr.full_like(out["t"], float(lapse_rate))
