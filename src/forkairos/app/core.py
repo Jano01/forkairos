@@ -142,7 +142,9 @@ def providers() -> dict[str, Provider]:
                "(precipitación conservativa). No se escala a un DEM (MuSA) en esta versión.",
                "Baja bloques enteros del archivo: ~0,6 GB por día con las variables por defecto, sin importar "
                "el tamaño de la cuenca (~18 GB por mes).",
-               "Necesita h5py, fsspec, aiohttp y requests."))
+               "Cuencas en el mismo bloque comparten la descarga: lo ya bajado para una ventana mayor se "
+               "recorta sin volver a bajar (ver «forkairos prefetch-wrf»).",
+               "Necesita h5py y requests (pip install \"forkairos[saag]\")."))
     for ver in cr2met.VERSIONS:
         out[f"cr2met:{ver}"] = Provider(
             f"cr2met:{ver}", f"CR2MET {ver} (diario, 0,05°, referencia)", "cr2met", cr2met.GRID_STEP,
@@ -332,8 +334,9 @@ def planned_cells(provider: Provider, domain: Domain) -> gpd.GeoDataFrame:
 
 
 def estimate(provider: Provider, domain: Domain, start: str, end: str,
-             pressure_levels: list[int] | None = None) -> dict:
-    """Rough size of a download, to show before launching it."""
+             pressure_levels: list[int] | None = None, cache_root: str | Path | None = None) -> dict:
+    """Rough size of a download, to show before launching it (what the cache under
+    ``cache_root`` already has, or can give from a larger window, is not counted for WRF-SAAG)."""
     days = pd.date_range(start, end, freq="D")
     months = len({(d.year, d.month) for d in days})
     cells = len(planned_cells(provider, domain))
@@ -357,7 +360,8 @@ def estimate(provider: Provider, domain: Domain, start: str, end: str,
         out["note"] = "Baja solo los campos pedidos de cada archivo global (~25 s por día a 0,1°)."
     elif provider.kind == "wrf_saag":
         try:
-            reqs = wrf_saag.plan(domain, start, end, None, Path(".cache_wrf_saag"),
+            reqs = wrf_saag.plan(domain, start, end, None,
+                                 Path(cache_root or default_cache_root()) / ".cache_wrf_saag",
                                  window=wrf_saag.window_from_projection(domain))
             out["traffic_gb"] = round(wrf_saag.traffic_mb(reqs) / 1024, 1)
         except (ValueError, KeyError) as exc:
@@ -380,12 +384,18 @@ def estimate(provider: Provider, domain: Domain, start: str, end: str,
 STATE_FILE, JOB_FILE, LOG_FILE, RESULT = "status.json", "job.json", "log.txt", "result.nc"
 
 
+def default_cache_root() -> Path:
+    """``$FORKAIROS_CACHE`` if set (a cache shared by several studies), else the current folder."""
+    return Path(os.environ.get("FORKAIROS_CACHE") or Path.cwd())
+
+
 def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, name: str,
             buffer_km: float, start: str, end: str, variables: list[str],
             pressure_levels: list[int] | None = None, local_path: str | None = None,
             cache_root: str | Path | None = None, dem_product: str | None = None,
             dem_resolution: float | None = None, dem_only: bool = False,
-            dem_missing_sea: bool = False, max_mb: float | None = 2000.0, humidity: str = "error") -> Path:
+            dem_missing_sea: bool = False, max_mb: float | None = 2000.0, humidity: str = "error",
+            workers: int | None = None) -> Path:
     """Write a job folder (configuration + basin); :func:`launch` runs it.
 
     ``dem_product`` (a key of :data:`forkairos.dem.PRODUCTS`) also downloads a DEM of the
@@ -394,7 +404,14 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
     ``max_mb`` limits a WRF-SAAG download (None: the user confirmed the estimate).
     ``humidity`` (:data:`HUMIDITY_OPTIONS`): with "clip" the result keeps ``hurs`` above 105 %
     as the product gives it (a warning instead of an error); exports then limit it to 100 %.
+    ``workers``: simultaneous requests of a WRF-SAAG download (default
+    :data:`forkairos.adapters.wrf_saag.DEFAULT_WORKERS`, at most ``MAX_STREAMS``).
+    ``cache_root``: where the ``.cache_*`` folders are (default: ``$FORKAIROS_CACHE``, else the
+    current folder); one cache can serve several studies and jobs at once.
     """
+    workers = int(workers or wrf_saag.DEFAULT_WORKERS)
+    if not 1 <= workers <= wrf_saag.MAX_STREAMS:
+        raise ValueError(f"workers must be 1 to {wrf_saag.MAX_STREAMS} (NCAR GDEX limit per user)")
     from forkairos.humidity import check_policy
     check_policy(humidity)
     if dem_only and not dem_product:
@@ -406,7 +423,7 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
     folder = Path(work_dir) / "jobs" / f"{stamp}_{_slug(name)}_{what}_{uuid.uuid4().hex[:4]}"
     folder.mkdir(parents=True)
     basin.to_file(folder / "basin.gpkg", driver="GPKG")
-    cache_root = Path(cache_root or Path.cwd()).resolve()
+    cache_root = Path(cache_root or default_cache_root()).resolve()
     job = {"provider": provider.key, "kind": provider.kind, "model": provider.model,
            "label": provider.label, "name": name, "buffer_km": buffer_km,
            "start": start, "end": end, "variables": list(variables),
@@ -417,7 +434,7 @@ def new_job(work_dir: str | Path, provider: Provider, basin: gpd.GeoDataFrame, n
                      "open_meteo": str(cache_root / ".cache_openmeteo"),
                      "wrf_saag": str(cache_root / ".cache_wrf_saag"),
                      "cr2met": str(cache_root / ".cache_cr2met")},
-           "max_mb": max_mb, "humidity": humidity,
+           "max_mb": max_mb, "humidity": humidity, "workers": workers,
            "dem": ({"product": dem_product, "resolution": dem_resolution, "only": bool(dem_only),
                     "missing_tiles": "sea" if dem_missing_sea else "error"}
                    if dem_product else None),
@@ -532,7 +549,8 @@ def read_job(job_dir: str | Path) -> dict:
             "progress": progress(text) if state["state"] in ("running", "lost", "failed", "cancelled") else None}
 
 
-_PROGRESS = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]\d+ INFO (ARCO-ERA5|CDS|ECMWF) (\d+)/(\d+) \S+ \((\d+) s\)",
+_PROGRESS = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[,.]\d+ INFO (ARCO-ERA5|CDS|ECMWF|WRF-SAAG) (\d+)/(\d+) "
+                       r"\S+[^(\n]* \((\d+) s\)",
                        re.MULTILINE)
 
 

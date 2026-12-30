@@ -73,7 +73,8 @@ def run(job_dir: Path, dem_opener=None) -> Path | None:
     elif job["kind"] == "wrf_saag":
         from forkairos.adapters import wrf_saag
         f = wrf_saag.fetch(domain, job["start"], job["end"], job["variables"] or None,
-                           cache_dir=job["cache"]["wrf_saag"], max_mb=job.get("max_mb", 2000.0))
+                           cache_dir=job["cache"]["wrf_saag"], max_mb=job.get("max_mb", 2000.0),
+                           workers=job.get("workers") or wrf_saag.DEFAULT_WORKERS)
     elif job["kind"] == "cr2met":
         from forkairos.adapters import cr2met       # a daily reference, written as it is (not the forcing format)
         ds, prov = cr2met.fetch(domain, job["start"], job["end"], job["model"], job["variables"] or None,
@@ -93,11 +94,23 @@ def run(job_dir: Path, dem_opener=None) -> Path | None:
     return out
 
 
+def _exit_on_sigterm() -> None:
+    """Slurm (time limit, scancel) and most schedulers stop a job with SIGTERM: turn it into an
+    exit, so the job is recorded as failed and the cache locks are released (resume continues)."""
+    import signal
+    import threading
+    if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM"):
+        def stop(signum, frame):
+            raise SystemExit(143)
+        signal.signal(signal.SIGTERM, stop)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     job_dir = Path(argv[0])
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(message)s")
     t0 = time.time()
+    _exit_on_sigterm()
     write_state(job_dir, "running", started=time.strftime("%Y-%m-%d %H:%M:%S"))
     try:
         run(job_dir)

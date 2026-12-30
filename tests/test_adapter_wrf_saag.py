@@ -135,14 +135,15 @@ def test_cache_provenance_and_intermediate_roundtrip(archive, tmp_path):
 def test_byte_range_reader_matches_h5py(archive, monkeypatch):
     """HttpSource on the local files: HDF5 layout from the real chunk index, chunks fetched as
     byte ranges and decoded (unshuffle + zlib), a window across chunk boundaries."""
-    import fsspec
+    import os
     import h5py
     root, _, _ = archive
-    real = fsspec.filesystem
-    monkeypatch.setattr(fsspec, "filesystem", lambda proto, **k: real("file"))
 
     class Local(W.HttpSource):
-        def _range(self, url, start, size):
+        def _size(self, url):
+            return os.path.getsize(url)
+
+        def _range(self, url, start, size, what="chunks"):
             with open(url, "rb") as fh:
                 fh.seek(start)
                 b = fh.read(size)

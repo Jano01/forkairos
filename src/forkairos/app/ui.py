@@ -133,6 +133,11 @@ def series_figure(ds, variables, freq, how, weights, cell, plev) -> go.Figure:
 
 st.sidebar.title("forkairos")
 work = Path(st.sidebar.text_input("Carpeta de trabajo", value=str(Path.cwd() / "outputs" / "app"))).resolve()
+cache_root = Path(st.sidebar.text_input(
+    "Carpeta de caché", value=str(core.default_cache_root()),
+    help="Donde quedan los datos descargados (.cache_*). Se puede compartir entre estudios y descargas "
+         "simultáneas: lo ya bajado no se vuelve a bajar. Por omisión, $FORKAIROS_CACHE o la carpeta "
+         "actual.")).resolve()
 uploads = work / "uploads"
 
 st.sidebar.header("1 · Cuenca")
@@ -262,7 +267,7 @@ with tab_map:
         planned = core.planned_cells(prov, domain) if domain is not None else None
         rcells = core.result_cells(ds) if ds is not None else None
         if domain is not None and start <= end:
-            est = core.estimate(prov, domain, str(start), str(end), levels)
+            est = core.estimate(prov, domain, str(start), str(end), levels, cache_root=cache_root)
             c2.metric("Celdas a descargar", est["cells"] if (prov.spacing or prov.kind == "wrf_saag")
                       else "según archivo")
             c3.metric("Días", est["days"])
@@ -303,8 +308,16 @@ with tab_jobs:
     if not dem_only and prov.variables and not variables:
         problems.append("no hay variables elegidas")
     max_mb = 2000.0
+    workers = None
+    if not dem_only and prov.kind == "wrf_saag":
+        workers = int(st.number_input(
+            "Solicitudes simultáneas a NCAR", min_value=1, max_value=core.wrf_saag.MAX_STREAMS,
+            value=core.wrf_saag.DEFAULT_WORKERS, step=1, key="job_workers",
+            help=f"NCAR GDEX permite hasta {core.wrf_saag.MAX_STREAMS} descargas simultáneas por usuario y "
+                 "puede bloquear la IP de quien lo sature; cuentan todas las descargas del mismo computador "
+                 "o clúster."))
     if not dem_only and prov.kind == "wrf_saag" and domain is not None and start <= end:
-        big = core.estimate(prov, domain, str(start), str(end)).get("traffic_gb", 0.0)
+        big = core.estimate(prov, domain, str(start), str(end), cache_root=cache_root).get("traffic_gb", 0.0)
         if big > 2:
             if st.checkbox(f"Confirmo descargar ~{big:,.1f} GB desde NCAR GDEX"):
                 max_mb = None
@@ -330,10 +343,10 @@ with tab_jobs:
         st.warning("No se puede descargar: " + ", ".join(problems) + ".")
     elif st.button("Descargar", type="primary"):
         job = core.new_job(work, prov, basin, basin_name, buffer_km, str(start), str(end), variables,
-                           levels, local_path, cache_root=Path.cwd(),
+                           levels, local_path, cache_root=cache_root,
                            dem_product=None if dem_key == "none" else dem_key,
                            dem_resolution=dem_res, dem_only=dem_only, dem_missing_sea=dem_sea, max_mb=max_mb,
-                           humidity=humidity)
+                           humidity=humidity, workers=workers)
         core.launch(job)
         st.success(f"Descarga lanzada en segundo plano: {job.name}. Puedes cerrar la app; "
                    "sigue corriendo y el resultado queda en la carpeta de trabajo.")

@@ -51,6 +51,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import socket
 import threading
 import time
 import zlib
@@ -98,6 +100,14 @@ MB_CHUNK = {"T2": 1.43, "PREC_ACC_NC": 1.18, "I_ACSWDNB": 0.05, "I_ACLWDNB": 0.0
 MB_CHUNK_DEFAULT = 2.5
 
 _H5 = threading.Lock()     # h5py is not thread-safe: metadata reads go one at a time
+
+# NCAR GDEX FAQ ("Ways to Download Data", gdex.ucar.edu/support/faqs/faqs, read 30-dic-2026): "all
+# users are limited to 10 concurrent download streams"; a client that floods the service can have
+# its IP address blocked. The limit is per user (an IP), so it covers every process that downloads
+# from the same machine or the same cluster gateway at the same time.
+MAX_STREAMS = 10
+DEFAULT_WORKERS = 4        # simultaneous HTTP requests to GDEX of one download, by default
+LOCK_STALE_S = 600.0       # a cache lock older than this is taken as abandoned (a file takes seconds)
 
 
 def crs_proj4() -> str:
@@ -179,68 +189,167 @@ class LocalSource(Source):
         return f"local files below {self.root}"
 
 
+class _RangeFile:
+    """A read-only file object over HTTP byte ranges (blocks of ``block`` bytes, cached), for
+    h5py to read the HDF5 metadata. Every request goes through the source, so it counts in its
+    stream limit and its byte count."""
+
+    def __init__(self, source: "HttpSource", url: str, block: int = 1 << 20):
+        self.source, self.url, self.block = source, url, block
+        self.size = source._size(url)
+        self.pos = 0
+        self.blocks: dict[int, bytes] = {}
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=0):
+        self.pos = offset if whence == 0 else self.pos + offset if whence == 1 else self.size + offset
+        return self.pos
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self.size - self.pos
+        n = max(0, min(n, self.size - self.pos))
+        out = bytearray()
+        while len(out) < n:
+            k, off = divmod(self.pos + len(out), self.block)
+            if k not in self.blocks:
+                start = k * self.block
+                self.blocks[k] = self.source._range(self.url, start, min(self.block, self.size - start), "metadata")
+            out += self.blocks[k][off:off + n - len(out)]
+        self.pos += n
+        return bytes(out)
+
+    def readinto(self, b):
+        data = self.read(len(b))
+        b[:len(data)] = data
+        return len(data)
+
+    def close(self):
+        self.blocks.clear()
+
+
 class HttpSource(Source):
     """NCAR GDEX over HTTPS with byte ranges: the HDF5 metadata is read with h5py through
-    fsspec, then the chunks that hold the window are fetched in parallel and decoded here
-    (shuffle + zlib, the filters of every WRF-SAAG field, checked per field)."""
+    blocks of byte ranges, then the chunks that hold the window are fetched in parallel and
+    decoded here (shuffle + zlib, the filters of every WRF-SAAG field, checked per field).
+
+    ``workers``: the most HTTP requests in flight at once, over every file and thread that use
+    this source (1 to :data:`MAX_STREAMS`, the GDEX limit per user). Failed attempts are retried
+    ``retries`` times with an exponential pause; they are counted in :attr:`stats`."""
     kind = "https"
 
-    def __init__(self, base_url: str = BASE_URL, workers: int = 12, timeout: float = 180.0, retries: int = 5):
+    def __init__(self, base_url: str = BASE_URL, workers: int = DEFAULT_WORKERS, timeout: float = 180.0,
+                 retries: int = 5):
         import requests
+        workers = int(workers)
+        if not 1 <= workers <= MAX_STREAMS:
+            raise ValueError(f"workers={workers}: NCAR GDEX allows at most {MAX_STREAMS} simultaneous download "
+                             "streams per user (and may block an IP that floods it); use 1 to "
+                             f"{MAX_STREAMS}, and fewer if other downloads share the machine or the cluster")
         self.base, self.workers, self.timeout, self.retries = base_url.rstrip("/"), workers, timeout, retries
         self.session = requests.Session()
         self.session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=workers))
-        self.bytes = 0
+        self._streams = threading.BoundedSemaphore(workers)
         self._lock = threading.Lock()
+        self.stats = {"requests": 0, "failed_attempts": 0, "bytes_metadata": 0, "bytes_chunks": 0,
+                      "seconds_metadata": 0.0}
+        self.bytes = 0
 
     def url(self, path):
         return f"{self.base}/{path}"
 
-    def _range(self, url, start, size) -> bytes:
+    def _count(self, **k):
+        with self._lock:
+            for key, v in k.items():
+                self.stats[key] += v
+
+    def _size(self, url) -> int:
         err = None
         for attempt in range(self.retries):
             try:
-                r = self.session.get(url, headers={"Range": f"bytes={start}-{start + size - 1}"}, timeout=self.timeout)
+                with self._streams:
+                    r = self.session.head(url, timeout=self.timeout, allow_redirects=True)
+                self._count(requests=1)
                 if r.status_code == 404:
                     raise FileNotFoundError(f"WRF-SAAG file not on the server: {url}")
-                if r.status_code == 206 and len(r.content) == size:
+                if r.status_code == 200 and r.headers.get("Content-Length"):
+                    return int(r.headers["Content-Length"])
+                err = RuntimeError(f"HTTP {r.status_code} (no size) for {url}")
+            except FileNotFoundError:
+                raise
+            except Exception as exc:
+                err = exc
+            self._count(failed_attempts=1)
+            time.sleep(min(60, 2 ** attempt))
+        raise RuntimeError(f"WRF-SAAG download failed: {err}")
+
+    def _range(self, url, start, size, what: str = "chunks") -> bytes:
+        err = None
+        for attempt in range(self.retries):
+            try:
+                with self._streams:
+                    r = self.session.get(url, headers={"Range": f"bytes={start}-{start + size - 1}"},
+                                         timeout=self.timeout)
+                    content = r.content
+                self._count(requests=1)
+                if r.status_code == 404:
+                    raise FileNotFoundError(f"WRF-SAAG file not on the server: {url}")
+                if r.status_code == 206 and len(content) == size:
                     with self._lock:
                         self.bytes += size
-                    return r.content
-                err = RuntimeError(f"HTTP {r.status_code}, {len(r.content)} of {size} bytes for {url}")
+                        self.stats[f"bytes_{what}"] += size
+                    return content
+                err = RuntimeError(f"HTTP {r.status_code}, {len(content)} of {size} bytes for {url}")
             except FileNotFoundError:
                 raise
             except Exception as exc:              # connection problems: retry
                 err = exc
+            self._count(failed_attempts=1)
             time.sleep(min(60, 2 ** attempt))
-        raise RuntimeError(f"WRF-SAAG download failed: {err}")
+        raise RuntimeError(f"WRF-SAAG download failed after {self.retries} attempts: {err}")
+
+    def _open(self, path):
+        return _RangeFile(self, self.url(path))
 
     def _layout(self, path, names, window):
         """Per field: dtype, chunk shape, and the (offset, size, row, col) of the chunks needed."""
-        import fsspec
         import h5py
         j0, j1, i0, i1 = window
-        fs = fsspec.filesystem("http")
         out = {}
-        with _H5, fs.open(self.url(path), "rb", block_size=256 * 1024, cache_type="bytes") as f:
-            h = h5py.File(f, "r")
-            attrs = _plain_attrs(h)
-            missing = [n for n in names if n not in h]
-            if missing:
-                raise KeyError(f"{path} lacks {missing}")
-            for n in names:
-                d = h[n]
-                if d.compression != "gzip" or d.fletcher32 or d.scaleoffset is not None or d.chunks is None:
-                    raise ValueError(f"{n} in {path}: unexpected storage {d.compression}, chunks {d.chunks}")
-                cr, cc = d.chunks[-2:]
-                parts = []
-                for r0 in range(j0 // cr * cr, j1, cr):
-                    for c0 in range(i0 // cc * cc, i1, cc):
-                        info = d.id.get_chunk_info_by_coord((0, r0, c0) if d.ndim == 3 else (r0, c0))
-                        if info.filter_mask:
-                            raise ValueError(f"{n} in {path}: a filter was skipped for chunk {(r0, c0)}")
-                        parts.append((info.byte_offset, info.size, r0, c0))
-                out[n] = (d.dtype, (cr, cc), d.shuffle, parts)
+        t0 = time.time()
+        with _H5:
+            f = self._open(path)
+            try:
+                h = h5py.File(f, "r")
+                attrs = _plain_attrs(h)
+                missing = [n for n in names if n not in h]
+                if missing:
+                    raise KeyError(f"{path} lacks {missing}")
+                for n in names:
+                    d = h[n]
+                    if d.compression != "gzip" or d.fletcher32 or d.scaleoffset is not None or d.chunks is None:
+                        raise ValueError(f"{n} in {path}: unexpected storage {d.compression}, chunks {d.chunks}")
+                    cr, cc = d.chunks[-2:]
+                    parts = []
+                    for r0 in range(j0 // cr * cr, j1, cr):
+                        for c0 in range(i0 // cc * cc, i1, cc):
+                            info = d.id.get_chunk_info_by_coord((0, r0, c0) if d.ndim == 3 else (r0, c0))
+                            if info.filter_mask:
+                                raise ValueError(f"{n} in {path}: a filter was skipped for chunk {(r0, c0)}")
+                            parts.append((info.byte_offset, info.size, r0, c0))
+                    out[n] = (d.dtype, (cr, cc), d.shuffle, parts)
+                h.close()
+            finally:
+                f.close()
+        self._count(seconds_metadata=time.time() - t0)
         return out, attrs
 
     @staticmethod
@@ -256,7 +365,7 @@ class HttpSource(Source):
         layout, attrs = self._layout(path, names, window)
         url = self.url(path)
         jobs = [(n, p) for n, (_, _, _, parts) in layout.items() for p in parts]
-        with ThreadPoolExecutor(self.workers) as pool:
+        with ThreadPoolExecutor(self.workers) as pool:    # in flight: at most `workers` (the semaphore)
             raws = list(pool.map(lambda job: self._range(url, job[1][0], job[1][1]), jobs))
         out = {n: np.empty((j1 - j0, i1 - i0), dtype=layout[n][0]) for n in names}
         for (n, (_, _, r0, c0)), raw in zip(jobs, raws):
@@ -426,10 +535,11 @@ def plan(domain: Domain, start: str, end: str, variables: list[str] | None = Non
 
 
 def traffic_mb(requests: list[Request]) -> float:
-    """Approximate download of the requests not cached yet (MB): whole chunks are fetched."""
+    """Approximate download of the requests not cached yet (MB): whole chunks are fetched. A
+    request that a cached file of a larger window can give (:func:`container`) costs nothing."""
     mb = 0.0
     for r in requests:
-        if r.target.exists():
+        if r.target.exists() or container(r) is not None:
             continue
         j0, j1, i0, i1 = r.window
         nchunks = (len(range(j0 // CHUNK[0], (j1 - 1) // CHUNK[0] + 1))
@@ -449,24 +559,154 @@ def _save(r: Request, fields: dict, attrs: dict) -> None:
     if r.stamp is not None:
         ds.attrs["stamp"] = str(r.stamp)
     r.target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = r.target.with_name(r.target.name + ".part")
-    ds.to_netcdf(tmp, encoding={n: {"zlib": True} for n in fields})
-    tmp.replace(r.target)
+    # a name of its own: two processes sharing the cache never write the same temporary file
+    tmp = r.target.with_name(f"{r.target.name}.{os.getpid()}.{threading.get_ident()}.part")
+    try:
+        ds.to_netcdf(tmp, encoding={n: {"zlib": True} for n in fields})
+        tmp.replace(r.target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 KEEP_ATTRS = ("TITLE", "MAP_PROJ", "TRUELAT1", "TRUELAT2", "STAND_LON", "CEN_LAT", "CEN_LON", "DX", "DY",
               "CU_PHYSICS", "PREC_ACC_DT", "BUCKET_MM", "BUCKET_J", "RADT", "START_DATE", "SIMULATION_START_DATE")
 
 
-def download(requests: list[Request], source: Source | None = None, workers: int = 2) -> dict:
-    """Cut and cache the requests not cached yet (each file written atomically; running again
-    downloads only what is missing). Returns what was read and from where."""
+def _window_attr(path: Path) -> tuple[int, int, int, int] | None:
+    """The window of a cached file, from its name (``saag_<stamp|static>_j0_j1_i0_i1[_tag].nc``)."""
+    parts = path.stem.split("_")
+    try:
+        return tuple(int(v) for v in parts[2:6])
+    except (ValueError, IndexError):
+        return None
+
+
+def container(r: Request) -> Path | None:
+    """A cached file of the same hour (or the static fields) whose window contains ``r.window``
+    and that holds every field of ``r``: the request can be cut from it, with no download.
+    Only complete files are seen (they are written under a temporary name and renamed)."""
+    cache = r.target.parent
+    if not cache.is_dir():
+        return None
+    pattern = "saag_static_*.nc" if r.kind == "static" else f"saag_{r.stamp:%Y%m%d%H}_*.nc"
+    j0, j1, i0, i1 = r.window
+    best = None
+    for f in cache.glob(pattern):
+        w = _window_attr(f)
+        if f == r.target or w is None or not (w[0] <= j0 and j1 <= w[1] and w[2] <= i0 and i1 <= w[3]):
+            continue
+        try:
+            with xr.open_dataset(f) as ds:
+                if not set(r.names) <= set(ds.data_vars) or json.loads(ds.attrs.get("window", "null")) != list(w):
+                    continue
+        except Exception:
+            continue                                   # unreadable: never used
+        size = (w[1] - w[0]) * (w[3] - w[2])
+        if best is None or size < best[0]:
+            best = (size, f)
+    return None if best is None else best[1]
+
+
+def _cut(r: Request, src: Path) -> None:
+    """Write ``r.target`` from the larger cached file ``src`` (the same values, a smaller window)."""
+    j0, j1, i0, i1 = r.window
+    with xr.open_dataset(src) as ds:
+        cut = ds[r.names].sel(south_north=slice(j0, j1 - 1), west_east=slice(i0, i1 - 1)).load()
+        attrs = {k: v for k, v in ds.attrs.items() if k not in ("window", "file", "stamp")}
+    if cut.sizes["south_north"] != j1 - j0 or cut.sizes["west_east"] != i1 - i0:
+        raise ValueError(f"{src.name} does not cover the window {r.window}")
+    _save(r, {n: cut[n].values for n in r.names}, attrs | {"cut_from": src.name})
+
+
+class _CacheLock:
+    """``<target>.lock``, created exclusively: while it exists another process (or job) is
+    writing the file, and this one waits for it instead of downloading the same bytes again.
+    A lock older than :data:`LOCK_STALE_S`, or left on this machine by a process that no longer
+    exists, is taken as abandoned. Taking one over by mistake only repeats a download: files are
+    written under a name of their own and renamed."""
+
+    def __init__(self, target: Path):
+        self.path = target.with_name(target.name + ".lock")
+        self.held = False
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(2):
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, f"{socket.gethostname()} {os.getpid()} {time.time():.0f}".encode())
+                os.close(fd)
+                self.held = True
+                return True
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > LOCK_STALE_S or self._dead_here():
+                        self.path.unlink(missing_ok=True)          # abandoned: take it over
+                        continue
+                except FileNotFoundError:
+                    continue
+                return False
+        return False
+
+    def _dead_here(self) -> bool:
+        """The lock was written on this machine by a process that is gone."""
+        try:
+            host, pid, _ = self.path.read_text().split()
+        except (OSError, ValueError):
+            return False
+        if host != socket.gethostname() or int(pid) == os.getpid():
+            return False
+        if os.name == "nt":              # os.kill(pid, 0) would send Ctrl+C on Windows
+            try:
+                import psutil
+            except ImportError:
+                return False
+            return not psutil.pid_exists(int(pid))
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+        return False
+
+    def release(self) -> None:
+        if self.held:
+            self.path.unlink(missing_ok=True)
+            self.held = False
+
+
+def download(requests: list[Request], source: Source | None = None, workers: int | None = None,
+             wait_s: float = LOCK_STALE_S) -> dict:
+    """Cut and cache the requests not cached yet. Each file is written atomically, so running
+    again (after a failure or a cancellation) downloads only what is missing.
+
+    - A request that a cached file of a larger window can give is cut from it (no download).
+    - A file that another process is writing at the same time (a lock next to it, for example
+      two jobs sharing the cache) is waited for, up to ``wait_s``, not downloaded twice.
+    - ``workers`` files are read at once (default: the source's ``workers``); with
+      :class:`HttpSource` the requests in flight never exceed its ``workers``.
+
+    Returns what was read, from where, how much and how fast (``MB``, ``MB_per_s``, ``requests``,
+    ``failed_attempts``)."""
     source = source or HttpSource()
+    workers = int(workers or getattr(source, "workers", 2))
     todo = [r for r in requests if not r.target.exists()]
-    stats = {"source": source.describe(), "files": len(todo), "seconds": 0.0}
+    stats = {"source": source.describe(), "files": len(requests), "cached": len(requests) - len(todo),
+             "downloaded": 0, "cut_from_cache": 0, "waited_for_other_process": 0, "seconds": 0.0,
+             "workers": workers}
     t0 = time.time()
     if not todo:
         return stats
+    fetch_now = []
+    for r in todo:
+        src = container(r)
+        if src is not None:
+            _cut(r, src)
+            stats["cut_from_cache"] += 1
+        else:
+            fetch_now.append(r)
+
     def one(r: Request):              # in a worker: read only (HDF5 writes stay in this thread)
         fields, a = source.read(r.path, r.names, r.window)
         bad = {k: (a.get(k), GRID[k.lower()]) for k in ("TRUELAT1", "TRUELAT2", "STAND_LON", "DX", "DY")
@@ -475,14 +715,90 @@ def download(requests: list[Request], source: Source | None = None, workers: int
             raise ValueError(f"{r.path}: not the WRF-SAAG grid (attribute: found, expected) {bad}")
         return fields, a
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for i, (r, (fields, a)) in enumerate(zip(todo, pool.map(one, todo)), 1):
-            _save(r, fields, {k: a[k] for k in KEEP_ATTRS if k in a} | {"source": source.describe()})
-            if i % 24 == 0 or i == len(todo):
-                log.info("WRF-SAAG %d/%d files (%.0f s)", i, len(todo), time.time() - t0)
+    def mb() -> float:
+        return getattr(source, "bytes", 0) / 2**20
+
+    locks = {id(r): _CacheLock(r.target) for r in fetch_now}
+    mine = [r for r in fetch_now if locks[id(r)].acquire()]
+    others = [r for r in fetch_now if not locks[id(r)].held]
+    last = t0
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for i, (r, (fields, a)) in enumerate(zip(mine, pool.map(one, mine)), 1):
+                _save(r, fields, {k: a[k] for k in KEEP_ATTRS if k in a} | {"source": source.describe()})
+                locks[id(r)].release()
+                stats["downloaded"] += 1
+                if i % 24 == 0 or i == len(mine) or time.time() - last > 60:
+                    last, dt = time.time(), time.time() - t0
+                    log.info("WRF-SAAG %d/%d files, %.0f MB, %.1f MB/s (%.0f s)", i, len(mine), mb(),
+                             mb() / max(dt, 1e-9), dt)
+    finally:
+        for lk in locks.values():
+            lk.release()
+    # files another process was writing: wait for them; if its lock goes without the file, fetch it
+    deadline = time.time() + wait_s
+    if others:
+        log.info("WRF-SAAG: %d files are being written by another process; waiting", len(others))
+    while others:
+        left = []
+        for r in others:
+            if r.target.exists():
+                stats["waited_for_other_process"] += 1
+            elif not _CacheLock(r.target).path.exists():
+                lk = _CacheLock(r.target)
+                if lk.acquire():
+                    try:
+                        fields, a = one(r)
+                        _save(r, fields, {k: a[k] for k in KEEP_ATTRS if k in a} | {"source": source.describe()})
+                        stats["downloaded"] += 1
+                    finally:
+                        lk.release()
+                else:
+                    left.append(r)
+            else:
+                left.append(r)
+        others = left
+        if others:
+            if time.time() > deadline:
+                raise TimeoutError(f"{len(others)} WRF-SAAG files are still locked by another process after "
+                                   f"{wait_s:.0f} s (e.g. {others[0].target.name}.lock); if no other download "
+                                   "is running, remove the .lock files and run again")
+            time.sleep(5)
     stats["seconds"] = round(time.time() - t0, 1)
     if isinstance(source, HttpSource):
-        stats["MB"] = round(source.bytes / 2**20, 1)
+        stats["MB"] = round(mb(), 1)
+        stats["MB_per_s"] = round(mb() / max(stats["seconds"], 1e-9), 2)
+        stats.update({k: (round(v, 1) if isinstance(v, float) else v) for k, v in source.stats.items()})
+    return stats
+
+
+def union_window(domains: list[Domain], cache_dir: str | Path = ".cache_wrf_saag",
+                 source: Source | None = None) -> tuple[int, int, int, int]:
+    """The smallest window that contains the window of each domain (as :func:`plan` computes it)."""
+    source = source or HttpSource()
+    with xr.open_dataset(latlon_cache(cache_dir, source)) as ll:
+        ws = [window_for(d, ll["XLAT"].values, ll["XLONG"].values) for d in domains]
+    return min(w[0] for w in ws), max(w[1] for w in ws), min(w[2] for w in ws), max(w[3] for w in ws)
+
+
+def prefetch(domains: list[Domain], start: str, end: str, variables: list[str] | None = None,
+             cache_dir: str | Path = ".cache_wrf_saag", workers: int = DEFAULT_WORKERS,
+             max_mb: float | None = 2000.0, source: Source | None = None) -> dict:
+    """Download once, into the cache, the window that contains every domain; a later
+    :func:`fetch` of any of them is then cut from it, with no download.
+
+    WRF-SAAG is fetched in whole chunks of 1014 x 736 cells, so domains in the same chunks cost
+    the same traffic together as one alone; only the cut kept on disk grows with the window."""
+    source = source or HttpSource(workers=workers)
+    w = union_window(domains, cache_dir, source)
+    reqs = plan(domains[0], start, end, variables, cache_dir, source, window=w)   # the window is given
+    need = traffic_mb(reqs)
+    if isinstance(source, HttpSource) and max_mb is not None and need > max_mb:
+        raise ValueError(f"About {need:.0f} MB to download from NCAR GDEX (limit max_mb={max_mb:.0f}); "
+                         "shorten the period, choose fewer variables, or raise max_mb")
+    stats = download(reqs, source)
+    stats["window"] = list(w)
+    stats["estimated_MB"] = need
     return stats
 
 
@@ -575,15 +891,18 @@ def from_files(requests: list[Request], start: str | None = None, end: str | Non
 
 def fetch(domain: Domain, start: str, end: str, variables: list[str] | None = None,
           cache_dir: str | Path = ".cache_wrf_saag", source: Source | None = None,
-          root: str | Path | None = None, max_mb: float | None = 2000.0) -> base.Fetched:
+          root: str | Path | None = None, max_mb: float | None = 2000.0,
+          workers: int = DEFAULT_WORKERS) -> base.Fetched:
     """Download (or reuse the cache, or read local files with ``root``) and convert.
 
     ``max_mb`` stops before downloading more than that (the estimate of :func:`traffic_mb`);
     pass ``None`` to lift the limit. A month of the default variables is about 18 GB of
-    transfer, whatever the size of the domain (whole chunks are fetched)."""
+    transfer, whatever the size of the domain (whole chunks are fetched). ``workers``: requests
+    in flight at once (1 to :data:`MAX_STREAMS`, the GDEX limit per user). The cache can be
+    shared by several studies and processes (:func:`download`)."""
     if root is not None:
         source = LocalSource(root)
-    source = source or HttpSource()
+    source = source or HttpSource(workers=workers)
     reqs = plan(domain, start, end, variables, cache_dir, source)
     need = traffic_mb(reqs)
     if isinstance(source, HttpSource) and max_mb is not None and need > max_mb:
