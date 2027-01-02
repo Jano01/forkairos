@@ -312,3 +312,22 @@ def test_cli_figure(tmp_path):
     render_mpl.save(spec, tmp_path / "a.png")
     assert cli.main(["figure", str(tmp_path / "a.spec.json"), "-o", str(tmp_path / "b.svg"), "--lang", "en"]) == 0
     assert b"Source: WRF-SAAG" in (tmp_path / "b.svg").read_bytes()
+
+
+def test_representation_per_panel_and_temperature_centre(tmp_path):
+    f = lambert_file(tmp_path / "w.nc")
+    ds = xr.open_dataset(f).load()
+    ds["tas"] = ds["tas"] - 15.0                          # every value below 0 °C
+    ds.to_netcdf(tmp_path / "cold.nc")
+    spec = FigureSpec(panels=[PanelSpec(source=str(tmp_path / "cold.nc"), variable="tas", time="2020-07-01 05:00"),
+                              PanelSpec(source=str(tmp_path / "cold.nc"), variable="tas", time="2020-07-01 05:00",
+                                        representation="continuous")], axes="none")
+    s = sc.build(spec)
+    try:
+        assert sc.representation(s.panels[0], spec) == "cells"
+        assert sc.representation(s.panels[1], spec) == "continuous"
+        assert any("Interpolación gráfica" in f_ and "(b)" in f_ for f_ in s.footer)
+        cs = s.shared                                     # 0 °C stays the neutral centre
+        assert cs.centre == 0.0 and np.isclose(-cs.vmin, cs.vmax) and cs.vmax > 0
+    finally:
+        s.close()

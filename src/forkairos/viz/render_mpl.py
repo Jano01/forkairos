@@ -23,6 +23,7 @@ from forkairos.viz import i18n, scene as sc, styles
 from forkairos.viz.spec import FigureSpec
 
 MM = 1 / 25.4
+OUTSIDE = "#ededeb"                  # outside the domain of the file (nothing downloaded there)
 FORMATS = (".png", ".svg", ".pdf", ".gif")
 
 
@@ -171,6 +172,17 @@ def _cell_lines(ax, grid: sc.Grid, color, lw, alpha=1.0, z=6):
     ax.add_collection(LineCollection(segs, colors=color, linewidths=lw, alpha=alpha, zorder=z))
 
 
+def _outside(g: sc.Grid, extent) -> bool:
+    """Does the map frame reach beyond the file's grid?"""
+    from matplotlib.path import Path as MPath
+    x0, x1, y0, y1 = extent
+    ring = np.r_[np.c_[g.X[0], g.Y[0]], np.c_[g.X[1:, -1], g.Y[1:, -1]],
+                 np.c_[g.X[-1, ::-1], g.Y[-1, ::-1]], np.c_[g.X[-2::-1, 0], g.Y[-2::-1, 0]]]
+    frame = np.c_[np.linspace(x0, x1, 20).tolist() + [x1] * 20 + np.linspace(x1, x0, 20).tolist() + [x0] * 20,
+                  [y0] * 20 + np.linspace(y0, y1, 20).tolist() + [y1] * 20 + np.linspace(y1, y0, 20).tolist()]
+    return not MPath(ring).contains_points(frame).all()
+
+
 def _missing(ax, panel: sc.Panel, st: styles.Style):
     from matplotlib.collections import PolyCollection
     miss = panel.field.missing
@@ -191,8 +203,12 @@ def draw_panel(ax, scene: sc.Scene, panel: sc.Panel, st: styles.Style, fs: float
     from pyproj import CRS
     metric = CRS.from_user_input(scene.map_crs).is_projected
     x0, x1, y0, y1 = panel.extent
-    ax.set_facecolor("none" if spec.transparent else st.background)
-    out = {"mesh": None, "missing": False, "contours": False, "cells": False}
+    out = {"mesh": None, "missing": False, "contours": False, "cells": False, "outside": False}
+    if panel.field is not None:
+        # outside the downloaded domain: a neutral grey, not the light end of the palette
+        ax.set_facecolor(OUTSIDE)
+    else:
+        ax.set_facecolor("none" if spec.transparent else st.background)
     r = panel.relief
     if r is not None:
         ext = r.extent
@@ -209,7 +225,7 @@ def draw_panel(ax, scene: sc.Scene, panel: sc.Panel, st: styles.Style, fs: float
         cmap, norm = cs.mpl_cmap(), cs.norm()
         g = panel.grid
         v = np.ma.masked_invalid(panel.values)
-        if spec.representation == "continuous":
+        if sc.representation(panel, spec) == "continuous":
             mesh = ax.pcolormesh(g.Xc, g.Yc, v, shading="gouraud", cmap=cmap, norm=norm, zorder=3,
                                  rasterized=True)
         else:
@@ -218,7 +234,8 @@ def draw_panel(ax, scene: sc.Scene, panel: sc.Panel, st: styles.Style, fs: float
         out["mesh"] = mesh
         out["missing"] = _missing(ax, panel, st)
         if spec.cell_outline:
-            _cell_lines(ax, g, "#ffffff", st.cell_line, alpha=0.55 if spec.representation == "cells" else 0.3)
+            _cell_lines(ax, g, "#ffffff", st.cell_line,
+                        alpha=0.55 if sc.representation(panel, spec) == "cells" else 0.3)
             out["cells"] = True
         if r is not None and spec.relief == "hillshade":
             from forkairos.viz import terrain
@@ -238,9 +255,22 @@ def draw_panel(ax, scene: sc.Scene, panel: sc.Panel, st: styles.Style, fs: float
     for ring in panel.rings:
         ax.plot(ring[:, 0], ring[:, 1], color="white", lw=st.line + 1.4, zorder=10, solid_capstyle="round")
         ax.plot(ring[:, 0], ring[:, 1], color=st.ink, lw=st.line, zorder=11, solid_capstyle="round")
-    ax.set_aspect("equal", adjustable="box")
     ax.set_xlim(x0, x1)
     ax.set_ylim(y0, y1)
+    if spec.extent_mode == "individual" and not panel.spec.extent:
+        # every panel fills its box: the extent grows to the box's shape (equal x and y scale)
+        ax.set_aspect("equal", adjustable="datalim")
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            ax.apply_aspect()
+        x0, x1 = ax.get_xlim()
+        y0, y1 = ax.get_ylim()
+        panel.extent = (x0, x1, y0, y1)
+    else:
+        ax.set_aspect("equal", adjustable="box")
+    if panel.field is not None:
+        out["outside"] = _outside(panel.grid, (x0, x1, y0, y1))
     if spec.axes == "latlon":
         graticule(ax, panel.extent, scene.map_crs, spec.lang, st)
     elif spec.axes == "km":
@@ -282,7 +312,7 @@ def _colorbar(fig, rect, cs: sc.ColorScale, mesh, lang: str, fs: float, st: styl
 
 # ----------------------------------------------------------------------------- figure
 
-def figure(scene: sc.Scene):
+def figure(scene: sc.Scene, animated: bool = False):
     """The Matplotlib figure of ``scene`` (and what each panel drew)."""
     import matplotlib.pyplot as plt
     spec = scene.spec
@@ -300,7 +330,13 @@ def figure(scene: sc.Scene):
     pw = (W - left - right - gap_x * (ncols - 1)) / ncols
     ph = spec.panel_height_mm or pw * float(np.median(aspects))
     line = fs * 0.3528 * 1.35                                  # one line of type, mm
-    title_h = (line * 1.6 if scene.title else 0.0) + 2.0
+    import textwrap
+    tfs = spec.font_size or st.title_size
+    chars = max(20, int((W - left) / (tfs * 0.3528 * 0.55)))
+    title_text = "\n".join(textwrap.wrap(scene.title, chars)) if scene.title else ""
+    title_lines = title_text.count("\n") + 1 if title_text else 0
+    stamp_h = line * 1.3 if animated else 0.0
+    title_h = title_lines * tfs * 0.3528 * 1.3 + stamp_h + 2.5
     ptitle = line * 1.2 if any(p.title or p.letter for p in scene.panels) else 0.0
     bottom_axis = 7.0 if spec.axes != "none" else 1.0
     gap_y = ptitle + bottom_axis + 2.0
@@ -310,10 +346,19 @@ def figure(scene: sc.Scene):
         cb_h = 3.0 + line * 2.6
     if per_panel_cb:
         gap_y += 3.0 + line * 2.6
-    handles_n = 4 + (1 if any(p.outline for p in scene.panels) else 0)
-    legend_cols = max(1, min(handles_n, int(W // 45)))
+    handles_n = sum((any(p.rings for p in scene.panels), any(p.outline for p in scene.panels),
+                     spec.cell_outline or any(p.overlay is not None for p in scene.panels),
+                     any(p.relief is not None for p in scene.panels) and bool(spec.contour_interval)
+                     and spec.relief != "none",
+                     any(p.field is not None for p in scene.panels),
+                     any(p.field is not None and p.field.missing.any() for p in scene.panels)))
+    legend_cols = max(1, min(handles_n, int(W / (fs * 6.5))))
     legend_h = line * 1.6 * math.ceil(handles_n / legend_cols) if spec.legend else 0.0
-    footer_h = line * 0.95 * len(scene.footer) + (line if scene.warnings else 0) * len(scene.warnings) + 1.5
+    fchars = max(30, int((W - left - 2) / (fs * 0.75 * 0.3528 * 0.5)))
+    footer_lines = [x for f_ in scene.footer for x in textwrap.wrap(f_, fchars)]
+    warn_lines = [x for w_ in scene.warnings for x in textwrap.wrap(i18n.text("warning", spec.lang) + " " + w_,
+                                                                    int(fchars * 0.94))]
+    footer_h = line * 0.95 * len(footer_lines) + line * len(warn_lines) + 1.5
     H = title_h + nrows * (ptitle + ph) + (nrows - 1) * (gap_y - ptitle) + bottom_axis + cb_h + legend_h \
         + footer_h + (3.0 + line * 2.6 if per_panel_cb else 0) + 2.0
     fig = plt.figure(figsize=(W * MM, H * MM), dpi=spec.dpi)
@@ -349,13 +394,15 @@ def figure(scene: sc.Scene):
                        columnspacing=1.4, handletextpad=0.5)
         ycur -= legend_h
     if scene.title:
-        fig.text(left / W, (H - 1.5) / H, scene.title, ha="left", va="top", fontsize=spec.font_size or st.title_size,
-                 fontweight=st.title_weight, color=st.ink)
+        fig.text(left / W, (H - 1.5) / H, title_text, ha="left", va="top", fontsize=tfs,
+                 fontweight=st.title_weight, color=st.ink, linespacing=1.15)
+    fig._fk_stamp_y = (H - title_h + stamp_h * 0.15 + 1.0) / H
+    fig._fk_left = left / W
     yl = ycur - 0.5
-    for w_ in scene.warnings:
-        fig.text(left / W, yl / H, i18n.text("warning", spec.lang) + " " + w_, ha="left", va="top", fontsize=fs * 0.8, color="#8a3b00")
+    for w_ in warn_lines:
+        fig.text(left / W, yl / H, w_, ha="left", va="top", fontsize=fs * 0.8, color="#8a3b00")
         yl -= line
-    for f_ in scene.footer:
+    for f_ in footer_lines:
         fig.text(left / W, yl / H, f_, ha="left", va="top", fontsize=fs * 0.75, color=st.ink2)
         yl -= line * 0.95
     return fig, drawn
@@ -376,7 +423,7 @@ def _legend_handles(scene, drawn, st):
         res = sorted({(p.source or p.overlay and None) and p.source.grid_label for p in scene.panels
                       if p.source is not None} | ({"grilla"} if any(p.overlay is not None for p in scene.panels)
                                                   and not any(p.source for p in scene.panels) else set()))
-        label = i18n.text("cells", lang, res=", ".join(r for r in res if r)) if res else "celdas"
+        label = sc.localise(i18n.text("cells", lang, res=", ".join(r for r in res if r)), lang) if res else "celdas"
         if any(p.overlay is not None for p in scene.panels) and not any(p.source for p in scene.panels):
             label = ("Celdas de la grilla meteorológica" if lang == "es" else "Meteorological grid cells")
         h.append(Line2D([], [], color=st.ink if not any(p.field is not None for p in scene.panels) else "#9a9a9a",
@@ -384,6 +431,9 @@ def _legend_handles(scene, drawn, st):
     if any(o["contours"] for _, o in drawn):
         h.append(Line2D([], [], color=st.ink, lw=0.4, alpha=0.6, label=i18n.text(
             "contours", lang, d=int(scene.spec.contour_interval))))
+    if any(o["outside"] for _, o in drawn):
+        h.append(Patch(facecolor=OUTSIDE, edgecolor=st.rule, lw=0.3, label=(
+            "Fuera del dominio del archivo" if lang == "es" else "Outside the file's domain")))
     if any(o["missing"] for _, o in drawn):
         h.append(Patch(facecolor=styles.MISSING, edgecolor="#8a8a8a", hatch="////", lw=0.3,
                        label=i18n.text("missing", lang)))
@@ -494,16 +544,16 @@ def _save_gif(scene: sc.Scene, out: Path, st: styles.Style) -> dict:
     for p in scene.panels:
         if p.field is not None:
             p.period_text = sc.period_text(p.field, p.source, spec.lang)
-    fig, drawn = figure(scene)
-    stamp = fig.text(0.99, 0.995, "", ha="right", va="top", fontsize=(spec.font_size or st.font_size),
-                     color=st.ink, fontweight="semibold")
+    fig, drawn = figure(scene, animated=True)
+    stamp = fig.text(fig._fk_left, fig._fk_stamp_y, "", ha="left", va="bottom",
+                     fontsize=(spec.font_size or st.font_size), color=st.ink2)
 
     def update(i):
         arts = []
         for (ax, o), p, s in zip(drawn, scene.panels, seqs):
             if s and o["mesh"] is not None:
                 o["mesh"].set_array(np.ma.masked_invalid(s[i].values).ravel()
-                                    if spec.representation == "cells" else np.ma.masked_invalid(s[i].values))
+                                    if sc.representation(p, spec) == "cells" else np.ma.masked_invalid(s[i].values))
                 arts.append(o["mesh"])
         f = next(s for s in seqs if s)[i]
         src = next(p.source for p, s in zip(scene.panels, seqs) if s)

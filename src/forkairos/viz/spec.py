@@ -40,6 +40,7 @@ class PanelSpec:
     title: str | None = None         # overrides the automatic title
     extent: list[float] | None = None   # [xmin, xmax, ymin, ymax] in the map CRS, overrides the mode
     grid_overlay: str | None = None  # a forkairos NetCDF whose cells are outlined (on a relief panel)
+    representation: str | None = None   # cells | continuous for this panel (default: the figure's)
 
 
 @dataclass
@@ -103,6 +104,8 @@ class FigureSpec:
         for p in self.panels:
             if p.source and not p.variable:
                 raise ValueError(f"panel {p.source}: give the variable")
+            if p.representation not in (None, *REPRESENTATION):
+                raise ValueError(f"representation must be one of {REPRESENTATION}")
             if p.stat and not (p.start and p.end):
                 raise ValueError("a statistic needs start and end")
 

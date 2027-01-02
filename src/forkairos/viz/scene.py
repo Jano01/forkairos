@@ -185,7 +185,20 @@ def quantity_text(f: stats.Field, lang: str) -> str:
 
 
 def short_product(product: str) -> str:
-    return product.split("(")[0].strip() or product
+    """The product name without its long description in parentheses (kept when it is short)."""
+    return product if len(product) <= 40 else (product.split("(")[0].strip() or product)
+
+
+def localise(text: str, lang: str) -> str:
+    """Decimal comma in Spanish (0,04°), leaving dates and DOIs alone."""
+    if lang != "es":
+        return text
+    import re
+    return re.sub(r"(?<![\d/.:-])(\d+)\.(\d+)(?=\s?(°|km|m\b))", r"\1,\2", text)
+
+
+def representation(panel: "Panel", spec: FigureSpec) -> str:
+    return panel.spec.representation or spec.representation
 
 
 # ----------------------------------------------------------------------------- colour
@@ -221,11 +234,10 @@ def color_scale(values: list[np.ndarray], canonical: str, stat: str, units: str,
     else:
         vmin, vmax = _nice_limits(lo, hi)
         if kind == "diverging" and centre is not None:
-            if vmin < centre < vmax:
-                m = max(centre - vmin, vmax - centre)
-                vmin, vmax = centre - m, centre + m      # symmetric: equal colour steps both sides
-            else:
-                centre = None                          # one branch only: a plain scale
+            # symmetric about the centre, always: the neutral colour means the centre (0 °C), even
+            # when every value is on one side; equal colour steps on both sides
+            m = max(abs(centre - vmin), abs(vmax - centre))
+            vmin, vmax = centre - m, centre + m
         if kind == "sequential" and stat == "sum" and lo >= 0:
             vmin = 0.0
     extend = {(False, False): "neither", (True, False): "min", (False, True): "max", (True, True): "both"}[
@@ -447,6 +459,8 @@ def build(spec: FigureSpec) -> Scene:
     desc = [(panel.name, panel.field and quantity_text(panel.field, lang), panel.period_text,
              panel.source and short_product(panel.source.product)) for panel in panels]
     varying = [len({d[i] for d in desc}) > 1 for i in range(4)]
+    if all(panel.spec.name for panel in panels):
+        varying[3] = False                     # named panels: the name says which product it is
     common = [desc[0][i] for i in range(4) if not varying[i] and desc[0][i]]
     for k, (panel, d) in enumerate(zip(panels, desc)):
         parts = [d[i] for i in range(4) if varying[i] and d[i]]
@@ -473,9 +487,11 @@ def build(spec: FigureSpec) -> Scene:
                     "musa": "forzante MuSA" if lang == "es" else "MuSA forcing"}.get(kind, "")
             footer.append(f"{i18n.text('source', lang)}: {key}" + (f" (doi:{doi})" if doi else "")
                           + f" · {i18n.text('cells', lang, res=grid)}" + (f" · {what}" if what else ""))
-        if spec.representation == "continuous" and with_field:
-            res = "; ".join(sorted({p.source.grid_label for p in with_field}))
-            footer.append(i18n.text("continuous", lang, res=res))
+        cont = [p for p in with_field if representation(p, spec) == "continuous"]
+        if cont:
+            res = "; ".join(sorted({p.source.grid_label for p in cont}))
+            which = "" if len(cont) == len(panels) else ": " + ", ".join(p.letter or p.name for p in cont)
+            footer.append(i18n.text("continuous", lang, res=res) + which)
         dems = {(r.product, round(r.resolution_m)) for r in reliefs}
         for prod, res in sorted(dems):
             footer.append(i18n.text("dem", lang, p=prod, r=res) + (
@@ -487,6 +503,8 @@ def build(spec: FigureSpec) -> Scene:
     for panel in panels:
         if panel.source is not None and panel.source.provenance_problems:
             warn.append(f"{panel.source.path.name}: " + "; ".join(panel.source.provenance_problems))
+    footer = [localise(f, lang) for f in footer]
+    warn = [localise(w, lang) for w in warn]
     return Scene(spec, panels, map_crs, shared, title, footer, warn, elev)
 
 
