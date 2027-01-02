@@ -248,7 +248,8 @@ st.title("forkairos · forzantes meteorológicas")
 if "result" not in st.session_state:
     st.session_state.result = None          # (path, ds, provenance)
 
-tab_map, tab_jobs, tab_series, tab_stats = st.tabs(["Mapa", "Descargas", "Series de tiempo", "Análisis"])
+tab_map, tab_jobs, tab_series, tab_stats, tab_space = st.tabs(
+    ["Mapa", "Descargas", "Series de tiempo", "Análisis", "Exploración espacial"])
 
 ds = st.session_state.result[1] if st.session_state.result else None
 weights = None
@@ -257,6 +258,19 @@ if ds is not None and basin is not None:
         weights = core.basin_weights(ds, basin)
     except Exception:
         weights = None
+
+# first: the analysis tab below ends the script with st.stop() in some cases
+with tab_space:
+    try:
+        import matplotlib  # noqa: F401  (forkairos[viz])
+        from forkairos.app import spatial
+    except ImportError:
+        st.info("La exploración espacial necesita matplotlib: pip install \"forkairos[viz]\".")
+    else:
+        rpath = st.session_state.result[0] if st.session_state.result else None
+        rdem = core.job_dem(Path(rpath).parent) if rpath else None
+        spatial.render(st, work, basin, rpath, str(rdem) if rdem else None)
+
 
 with tab_map:
     if basin is None:

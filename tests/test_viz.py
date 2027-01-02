@@ -331,3 +331,44 @@ def test_representation_per_panel_and_temperature_centre(tmp_path):
         assert cs.centre == 0.0 and np.isclose(-cs.vmin, cs.vmax) and cs.vmax > 0
     finally:
         s.close()
+
+
+def test_plotly_cells_are_native_rectangles(tmp_path):
+    from forkairos.viz import render_plotly
+    w = lambert_file(tmp_path / "w.nc")
+    c = chm_file(tmp_path / "c.nc")
+    spec = FigureSpec(panels=[PanelSpec(source=str(w), variable="tas", time="2020-07-01 05:00"),
+                              PanelSpec(source=str(c), variable="t", time="2020-07-01 05:00")])
+    s = sc.build(spec)
+    try:
+        fr = [stats.frames(p.source, p.spec.variable, "2020-07-01", "2020-07-01 06:00") for p in s.panels]
+        fig = render_plotly.figure(s, frames=fr)
+        heat = [t for t in fig.data if t.type == "heatmap" and t.customdata is not None]
+        for p, h in zip(s.panels, heat):
+            g = sc.grid_of(p.source, p.source.crs)
+            k = 1 / 1000 if p.source.grid == "projected" else 1
+            np.testing.assert_allclose(h.x, np.sort(g.native_x_edges) * k)
+            np.testing.assert_allclose(h.y, np.sort(g.native_y_edges) * k)
+            assert (h.zmin, h.zmax) == (s.shared.vmin, s.shared.vmax)
+        assert len(fig.frames) == 5
+    finally:
+        s.close()
+
+
+def test_app_tab(tmp_path):
+    st_testing = pytest.importorskip("streamlit.testing.v1")
+    from pathlib import Path as P
+    from forkairos.app import core
+    f = lambert_file(tmp_path / "w.nc")
+    at = st_testing.AppTest.from_file(str(P(core.__file__).with_name("ui.py")), default_timeout=120)
+    at.run()
+    at.sidebar.text_input[0].set_value(str(tmp_path)).run()
+    at.session_state["result"] = (str(f), *core.open_result(f))
+    at.run()
+    assert not at.exception, at.exception
+    next(s for s in at.selectbox if s.label == "Qué mostrar").set_value("mean").run()
+    assert not at.exception, at.exception
+    next(b for b in at.button if b.label == "Exportar la figura").click().run()
+    assert not at.exception, at.exception
+    assert (tmp_path / "figuras" / "figura.png").exists()
+    assert (tmp_path / "figuras" / "figura.spec.json").exists()
