@@ -228,6 +228,23 @@ A download can also bring a DEM of the basin (`forkairos.dem`: Copernicus GLO-30
 ALOS AW3D30), first and in seconds, or only the DEM; it is saved in the job folder and can be
 downloaded from the app. The interface is in Spanish.
 
+## Maps and scientific figures (v0.3, optional)
+
+`pip install "forkairos[viz]"` adds `forkairos.viz` and the app tab *Exploración espacial*: maps of
+any forkairos file (intermediate format, CHM or MuSA forcing, CR2MET) on the product's own cells
+(WRF-SAAG in its Lambert), an instant or a statistic the variable admits (totals only for
+precipitation, a circular mean for directions), relief from a DEM, panels that compare products,
+basins, periods or the original against the processed file, animations with a fixed colour scale,
+and export to PNG, SVG, PDF or GIF. A "continuous" view is a graphical interpolation, labelled as
+such; it never changes the data. Every figure is saved with a `.spec.json` that draws it again:
+
+```bash
+forkairos figure pr_anual.spec.json -o pr_annual.pdf --lang en
+```
+
+Read-only: nothing here writes a NetCDF or builds a forcing. `examples/galeria_viz.py` draws the
+examples from the nine WRF-SAAG domains of 2020-2021 (user guide, section "Exploración espacial").
+
 ## Without the app (scripts, Slurm, cron)
 
 ```bash

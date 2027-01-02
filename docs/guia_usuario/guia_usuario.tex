@@ -13,6 +13,8 @@
 \usepackage{xcolor}
 \usepackage{listings}
 \usepackage{enumitem}
+\usepackage{graphicx}
+\graphicspath{{../img/}}
 \usepackage{fancyhdr}
 \usepackage[hidelinks]{hyperref}
 \usepackage{bookmark}
@@ -645,6 +647,169 @@ Otros detalles:
 \end{itemize}
 
 % ======================================================================
+\section{Exploración espacial y figuras \vtres}\label{sec:viz}
+
+El módulo \code{forkairos.viz} dibuja los archivos que \fk{} escribe: el formato intermedio, los
+forzantes CHM y MuSA y CR2MET. Es opcional y se instala con \code{pip install "forkairos[viz]"}
+(o con \code{[app]}). Solo lee: no modifica ningún archivo, no genera forzantes y no corrige
+datos. Complementa las series de tiempo, no las reemplaza.
+
+\subsection{Qué muestra}
+\begin{itemize}
+  \item \textbf{Las celdas del producto, tal como son.} Cada celda se dibuja con sus cuatro
+        esquinas, calculadas desde los ejes del archivo (los puntos medios entre centros). Para
+        WRF-SAAG son las celdas de 4~km de su Lambert; para un producto lat/lon, sus grados. En el
+        visor de la app cada panel se dibuja en el sistema de coordenadas de su archivo, donde las
+        celdas son rectángulos exactos. En las figuras exportadas, el mapa va por omisión en el UTM
+        de la cuenca: allí las esquinas se transforman una a una, y el lado recto entre dos esquinas
+        se aparta del borde verdadero menos de 1~m en una celda de 4~km (comprobado en las pruebas).
+  \item \textbf{La interpolación gráfica.} Es un suavizado entre los centros de las celdas, solo en
+        pantalla. No cambia los datos ni aumenta la resolución del producto. La figura lo dice en el
+        pie, con la resolución nativa, y puede elegirse por panel para ponerla junto a las celdas
+        (figura~\ref{fig:viz_celdas}).
+  \item \textbf{Estadísticos según la naturaleza de cada variable.}
+    \begin{itemize}
+      \item Acumulado, solo para la precipitación y la nieve (en mm).
+      \item Media, mínimo, máximo y desviación estándar para las demás.
+      \item Media circular para la dirección del viento.
+    \end{itemize}
+        Una celda con un dato faltante en el intervalo queda sin valor y se cuenta: nunca se
+        muestra un acumulado parcial como total.
+  \item \textbf{La convención temporal de los archivos.} Un flujo o una cantidad vale para el
+        intervalo que termina en su marca, así que el período [inicio, fin) toma los
+        valores cuyo intervalo empieza en él; es la misma regla de las series de tiempo. Un estado
+        (temperatura, humedad) se toma en su marca. CR2MET va rotulado por día.
+  \item \textbf{Lo que no hay.} Fuera del dominio del archivo el fondo es un gris neutro, nombrado
+        en la leyenda. Una celda sin dato va rayada, con la etiqueta «Sin datos».
+\end{itemize}
+
+\subsection{Relieve}
+Con un DEM (el que descarga \fk{}, o cualquier GeoTIFF en metros) se dibujan:
+\begin{itemize}
+  \item hipsometría;
+  \item sombreado, calculado en metros sobre la grilla del DEM;
+  \item ambos combinados;
+  \item curvas de nivel.
+\end{itemize}
+Sobre el relieve pueden ir la cuenca, un segundo contorno punteado (por ejemplo, el dominio de una
+malla) y las celdas de la grilla meteorológica (figura~\ref{fig:viz_relieve}). Un DEM grande se
+lee promediado por bloques, y el pie dice a qué resolución se dibujó. La tinta hipsométrica no se
+combina con un campo meteorológico, porque serían dos escalas de color; sobre un campo van curvas
+de nivel.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.66\textwidth]{viz_relieve_el_yeso}
+  \caption{Cuenca del río El Yeso sobre Copernicus GLO-30, con el dominio de la malla CHM y las
+           celdas de WRF-SAAG en su Lambert.}\label{fig:viz_relieve}
+\end{figure}
+
+\subsection{Comparaciones}
+Una figura puede tener varios paneles:
+\begin{itemize}
+  \item productos distintos en una cuenca;
+  \item cuencas distintas;
+  \item instantes o períodos distintos;
+  \item el original frente al procesado.
+\end{itemize}
+\begin{itemize}
+  \item \textbf{Escala de color común,} solo si los campos son de la misma magnitud y unidades. Si
+        no, cada panel lleva la suya y la figura advierte que no son comparables. Si las grillas
+        difieren, advierte que la comparación es visual (figura~\ref{fig:viz_chm}). No se calculan
+        diferencias entre grillas distintas.
+  \item \textbf{Extensión de los paneles,} independiente de la escala de color:
+    \begin{itemize}
+      \item ajustada a cada cuenca;
+      \item con la misma escala cartográfica en todos (figura~\ref{fig:viz_9});
+      \item con la misma extensión.
+    \end{itemize}
+  \item \textbf{Temperatura:} se dibuja con una paleta divergente centrada en 0~°C y límites
+        simétricos, aunque todos los valores sean negativos. Así el color neutro significa siempre
+        0~°C.
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{viz_pr_anual_9_cuencas_shared_scale}
+  \caption{Precipitación acumulada del año hidrológico 2020--2021 en los nueve dominios, con la misma
+           escala cartográfica y una barra de color común.}\label{fig:viz_9}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{viz_tas_julio_celdas_continua}
+  \caption{La misma media de julio en celdas (a) y con interpolación gráfica (b). El panel (b) no
+           tiene más resolución que el (a).}\label{fig:viz_celdas}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{viz_original_vs_chm_el_yeso}
+  \caption{Original frente a procesado: el formato intermedio de WRF-SAAG (4~km, Lambert) y el
+           forzante CHM remuestreado a 0,04°. La figura advierte que las grillas son
+           distintas.}\label{fig:viz_chm}
+\end{figure}
+
+\subsection{Animaciones}
+Una animación recorre un período, hora a hora o con un estadístico por día. La escala de color
+queda fija para todos los cuadros de todos los paneles, y los paneles avanzan juntos.
+\begin{itemize}
+  \item \textbf{En la app,} el navegador guarda todos los cuadros: por eso tiene su propio límite,
+        240 por omisión, configurable.
+  \item \textbf{Desde Python o la CLI,} el límite es el de la figura (\code{max_frames}, 2000 por
+        omisión). Se pide un GIF.
+\end{itemize}
+
+\subsection{Exportar y reproducir}
+Se exporta a PNG, SVG (texto editable), PDF (fuentes incrustadas) o GIF. Se pueden elegir:
+\begin{itemize}
+  \item el ancho en milímetros y la resolución;
+  \item el estilo (publicación o divulgación), la tipografía y su tamaño;
+  \item el idioma (español o inglés), el título y los rótulos de los paneles;
+  \item la paleta, los límites y los niveles de color;
+  \item los ejes (latitud y longitud, o km UTM), la barra de escala y el norte;
+  \item el pie con la fuente y el período, y el fondo transparente.
+\end{itemize}
+La flecha del norte apunta al norte verdadero, no al de la grilla. Cada figura lleva sus metadatos
+(título, fuente, programa) y se guarda junto a un \code{.spec.json}, que registra:
+\begin{itemize}
+  \item los archivos usados, con su \code{forkairos_write_id};
+  \item los límites de color y las extensiones usadas;
+  \item la tipografía encontrada;
+  \item las versiones de las bibliotecas y la de \fk{}.
+\end{itemize}
+Las rutas se guardan relativas a la figura.
+\begin{lstlisting}
+from forkairos.viz import render_mpl
+from forkairos.viz.spec import FigureSpec, PanelSpec
+
+spec = FigureSpec(panels=[PanelSpec(source="result.nc", variable="pr",
+                                    start="2020-04-01", end="2021-04-01", stat="sum",
+                                    basin="cuenca.gpkg", dem="dem_cop90.tif")],
+                  relief="contours", contour_interval=500, lang="es")
+render_mpl.save(spec, "pr_anual.pdf")          # también pr_anual.spec.json
+
+# otra vez, en inglés y como PNG:
+#   forkairos figure pr_anual.spec.json -o pr_annual.png --lang en
+\end{lstlisting}
+Al dibujar de nuevo desde el \code{.spec.json}, \fk{} avisa si un archivo de entrada fue escrito
+otra vez (su \code{forkairos_write_id} cambió). En la app, la pestaña \textbf{Exploración espacial}
+hace lo mismo y puede abrir un \code{.spec.json} guardado. El script
+\code{examples/galeria_viz.py} dibuja todas las figuras de esta sección desde los nueve dominios.
+
+\subsection{Limitaciones}
+\begin{itemize}
+  \item Este módulo no es un SIG: no edita geometrías ni escribe rásteres.
+  \item No dibuja vectores de viento, anomalías, diferencias entre productos, pendientes ni
+        diagramas tiempo-elevación. Quedan para evaluar más adelante.
+  \item Las paletas están pensadas para la visión de los colores más común y sus deficiencias
+        frecuentes, pero una figura conviene revisarla en escala de grises antes de imprimirla.
+  \item Una animación muy larga (un año horario) es pesada en un GIF. Conviene agregarla por día.
+  \item El visor de la app usa el sistema de coordenadas de cada archivo; la figura exportada, el
+        UTM. Los valores y los colores son los mismos; cambia la proyección del dibujo.
+\end{itemize}
+
+% ======================================================================
 \section{Revisar lo que se obtuvo}
 
 \begin{itemize}
@@ -722,6 +887,9 @@ Agrega WRF-SAAG, CR2MET, el archivo HRES y el remuestreo desde grillas proyectad
       \item no se programa solo.
     \end{itemize}
   \item \textbf{ERA5-Land:} no implementado. ERA5 cubre la continuidad.
+  \item \textbf{Exploración espacial:} véase \S\ref{sec:viz}. Es complementaria y opcional; las
+        figuras no se validaron frente a otras herramientas, solo con pruebas de geometría,
+        estadísticos y reproducción.
 \end{itemize}
 
 % ======================================================================

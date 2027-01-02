@@ -1,5 +1,35 @@
 # Changelog
 
+## Spatial exploration and scientific figures — 2027-01-02 (branch `v0.3`, not tagged)
+
+Optional, read-only module `forkairos.viz` (extra `viz`: matplotlib; also in `app`). The
+acquisition and preparation code is unchanged.
+
+### Added
+
+- `viz.source`: lazy opening of intermediate, CHM, MuSA and CR2MET files; per variable its nature
+  (state, interval mean, flux, amount, direction), display units and time convention.
+- `viz.stats`: an instant or a statistic over `[start, end)` read by blocks; totals only for
+  precipitation-like variables, a circular mean for directions; a cell with a gap gets no value and
+  is counted.
+- `viz.scene`, `viz.terrain`: the exact corners of the product cells in the map CRS, basin and domain
+  outlines, relief (hypsometry, hillshade, contours), extents per basin, common scale or common
+  extent, colour scales and comparability checks.
+- `viz.render_mpl` (PNG, SVG, PDF, GIF with metadata) and `viz.render_plotly` (app viewer, each panel
+  in its file's native CRS, where the cells are exact rectangles).
+- `viz.spec`: figures as JSON with a record of inputs (`forkairos_write_id`), limits, font and library
+  versions; `forkairos figure <spec.json>` draws them again.
+- App tab *Exploración espacial*: 1-6 panels, animation with its own frame limit, export, loading a
+  saved spec.
+- `examples/galeria_viz.py`: figures from the nine WRF-SAAG domains of 2020-2021.
+
+### Verified
+
+- The nine domains of the 2020-2021 hydrological year copied from NLHPC (2.0 GB; the 18 files match
+  their provenance checksums); Copernicus GLO-90 for the nine and GLO-30 for El Yeso (43 MB).
+- Geometry: native cells exact in both renderers; transformed Lambert sides within 1 m of the true
+  edge; totals equal to the app's series; identical PNG when drawn again from the spec.
+
 ## Humidity consolidation; June 2020 domains prepared — 2026-12-30 (branch `v0.3`, not tagged)
 
 Decisions of the user, 30-dic-2026: `error` stays the default of both humidity policies; for the

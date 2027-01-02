@@ -1,0 +1,149 @@
+% ======================================================================
+\chapter{Exploración espacial y figuras científicas (etapa v0.3)}
+\label{cap:viz}
+
+El paquete \code{forkairos.viz} dibuja los archivos que \fk{} escribe. Es opcional (extra
+\code{viz}: matplotlib) y solo lee. No escribe ningún NetCDF, no genera forzantes y no corrige
+datos; tampoco duplica las series de tiempo de la aplicación. Su propósito es mirar y comunicar lo
+que se adquirió, sin convertir \fk{} en un SIG. El uso está en la guía de usuario; aquí van la
+arquitectura, las convenciones y lo que se comprobó.
+
+\section{Arquitectura}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Módulo & Función \\
+\midrule
+\code{source} & Abre un archivo sin cargarlo (\code{xarray.open_dataset}) y reconoce su formato por
+  sus propias marcas: el formato intermedio (\code{forkairos_format}), el forzante CHM (su
+  \code{title}), MuSA (\code{created_by} y ejes \code{northing}/\code{easting}) y CR2MET. De cada
+  variable sabe su nombre canónico, su naturaleza, sus unidades de presentación y su convención
+  temporal. \\
+\code{stats} & Un instante, o un estadístico en $[t_0, t_1)$, leído por bloques de tiempo. \\
+\code{scene} & Lo que muestra cada panel, independiente de la biblioteca de dibujo: el campo, las
+  esquinas de las celdas en el CRS del mapa, los contornos, el relieve, la extensión, la escala de
+  color y los textos. \\
+\code{terrain} & Hipsometría, sombreado y curvas de nivel desde un DEM, solo para dibujar. \\
+\code{styles}, \code{i18n} & Paletas, estilos de publicación y divulgación, y textos en español e
+  inglés. \\
+\code{spec} & Una figura como JSON (\code{FigureSpec}, \code{PanelSpec}). \\
+\code{render\_mpl} & PNG, SVG, PDF y GIF con Matplotlib. \\
+\code{render\_plotly} & El visor interactivo de la aplicación. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Los dos motores dibujan la misma escena. Los valores, los límites de color y los textos son
+idénticos en ambos; lo único que cambia es la proyección del dibujo, como se explica abajo. La
+pestaña \textbf{Exploración espacial} de la aplicación (\code{app/spatial.py}) solo llena un
+\code{FigureSpec}. El núcleo de adquisición y preparación no se modificó.
+
+\section{Geometría de las celdas}
+
+Los bordes de las celdas son los puntos medios entre los centros de los ejes del archivo, con
+media celda más allá de los extremos: $x$/$y$ de la Lambert de WRF-SAAG, o los grados de un producto
+lat/lon. Es la misma regla de \code{regrid} y de \code{cf\_encode}. Cada celda se dibuja como el
+cuadrilátero de sus cuatro esquinas:
+\begin{itemize}
+  \item \textbf{En el CRS nativo} (visor de la aplicación, o \code{map_crs="native"}), las celdas
+        son los rectángulos exactos del archivo. El visor usa un \emph{heatmap} cuyos ladrillos son
+        esos bordes; en un producto lat/lon, la razón de aspecto se corrige por $1/\cos\varphi$.
+  \item \textbf{En otro CRS} (por omisión, el UTM de las cuencas en las figuras exportadas), cada
+        esquina se transforma exactamente con pyproj. El borde verdadero de una celda se curva
+        levemente, y el lado recto entre dos esquinas transformadas se aparta de él menos de 1~m en
+        una celda Lambert de 4~km (prueba \code{test_straight_side_close_to_true_edge}) \mC{}.
+\end{itemize}
+La \emph{interpolación gráfica} es el sombreado de Gouraud de Matplotlib, o el suavizado de Plotly,
+entre los centros de las celdas. No toca el arreglo de datos: las pruebas comparan el MD5 del
+archivo antes y después de dibujar. Las celdas sin dato siguen marcadas y el pie lo declara con la
+resolución nativa.
+
+\section{Estadísticos y convención temporal}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+Naturaleza & Ejemplos & Estadísticos \\
+\midrule
+estado & \code{tas}, \code{hurs}, \code{ps}, \code{sfcWind} & media, mínimo, máximo, desviación estándar \\
+media de intervalo & \code{rsds}, \code{rlds} & los mismos \\
+flujo & \code{pr}, \code{prsn} (kg\,m$^{-2}$\,s$^{-1}$) & acumulado (mm) y los anteriores (mm\,h$^{-1}$) \\
+cantidad & \code{p} de CHM (mm por paso), CR2MET & acumulado y los anteriores \\
+dirección & \code{sfcWindDir}, \code{vw\_dir} & media circular \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Un flujo, una cantidad o una media de intervalo vale para $(t-\Delta t, t]$. Por eso el período
+$[t_0, t_1)$ toma los valores cuyo intervalo empieza en él, igual que \code{core.series}; una prueba
+compara ambos. Un estado se toma en su marca. La desviación estándar se acumula con los datos
+desplazados por la media del primer bloque, para evitar la cancelación numérica. Una celda con
+algún valor faltante en el intervalo queda NaN y se cuenta en \code{incomplete\_cells}: un acumulado
+parcial nunca se muestra como total. La lectura es por bloques de 744 pasos, así que la memoria no
+crece con el período.
+
+\section{Color}
+
+Las paletas siguen la función del color (Crameri et al., 2020,
+doi:\href{https://doi.org/10.1038/s41467-020-19160-7}{10.1038/s41467-020-19160-7}) \mC{}:
+\begin{itemize}
+  \item secuencial de un tono para magnitudes;
+  \item divergente con gris neutro al centro para una cantidad con centro significativo;
+  \item cíclica para la dirección.
+\end{itemize}
+Las paletas de arcoíris (\code{jet}, \code{turbo}, \code{terrain}\ldots) se aceptan solo por nombre y
+con una advertencia. La temperatura usa una paleta divergente centrada en 0~°C con límites
+simétricos, aunque todos los valores estén de un lado. Así, el gris neutro significa siempre 0~°C y
+un color no sugiere un centro que no existe; la prueba se escribió después de encontrar ese defecto
+en la revisión visual de una figura real. La escala común entre paneles exige la misma variable
+canónica y las mismas unidades. Si las grillas difieren, la figura lo advierte y la comparación es
+visual. Las animaciones fijan la escala sobre todos los cuadros.
+
+\section{Reproducibilidad}
+
+Cada figura se escribe junto a un \code{.spec.json} con lo pedido y un \code{record}:
+\begin{itemize}
+  \item la versión de \fk{};
+  \item por cada archivo de entrada, su nombre, su tamaño, su \code{forkairos_write_id} y su producto;
+  \item el CRS del mapa, las extensiones y los límites de color usados;
+  \item las advertencias;
+  \item la tipografía encontrada;
+  \item las versiones de numpy, xarray, matplotlib, pyproj, rasterio y plotly.
+\end{itemize}
+Las rutas quedan relativas a la figura. \code{forkairos figure spec.json} dibuja la figura de nuevo
+y avisa si un archivo cambió de \code{write\_id}. Una prueba comprueba que el PNG vuelto a dibujar
+es idéntico píxel a píxel (Agg, la misma máquina). En otra máquina puede cambiar la tipografía, y
+el registro dice cuál se usó. Los metadatos van en el archivo: texto PNG, Title y Subject del PDF, y
+Dublin Core del SVG. Las fechas de creación se omiten para que la salida sea determinista.
+
+\section{Comprobación con datos reales}
+
+Se copiaron del NLHPC los nueve dominios del año hidrológico 2020--2021: formato intermedio,
+forzante CHM, procedencia y polígonos, 2,0~GB. Los 18 archivos coinciden con las sumas de su
+procedencia. También se descargó Copernicus GLO-90 para los nueve y GLO-30 para El Yeso (43~MB, sin
+vacíos). Con ellos se revisaron las figuras de \code{examples/galeria_viz.py}. La revisión encontró y
+corrigió cinco defectos:
+\begin{itemize}
+  \item el centro de la escala de temperatura;
+  \item un panel rotulado como interpolación gráfica que estaba dibujado en celdas, porque la
+        representación era de toda la figura y ahora es por panel;
+  \item el fondo fuera del dominio, que se confundía con el extremo claro de la paleta;
+  \item un título redundante;
+  \item el separador decimal.
+\end{itemize}
+El acumulado anual de los nueve dominios se calcula en unos 5~s por figura. La geometría del visor
+se comprobó con datos reales: los bordes de los rectángulos coinciden con los nativos en la Lambert
+de WRF-SAAG y en el lat/lon del forzante CHM.
+
+\section{Fuera de alcance y evaluación futura}
+
+No implementado; queda para evaluar:
+\begin{itemize}
+  \item campos vectoriales de viento;
+  \item mapas de anomalías y de calidad de datos;
+  \item diagramas tiempo-elevación y bandas altitudinales;
+  \item diferencias entre productos, que exigen remuestrear a una grilla común y declararlo;
+  \item pendientes y orientaciones;
+  \item animaciones MP4, que requieren ffmpeg.
+\end{itemize}
