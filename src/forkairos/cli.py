@@ -4,6 +4,7 @@
         --work-dir outputs/cuencas/x/trabajo --cache-dir /scratch/forkairos_cache --workers 4
     forkairos resume outputs/cuencas/x/trabajo/jobs/<job>
     forkairos prefetch-wrf --basin a.gpkg --basin b.gpkg --start ... --end ... [--dry-run]
+    forkairos figure figura.spec.json -o figura.pdf [--lang en] [--max-frames 5000]
 
 ``fetch`` writes the same job folder as the app (``job.json``, ``log.txt``, ``status.json``,
 ``result.nc`` and its provenance) and runs it in this process: the exit code is 0 when the
@@ -87,6 +88,24 @@ def cmd_prefetch_wrf(args) -> int:
     return 0
 
 
+def cmd_figure(args) -> int:
+    from forkairos.viz import render_mpl, scene
+    from forkairos.viz.spec import FigureSpec
+    spec = FigureSpec.from_json(args.spec)
+    changed = scene.check_record(spec)
+    for c in changed:
+        print(f"[forkairos] warning: {c}", file=sys.stderr, flush=True)
+    for name in ("lang", "dpi", "width_mm", "style", "max_frames", "fps"):
+        v = getattr(args, name)
+        if v is not None:
+            setattr(spec, name, v)
+    out = args.out or Path(args.spec).with_name(Path(args.spec).name.replace(".spec.json", "") + ".png")
+    rec = render_mpl.save(spec, out, write_spec=not args.no_spec)
+    print(json.dumps({"figure": str(out), "warnings": rec.get("warnings", []) + changed,
+                      "frames": rec.get("frames")}, ensure_ascii=False), flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from forkairos import humidity
     from forkairos.adapters import wrf_saag
@@ -136,6 +155,18 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--max-mb", type=_max_mb, default=2000.0)
     w.add_argument("--dry-run", action="store_true", help="only the window and the traffic, no download")
     w.set_defaults(func=cmd_prefetch_wrf)
+
+    g = sub.add_parser("figure", help="draw a figure from its JSON spec (PNG, SVG, PDF or GIF); needs forkairos[viz]")
+    g.add_argument("spec", type=Path, help="a .spec.json (as written next to every figure)")
+    g.add_argument("-o", "--out", type=Path, help="output file; its extension picks the format")
+    g.add_argument("--lang", choices=("es", "en"))
+    g.add_argument("--dpi", type=int)
+    g.add_argument("--width-mm", type=float)
+    g.add_argument("--style", choices=("publication", "outreach"))
+    g.add_argument("--fps", type=float)
+    g.add_argument("--max-frames", type=int, help="animation frame limit (default of the spec: 2000)")
+    g.add_argument("--no-spec", action="store_true", help="do not write the .spec.json next to the output")
+    g.set_defaults(func=cmd_figure)
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(message)s")
